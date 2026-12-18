@@ -22,7 +22,7 @@ does.
 
 Under git, uncommitted work holds only the landings that write the same paths,
 untracked files included, because a fast-forward refuses to overwrite either.
-`merge` asks that per branch, before the proof and again after a refused
+`mergeBatch` asks that per branch, before the proof and again after a refused
 fast-forward. Holding the whole project on any edit would stop the fleet for as
 long as the operator works.
 
@@ -47,7 +47,7 @@ An unreadable repository counts as held — foreman cannot merge into a checkout
 cannot read either.
 
 The dispatch gate cannot be the only gate, because a tree can go dirty in the
-hours between an agent starting and its branch being ready. `Repository.merge`
+hours between an agent starting and its branch being ready. `Repository.mergeBatch`
 asks the same question again before it proves anything (only the already-merged
 check in `docs/design/landing.md` comes first) and returns `Held`: the landing is not attempted, the
 `approved` exit stays on the run, and a later tick lands it. No prompt is involved,

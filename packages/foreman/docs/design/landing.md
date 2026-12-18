@@ -1,7 +1,8 @@
 # Landing: the merge queue
 
 This record describes the merge-queue design. The per-project proving fiber
-is built, for one task per proof; batching and task-worktree proof are pending.
+and batching of local merge landings are built; task-worktree proof is pending.
+A single landing is a batch of one: both run through `Repository.mergeBatch`.
 A local landing is proved on a disposable worktree before it is applied. Each
 project has one proving fiber. The tick reads its results; it does not run
 proofs or wait for a running proof. This lets the tick keep dispatching while a
@@ -13,11 +14,31 @@ runs, because both use the project's one proving ground.
 ## Batches
 
 When a project's proving fiber is free, it takes every approved branch waiting
-at the land step, up to four, in queue order. It does not wait to fill a batch.
-The queue is derived from tasks at their land step; foreman stores no second
-queue. A `target:red` task is proved alone and first.
+at the land step that could land now, up to four, in queue order. It does not
+wait to fill a batch. The queue is derived from tasks at their land step;
+foreman stores no second queue. A `target:red` task is proved alone and first.
+A fast-forward landing is proved alone: it leaves no merge commit of its own,
+so the target's one move for a batch would not name its landing.
 
-A batch creates one merge commit for each task, in order, then runs one verify
+A branch could land now when its tip is still the approved commit, its
+protected patch is empty or approved, and its protection was read against the
+same target tip as the batch's. Choosing a batch only reads the other branches.
+A branch that cannot land now is left out, and the rest go on. Its own landing
+records why it waits, so a protected patch parks its task once.
+A proof takes the landing that starts it and the ones the tick has not
+reached yet. A landing the tick already settled, or one whose verdict waits to
+be read, stays out: its verdict may have returned it to its author.
+
+Each branch merges by the commit the reviewer approved, never by the branch
+name. A branch that fails a checkout gate or the operator's uncommitted paths
+is held alone; the others go on. A branch that conflicts with the target is
+rejected; one that conflicts only with an earlier branch of the batch is held
+for the next proof. A branch the target already contains is present. A branch
+that an earlier branch of the batch already contains lands with that branch's
+merge commit: it is held when that merge is held, and lands when it lands.
+
+A batch creates one merge commit for each task that brings work of its own, in
+order, then runs one verify
 on the complete merged tree. The current per-project proving ground serves
 batches until task-worktree proof is implemented. Then the first task's
 worktree is the proving ground, and the other branches merge on top. If that
@@ -40,7 +61,8 @@ checks instead of this local proof.
 Foreman confirms a failing batch twice. It then verifies the target alone to
 separate a red target from a branch failure. A target must fail twice to be
 named red; a target that fails once and then passes is treated as green. A
-merged tree that fails once and then passes holds the batch as a flake. A red
+merged tree that fails once and then passes is a flake: it holds the branch
+whose merge brought it, as below. A red
 target holds the batch and preserves its approvals. The target's failure is
 surfaced, and foreman files one `target:red` task for the project if no
 unfinished fix task exists. While the target stays at that red commit and
@@ -48,10 +70,23 @@ the fix task is unfinished, ordinary landings hold without another proof.
 Moving the target or closing the fix task clears the hold. The next proof
 can establish whether the target is still red.
 
-When the target passes alone, foreman splits the batch and proves its halves to
-find the longest passing prefix. That prefix lands. The first failing branch
-returns to its author with that branch's output. A `target:red` task remains a
-single-task batch and returns to its author if its merged tree remains red.
+When the target passes alone, the failure belongs to the batch, and foreman
+charges it as landing the branches one at a time would. It halves the batch to
+find the first branch whose merge turns the passing branches before it red.
+That branch returns to its author with the output of the proof it failed. The
+rest are proved again without it, and the search repeats while they fail. So
+every branch that breaks verify returns, and every other branch lands, in the
+same proof. Two branches that pass alone and fail together cost the later one:
+the earlier one lands, and the later one no longer passes on the target. Every
+proof of a red batch on a green target lands or returns at least one branch.
+
+The target is verified alone once per batch. After it passes, a merged tree
+that fails twice is charged to its branches without another run of the target.
+A proof that gives no clear answer is charged the same way: the branch whose
+merge stops the passing ones from passing is held alone, with its approval,
+and the others go on. A red target is the one verdict that holds every branch.
+A `target:red` task remains a single-task batch and returns to its author if
+its merged tree remains red.
 
 ## The target's gate
 
@@ -62,7 +97,7 @@ scripts are read from the merged tree. No verify command means the merge itself
 is the gate, and the task log says so.
 
 A verification must give a clear pass or failure. Foreman retries a run that
-does not answer; two runs without a verdict hold the batch. A timeout, launch
+does not answer; two runs without a verdict hold the branch whose merge brought them. A timeout, launch
 failure, signal, or unknown result is not a pass and is not evidence that the
 target is red.
 
@@ -79,7 +114,9 @@ Before checking whether the target checkout is clean, landing checks whether the
 target already contains the branch. If it does, the task can finish without a
 merge or proof, even while the target is held red. For a route with checks
 after landing, foreman recovers the landed commit and the previous target
-tip from the target's reflog. If it cannot recover the move, it holds to
+tip. A merge on the target's first-parent line that brought the branch in
+names them, which separates the tasks of one batch. Otherwise the target's
+reflog names them. If it cannot recover the move, it holds to
 avoid running checks against the wrong base. A
 claim or report that brought no commits into the target completes at landing.
 Landing waits for the reviewer to stop before removing the worktree.

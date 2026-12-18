@@ -224,7 +224,7 @@ Rules:
    checkout, the act re-reads `changes` and `isFree` for that one project
    (about 3 ms), because a dispatch needs a clean tree and a stale reading
    could start an agent on a dirty one. Landing already asks the same
-   question again inside `merge`. Quota is the exception (decision 6).
+   question again inside `mergeBatch`. Quota is the exception (decision 6).
 10. A reaction whose recomputed `FleetState` equals the published one publishes
     nothing (see decision 10).
 

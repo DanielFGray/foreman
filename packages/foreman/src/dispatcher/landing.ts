@@ -4,7 +4,7 @@ import {
   protectedFingerprint,
   protectionVerdictOf,
 } from "../protected-hold.ts";
-import { Effect, FiberMap, Match, Queue, Ref, SubscriptionRef } from "effect";
+import { Effect, Exit, FiberMap, Match, Predicate, Queue, Ref, SubscriptionRef } from "effect";
 import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
 import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
@@ -21,6 +21,7 @@ import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { type Landing, Repository, type Verifying } from "../repository.ts";
+import type { LandingBranch } from "../repository.ts";
 import { HeavyError, RepositoryError } from "../errors.ts";
 import { landedCommit, routedCommit, submissionOf } from "../lap.ts";
 import { isPublicRemote } from "../forge.ts";
@@ -30,7 +31,7 @@ import { makeDispatch } from "./dispatch.ts";
 import { claimsAlreadyDone } from "./placement.ts";
 import { type PullRequestLanding } from "./model.ts";
 import { makeRunActions } from "./run-actions.ts";
-import { DispatcherState, type RedTarget } from "./state.ts";
+import { DispatcherState, type Proved, type RedTarget } from "./state.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { reviewToken } from "./world.ts";
 
@@ -417,6 +418,30 @@ export const makeLanding = Effect.gen(function* () {
       );
     });
 
+  /**
+   * The protected patch of a task's tip, and whether it lets the task land:
+   * it touches no protected path, or the operator approved this patch on this
+   * target. Writes nothing.
+   */
+  const protectionOf = (
+    task: Item,
+    project: Project,
+    tip: string,
+    pullRequest?: { readonly base: string | undefined },
+  ) =>
+    repository.protectedPatch(project.directory, labelFor(task.id), tip, pullRequest).pipe(
+      Effect.map((snapshot) => ({
+        snapshot,
+        clear:
+          snapshot.patch === "" ||
+          protectionVerdictOf(task.runs) === protectedFingerprint(snapshot.target, snapshot.patch),
+      })),
+    );
+
+  /**
+   * The protected patch of a task's tip when it lets the task land. Otherwise
+   * parks the task for the operator, with a new hold, and answers undefined.
+   */
   const inspectProtection = (
     task: Item,
     worker: Worker | undefined,
@@ -425,18 +450,8 @@ export const makeLanding = Effect.gen(function* () {
     pullRequest?: { readonly base: string | undefined },
   ) =>
     Effect.gen(function* () {
-      const snapshot = yield* repository.protectedPatch(
-        project.directory,
-        labelFor(task.id),
-        tip,
-        pullRequest,
-      );
-      if (
-        snapshot.patch === "" ||
-        protectionVerdictOf(task.runs) === protectedFingerprint(snapshot.target, snapshot.patch)
-      ) {
-        return snapshot;
-      }
+      const { snapshot, clear } = yield* protectionOf(task, project, tip, pullRequest);
+      if (clear) return snapshot;
       const hold = { ...snapshot, id: crypto.randomUUID() };
       yield* record(task, { _tag: "ProtectedHeld", reason: parkForProtection(hold) }, undefined);
       yield* tracker
@@ -450,6 +465,35 @@ export const makeLanding = Effect.gen(function* () {
       yield* fleet.notify("Protected landing", `${task.id} ${task.title}`);
       return undefined;
     });
+
+  /**
+   * A peer's branch, when it could land now beside a landing whose protection
+   * was read as `inspected`: approved at its branch tip, clear of protected
+   * paths, and read against the same target tip. Otherwise undefined, and so
+   * is a read that fails; the peer's own landing meets the failure.
+   */
+  const branchBeside = (
+    peer: Item,
+    project: Project,
+    inspected: { readonly target: string; readonly base: string },
+  ) =>
+    Effect.gen(function* () {
+      const commit = routedCommit(peer);
+      if (commit === undefined) return undefined;
+      if ((yield* repository.tip(project.directory, labelFor(peer.id))) !== commit)
+        return undefined;
+      const { snapshot, clear } = yield* protectionOf(peer, project, commit);
+      if (!clear || snapshot.target !== inspected.target || snapshot.base !== inspected.base) {
+        return undefined;
+      }
+      return {
+        task: peer.id,
+        branch: labelFor(peer.id),
+        commit,
+        message: `Merge ${labelFor(peer.id)}: ${peer.title}`,
+        how: "merge",
+      } satisfies LandingBranch;
+    }).pipe(Effect.orElseSucceed(() => undefined));
 
   /** A heavy-queue request for a run of `argv` in `cwd`, recorded under `label`. */
   const heavyRequest = (label: string, argv: ReadonlyArray<string>, cwd: string): HeavyRequest => ({
@@ -478,12 +522,22 @@ export const makeLanding = Effect.gen(function* () {
    * again. The merge applies its proved commit by compare-and-swap, so a
    * tick that never reads a verdict loses nothing: the next landing finds the
    * work already in the target.
+   *
+   * `start` chooses the branches to prove and builds their proof. It runs
+   * only when a proof is about to start, so a tick that finds the fiber at
+   * work reads nothing for it.
    */
   const proofOf = (
     task: Item,
     project: Project,
     commit: string,
-    prove: Effect.Effect<Landing, RepositoryError>,
+    start: Effect.Effect<
+      {
+        readonly branches: ReadonlyArray<LandingBranch>;
+        readonly prove: Effect.Effect<ReadonlyMap<string, Landing>, RepositoryError>;
+      },
+      RepositoryError
+    >,
   ) =>
     Effect.gen(function* () {
       const { fibers, results } = dispatcherState.proofs;
@@ -501,14 +555,27 @@ export const makeLanding = Effect.gen(function* () {
       });
       const arrived = yield* take;
       if (arrived !== undefined) return yield* arrived.exit;
+      if (yield* FiberMap.has(fibers, project.name)) return undefined;
+      const { branches, prove } = yield* start;
       yield* FiberMap.run(
         fibers,
         project.name,
         prove.pipe(
           Effect.exit,
-          Effect.flatMap((exit) =>
-            Ref.update(results, (all) => new Map(all).set(task.id, { commit, exit })),
-          ),
+          Effect.flatMap((exit) => {
+            const entries: Array<readonly [string, Proved]> = branches.map((branch) => {
+              const taskExit: Exit.Exit<Landing, RepositoryError> = Exit.isFailure(exit)
+                ? Exit.failCause(exit.cause)
+                : Exit.succeed(
+                    exit.value.get(branch.task) ?? {
+                      _tag: "Held",
+                      detail: "the landing batch did not return a verdict for this task",
+                    },
+                  );
+              return [branch.task, { commit: branch.commit, exit: taskExit }];
+            });
+            return Ref.update(results, (all) => new Map<string, Proved>([...all, ...entries]));
+          }),
           Effect.andThen(Queue.offer(dispatcherState.wake, undefined)),
         ),
         { onlyIfMissing: true },
@@ -526,12 +593,20 @@ export const makeLanding = Effect.gen(function* () {
       return next.size === all.size ? all : next;
     });
 
+  type PlannedLanding = {
+    readonly task: Item;
+    readonly worker: Worker | undefined;
+    readonly block: LandNode | DoneNode;
+    readonly pullRequest: PullRequestLanding | undefined;
+  };
+
   const land = Effect.fn("foreman.land")(function* (
     task: Item,
     worker: Worker | undefined,
     block: LandNode | DoneNode,
     pullRequest: PullRequestLanding | undefined,
     policy: Policy,
+    allLands: ReadonlyArray<PlannedLanding>,
   ) {
     yield* Effect.gen(function* () {
       const project = yield* projectFor(task.project);
@@ -612,6 +687,18 @@ export const makeLanding = Effect.gen(function* () {
         : (yield* Ref.get(dispatcherState.targetRed)).get(project.name)?.tip;
       const knownRed =
         recorded !== undefined && (yield* redFixOpen(project.name)) ? recorded : undefined;
+      const priorityFix = allLands.find(
+        ({ task: candidate }) => candidate.project === task.project && fixesRedTarget(candidate),
+      );
+      if (!fixesRed && priorityFix !== undefined) {
+        yield* holdLanding(
+          task,
+          knownRed === undefined
+            ? `waiting for ${priorityFix.task.id} to prove the red landing target`
+            : redHold(project.name, knownRed),
+        );
+        return yield* stopAgents(worker);
+      }
 
       // Only the verification runs take a slot of the machine's heavy queue,
       // so a landing that ends before it verifies (the target has the commit,
@@ -634,33 +721,74 @@ export const makeLanding = Effect.gen(function* () {
                       : error,
                   ),
                 );
-      const proof = repository.merge(
-        project.directory,
-        labelFor(task.id),
-        approved,
-        project.verify,
-        verifyIn(paths.checkouts, project.name),
-        `Merge ${labelFor(task.id)}: ${task.title}`,
+      const single: LandingBranch = {
+        task: task.id,
+        branch: labelFor(task.id),
+        commit: approved,
+        message: `Merge ${labelFor(task.id)}: ${task.title}`,
         how,
-        (proving) =>
-          project.verify === undefined
-            ? Effect.succeed(false)
-            : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
-                Effect.provide(store),
-                Effect.provideService(Repository, repository),
-                Effect.tap((reused) =>
-                  reused === undefined
-                    ? Effect.void
-                    : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
-                ),
-                Effect.map((reused) => reused !== undefined),
-                Effect.orElseSucceed(() => false),
+      };
+      const reuse = (proving: string) =>
+        project.verify === undefined
+          ? Effect.succeed(false)
+          : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
+              Effect.provide(store),
+              Effect.provideService(Repository, repository),
+              Effect.tap((reused) =>
+                reused === undefined
+                  ? Effect.void
+                  : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
               ),
-        knownRed,
-        inspected,
-        verifying,
-      );
-      const result = yield* proofOf(task, project, approved, proof);
+              Effect.map((reused) => reused !== undefined),
+              Effect.orElseSucceed(() => false),
+            );
+      // The project's other approved merges wait for the same proving fiber,
+      // so they share one proof with this one: up to four that could land now
+      // on their own. A peer is read, never held, here: its own landing
+      // records why it waits, once. A `target:red` fix is proved alone, and
+      // nothing joins a target known red.
+      //
+      // Only the landings the tick has not reached yet can join. The plan was
+      // read before the tick settled anything, and every landing before this
+      // one has had its turn: it read its verdict, perhaps a return to its
+      // author, or it could not land. A peer whose verdict waits to be read
+      // stays out as well, because that verdict settles it.
+      const start = Effect.gen(function* () {
+        const verdicts = yield* Ref.get(dispatcherState.proofs.results);
+        const later = allLands
+          .slice(allLands.findIndex((candidate) => candidate.task.id === task.id) + 1)
+          .filter(
+            (candidate) =>
+              candidate.task.project === task.project &&
+              candidate.block.kind === "land" &&
+              candidate.pullRequest === undefined &&
+              (candidate.block.how ?? "merge") === "merge" &&
+              !verdicts.has(candidate.task.id),
+          );
+        // A fast-forward proves alone too: it leaves no merge commit of its
+        // own, so in a batch the target's one move would not name its landing.
+        const peers =
+          knownRed !== undefined || fixesRed || how !== "merge"
+            ? []
+            : (yield* Effect.forEach(later, ({ task: candidate }) =>
+                branchBeside(candidate, project, inspected),
+              )).filter(Predicate.isNotUndefined);
+        const branches = [single, ...peers].slice(0, 4);
+        return {
+          branches,
+          prove: repository.mergeBatch(
+            project.directory,
+            branches,
+            project.verify,
+            verifyIn(paths.checkouts, project.name),
+            reuse,
+            knownRed,
+            inspected,
+            verifying,
+          ),
+        };
+      });
+      const result = yield* proofOf(task, project, approved, start);
       // The project's proving fiber is still at work, on this task or another.
       // The tick moves on and reads the verdict when it arrives.
       if (result === undefined) return;

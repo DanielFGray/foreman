@@ -15,7 +15,15 @@ import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber, FileSystem, Layer } from "effect";
 import { git, gitWith } from "./git-fixture.ts";
-import { gitAnswer, noTarget, Repository } from "./repository.ts";
+import {
+  gitAnswer,
+  noTarget,
+  Repository,
+  type How,
+  type LandingBranch,
+  type Reuse,
+  type Verifying,
+} from "./repository.ts";
 import { until } from "./test-wait.ts";
 
 const isFree = (directory: string) => Repository.use((repository) => repository.isFree(directory));
@@ -35,6 +43,44 @@ const holdsWork = (directory: string, branch: string) =>
 // at $XDG_DATA_HOME/foreman/verify/<project> and nothing makes that first.
 const groundFor = (directory: string) => `${directory}.grounds/verify`;
 
+/**
+ * Lands one branch, as a batch of one, and answers its verdict. The branch's
+ * name stands for its task.
+ */
+const landOne = (
+  repository: Repository["Service"],
+  directory: string,
+  branch: string,
+  commit: string,
+  verify: string | undefined,
+  proving: string,
+  message: string,
+  how: How,
+  reuse?: Reuse,
+  red?: string,
+  inspected?: { readonly target: string; readonly base: string },
+  verifying?: Verifying,
+) =>
+  repository
+    .mergeBatch(
+      directory,
+      [{ task: branch, branch, commit, message, how }],
+      verify,
+      proving,
+      reuse,
+      red,
+      inspected,
+      verifying,
+    )
+    .pipe(
+      Effect.flatMap((landings) => {
+        const landing = landings.get(branch);
+        return landing === undefined
+          ? Effect.die(`no verdict for ${branch}`)
+          : Effect.succeed(landing);
+      }),
+    );
+
 const merge = (
   directory: string,
   branch: string,
@@ -43,7 +89,8 @@ const merge = (
   red?: string,
 ) =>
   Repository.use((repository) =>
-    repository.merge(
+    landOne(
+      repository,
       directory,
       branch,
       branch,
@@ -55,6 +102,39 @@ const merge = (
       red,
     ),
   );
+
+/**
+ * A checkout on `main` with one branch per `[task, file]`, each cut from the
+ * base and adding its file, and the `LandingBranch` for each.
+ */
+const batchRepo = (prefix: string, specs: ReadonlyArray<readonly [string, string]>) =>
+  Effect.gen(function* () {
+    const here = yield* checkoutIn(prefix);
+    yield* git(here, "init", "-q", "-b", "main");
+    yield* git(here, "config", "branch.autoSetupMerge", "always");
+    writeFileSync(join(here, "base.txt"), "base\n");
+    yield* git(here, "add", "base.txt");
+    yield* git(here, "commit", "-qm", "base");
+    const branches: Array<LandingBranch> = [];
+    for (const [task, file] of specs) {
+      yield* git(here, "checkout", "-qb", `foreman/${task}`);
+      writeFileSync(join(here, file), `${task}\n`);
+      yield* git(here, "add", file);
+      yield* git(here, "commit", "-qm", task);
+      branches.push({
+        task,
+        branch: `foreman/${task}`,
+        commit: yield* git(here, "rev-parse", "HEAD"),
+        message: `Merge foreman/${task}: ${task}`,
+        how: "merge",
+      });
+      yield* git(here, "checkout", "-q", "main");
+    }
+    return { here, branches };
+  });
+
+const mergeBatch = (here: string, branches: ReadonlyArray<LandingBranch>, verify: string) =>
+  Repository.use((repository) => repository.mergeBatch(here, branches, verify, groundFor(here)));
 
 const setup = (directory: string) => Repository.use((repository) => repository.setup(directory));
 
@@ -101,6 +181,320 @@ const sharedCheckout = Layer.effectDiscard(
 ).pipe(Layer.provideMerge(services));
 
 layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
+  it.effect("lands three branches after one verification of their combined tree", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-green-", [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+        ["ts-three", "three.txt"],
+      ]);
+      const seen = join(here, "..", "seen");
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        `echo "$(ls one.txt two.txt three.txt 2>/dev/null | tr '\\n' ' ')" >> '${seen}'`,
+      );
+
+      expect([...result.values()].map(({ _tag }) => _tag)).toEqual(["Merged", "Merged", "Merged"]);
+      // One run, and it saw all three files (ls sorts them): the tree it judged was the combined one.
+      expect(readFileSync(seen, "utf8")).toBe("one.txt three.txt two.txt \n");
+      // One merge commit per task, each on top of the last.
+      const merges = (yield* git(here, "log", "--first-parent", "--merges", "--format=%H", "main"))
+        .split("\n")
+        .reverse();
+      expect(merges).toHaveLength(3);
+      expect(branches.map(({ task }) => (result.get(task) as { commit: string }).commit)).toEqual(
+        merges,
+      );
+      expect(result.get("ts-two")).toMatchObject({ base: merges[0] });
+      // Recovery reads each task's own landing, not the batch's tip.
+      for (const [index, branch] of branches.entries()) {
+        const arrival = yield* Repository.use((repository) =>
+          repository.arrival(here, branch.branch, branch.commit),
+        );
+        expect(arrival?.commit).toBe(merges[index]);
+      }
+    }),
+  );
+
+  it.effect("returns the branch that broke a red batch and lands the others", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-red-", [
+        ["ts-one", "one.txt"],
+        ["ts-breaking", "broken.txt"],
+        ["ts-three", "three.txt"],
+      ]);
+      const counter = join(here, "..", "runs");
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        `printf x >> '${counter}'; test ! -f broken.txt || { echo "broken branch output" >&2; false; }`,
+      );
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-breaking")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("broken branch output"),
+      });
+      expect(result.get("ts-three")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(existsSync(join(here, "one.txt"))).toBe(true);
+      expect(existsSync(join(here, "broken.txt"))).toBe(false);
+      expect(existsSync(join(here, "three.txt"))).toBe(true);
+      // The whole batch fails twice and the target passes once. Then the first
+      // branch passes, the first two fail twice, and the two sound ones pass.
+      expect(readFileSync(counter, "utf8")).toHaveLength(7);
+    }),
+  );
+
+  it.effect("returns every branch that breaks a red batch and lands the rest", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-two-red-", [
+        ["ts-good", "good.txt"],
+        ["ts-bad-one", "bad1.txt"],
+        ["ts-bad-two", "bad2.txt"],
+      ]);
+      const verify =
+        'for f in bad1.txt bad2.txt; do test ! -f $f || { echo "$f breaks"; exit 1; }; done';
+      const result = yield* mergeBatch(here, branches, verify);
+
+      expect(result.get("ts-good")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-bad-one")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("bad1.txt breaks"),
+      });
+      expect(result.get("ts-bad-two")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("bad2.txt breaks"),
+      });
+      expect(existsSync(join(here, "good.txt"))).toBe(true);
+      expect(existsSync(join(here, "bad1.txt"))).toBe(false);
+      expect(existsSync(join(here, "bad2.txt"))).toBe(false);
+      // The target moved to the merge that was proved, so the sound branch is in.
+      expect((yield* mergeBatch(here, branches, verify)).get("ts-good")).toEqual({
+        _tag: "Present",
+      });
+    }),
+  );
+
+  // A run that does not answer says nothing about the other branches, so only
+  // the branch whose merge brought it waits.
+  it.effect("holds alone the branch whose merge leaves verify without an answer", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-unanswered-", [
+        ["ts-good", "good.txt"],
+        ["ts-hangs", "hangs.txt"],
+        ["ts-breaking", "broken.txt"],
+      ]);
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        'test ! -f hangs.txt || exit 124; test ! -f broken.txt || { echo "broken output"; false; }',
+      );
+
+      expect(result.get("ts-good")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-hangs")).toMatchObject({ _tag: "Held" });
+      expect(result.get("ts-breaking")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("broken output"),
+      });
+      expect(existsSync(join(here, "good.txt"))).toBe(true);
+      expect(existsSync(join(here, "hangs.txt"))).toBe(false);
+    }),
+  );
+
+  // As landing one at a time would: the first of two branches that only fail
+  // together lands, and the second meets a target it breaks.
+  it.effect("charges a red interaction to the branch that turns the passing ones red", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-interaction-", [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+        ["ts-three", "three.txt"],
+      ]);
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        'test ! -f one.txt || test ! -f two.txt || { echo "one and two together"; false; }',
+      );
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(result.get("ts-two")).toMatchObject({
+        _tag: "Broke",
+        output: expect.stringContaining("one and two together"),
+      });
+      expect(result.get("ts-three")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(existsSync(join(here, "one.txt"))).toBe(true);
+      expect(existsSync(join(here, "two.txt"))).toBe(false);
+      expect(existsSync(join(here, "three.txt"))).toBe(true);
+    }),
+  );
+
+  it.effect("merges the approved commit, not whatever the branch has moved to", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-approved-", [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+      ]);
+      yield* git(here, "checkout", "-q", "foreman/ts-two");
+      writeFileSync(join(here, "unapproved.txt"), "late\n");
+      yield* git(here, "add", "unapproved.txt");
+      yield* git(here, "commit", "-qm", "after approval");
+      yield* git(here, "checkout", "-q", "main");
+
+      const result = yield* mergeBatch(here, branches, "true");
+
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Merged" });
+      expect(existsSync(join(here, "two.txt"))).toBe(true);
+      expect(existsSync(join(here, "unapproved.txt"))).toBe(false);
+    }),
+  );
+
+  it.effect("holds a batch while the checkout has a detached HEAD", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-detached-", [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+      ]);
+      yield* git(here, "checkout", "-q", "--detach");
+      const before = yield* git(here, "rev-parse", "main");
+
+      const result = yield* mergeBatch(here, branches, "true");
+
+      expect([...result.values()].map(({ _tag }) => _tag)).toEqual(["Held", "Held"]);
+      expect(yield* git(here, "rev-parse", "main")).toBe(before);
+    }),
+  );
+
+  it.effect("holds only the branches that write a path the operator is editing", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-editing-", [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+      ]);
+      writeFileSync(join(here, "two.txt"), "operator\n");
+
+      const result = yield* mergeBatch(here, branches, "true");
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Held", reason: "dirty" });
+      expect(readFileSync(join(here, "two.txt"), "utf8")).toBe("operator\n");
+    }),
+  );
+
+  it.effect("rejects only the branch that conflicts with the target", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-conflict-", [
+        ["ts-one", "one.txt"],
+        ["ts-two", "shared.txt"],
+      ]);
+      // The target gains a file that ts-two also adds, with other content.
+      writeFileSync(join(here, "shared.txt"), "target\n");
+      yield* git(here, "add", "shared.txt");
+      yield* git(here, "commit", "-qm", "target shared");
+
+      const result = yield* mergeBatch(here, branches, "true");
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Rejected" });
+    }),
+  );
+
+  it.effect("holds, not rejects, a branch that conflicts with an earlier one in the batch", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo("foreman-batch-peers-", [
+        ["ts-one", "same.txt"],
+        ["ts-two", "same.txt"],
+      ]);
+
+      const result = yield* mergeBatch(here, branches, "true");
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Merged" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Held" });
+    }),
+  );
+
+  /**
+   * ts-one's approved commit takes ts-two in, so ts-two's work lands only
+   * through ts-one: the batch's tree contains it before its own merge.
+   * ts-three lands after both, so the batch's tip is not ts-one's merge.
+   */
+  const carriedBatch = (prefix: string) =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* batchRepo(prefix, [
+        ["ts-one", "one.txt"],
+        ["ts-two", "two.txt"],
+        ["ts-three", "three.txt"],
+      ]);
+      yield* git(here, "checkout", "-q", "foreman/ts-one");
+      yield* git(here, "merge", "-q", "--no-edit", "foreman/ts-two");
+      const approved = [
+        { ...branches[0]!, commit: yield* git(here, "rev-parse", "HEAD") },
+        ...branches.slice(1),
+      ];
+      yield* git(here, "checkout", "-q", "main");
+      return { here, branches: approved };
+    });
+
+  it.effect("lands a branch an earlier one carries with the merge that carried it", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-");
+
+      const result = yield* mergeBatch(here, branches, "true");
+
+      const carrier = result.get("ts-one");
+      expect(carrier).toMatchObject({ _tag: "Merged" });
+      expect(result.get("ts-two")).toEqual(carrier);
+      expect(existsSync(join(here, "two.txt"))).toBe(true);
+      // Recovery names the same move the verdict did.
+      const arrival = yield* Repository.use((repository) =>
+        repository.arrival(here, branches[1]!.branch, branches[1]!.commit),
+      );
+      expect(arrival).toEqual({
+        commit: (carrier as { commit: string }).commit,
+        base: (carrier as { base: string }).base,
+      });
+    }),
+  );
+
+  it.effect("holds a carried branch with its carrier when the target refuses the batch", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-refused-");
+      // An untracked file in the operator's way makes the fast-forward refuse.
+      const result = yield* mergeBatch(here, branches, `touch ${join(here, "one.txt")}`);
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Held" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Held" });
+      expect(existsSync(join(here, "two.txt"))).toBe(false);
+    }),
+  );
+
+  it.effect("holds a carried branch with its carrier when the target moves during the proof", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-moved-");
+      const result = yield* mergeBatch(
+        here,
+        branches,
+        `git -C ${here} commit -q --allow-empty -m moved`,
+      );
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Held" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Held" });
+      expect(existsSync(join(here, "two.txt"))).toBe(false);
+    }),
+  );
+
+  it.effect("merges a carried branch on its own when its carrier breaks verify", () =>
+    Effect.gen(function* () {
+      const { here, branches } = yield* carriedBatch("foreman-batch-contained-broken-");
+      const result = yield* mergeBatch(here, branches, "test ! -f one.txt");
+
+      expect(result.get("ts-one")).toMatchObject({ _tag: "Broke" });
+      expect(result.get("ts-two")).toMatchObject({ _tag: "Merged", verified: true });
+      expect(existsSync(join(here, "one.txt"))).toBe(false);
+      expect(existsSync(join(here, "two.txt"))).toBe(true);
+    }),
+  );
+
   it.effect("leaves a git checkout free while the operator edits in it", () =>
     Effect.gen(function* () {
       // Tasks branch from the committed tip, so an edit in progress holds only
@@ -301,7 +695,8 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
 
         const seen: Array<string> = [];
         const landed = yield* Repository.use((repository) =>
-          repository.merge(
+          landOne(
+            repository,
             directory,
             "already-proved",
             "already-proved",
@@ -721,7 +1116,8 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       const verifying = join(tmpdir(), `foreman-verifying-${process.pid}`);
       const landing = yield* Effect.forkChild(
         Repository.use((repository) =>
-          repository.merge(
+          landOne(
+            repository,
             directory,
             "cut-off",
             "cut-off",
@@ -1404,7 +1800,8 @@ layer(services, { excludeTestServices: true })("Repository in branch mode", (it)
         Effect.gen(function* () {
           const commit = yield* repository.tip(here, task);
           if (commit === undefined) return yield* Effect.die(`${task} has no tip`);
-          return yield* repository.merge(
+          return yield* landOne(
+            repository,
             here,
             task,
             commit,
@@ -1565,7 +1962,8 @@ layer(services, { excludeTestServices: true })(
           const work = yield* tip(task);
           expect(
             yield* Repository.use((repository) =>
-              repository.merge(
+              landOne(
+                repository,
                 here,
                 task,
                 work,
@@ -1697,7 +2095,8 @@ layer(services, { excludeTestServices: true })("Repository landing by fast-forwa
       Effect.gen(function* () {
         const commit = yield* repository.tip(here, task);
         if (commit === undefined) return yield* Effect.die(`${task} has no tip`);
-        return yield* repository.merge(
+        return yield* landOne(
+          repository,
           here,
           task,
           commit,
@@ -1959,7 +2358,8 @@ layer(services, { excludeTestServices: true })("Repository landing onto a named 
       Effect.gen(function* () {
         const commit = yield* repository.tip(here, task);
         if (commit === undefined) return yield* Effect.die(`${task} has no tip`);
-        return yield* repository.merge(
+        return yield* landOne(
+          repository,
           here,
           task,
           commit,

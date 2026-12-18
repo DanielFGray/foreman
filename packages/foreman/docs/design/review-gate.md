@@ -38,7 +38,7 @@ weak for a task would say to escape it, so the reviewer confirms the author's
 claim against the trunk and a `research` report against its cited evidence, each
 part by part, and its `approved` exit is what closes the task; a rejection
 sends it back like any other. Landing needs no special case — an empty branch is
-contained by any checkout, so `merge` answers `Present` and completes the task
+contained by any checkout, so `mergeBatch` answers `Present` and completes the task
 without merging or verifying. The author run's ending and the `research` label
 tell the causes of `Present` apart in the log. A new author run starts a new
 lap, so a claim stops counting with no code that clears it, while `research`

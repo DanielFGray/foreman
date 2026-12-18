@@ -253,7 +253,7 @@ class World {
   readonly removedDetached: string[] = [];
   readonly notifications: string[] = [];
   readonly logs: Array<[string, string]> = [];
-  /** The ref each landing merged, in order: the approved commit, never a branch name. */
+  /** The ref each proof merged, in order: the approved commit, never a branch name. */
   readonly merged: string[] = [];
   /** Tips a branch took after the tick observed it, as when an author commits during a landing. */
   readonly movedTips = new Map<string, string>();
@@ -341,14 +341,18 @@ class World {
   readonly checked: Array<[string, string]> = [];
   /** The base each check run judged its commit against, in order. */
   readonly checkBases: string[] = [];
-  /** While set, `Repository.merge` waits for it before answering: a proof that is still running. */
+  /** While set, `Repository.mergeBatch` waits for it before answering: a proof that is still running. */
   proofGate: Deferred.Deferred<void> | undefined = undefined;
   /** How many runs took a heavy slot. */
   heavyRuns = 0;
-  /** The commit of every `Repository.merge` call that began, in order. */
+  /** The commit of every `Repository.mergeBatch` call that began, in order. */
   readonly proofsStarted: string[] = [];
-  /** The commit message each landing passed to `Repository.merge`. */
+  /** The commit message each landing passed to `Repository.mergeBatch`. */
   readonly mergeMessages: string[] = [];
+  /** How many proofs began, a batch or a single branch counting once. */
+  proofRuns = 0;
+  /** The branch of every tip read, in order. */
+  readonly tipsRead: string[] = [];
   /** What every `catchUp` answers, and the worktree of every call, in order. */
   catchingUp: CatchUp = { _tag: "Current" };
   readonly caughtUp: string[] = [];
@@ -708,7 +712,10 @@ class World {
       ),
   };
 
-  protectedPatch = "";
+  /** The protected patch of a landing; a function answers per approved tip. */
+  protectedPatch: string | ((tip: string) => string) = "";
+  /** Branches whose landing target git cannot read. */
+  readonly targetless = new Set<string>();
   callerIsWorker = false;
   /** The merge base git answers for any branch and its target; none by default. */
   forkedFrom: string | undefined = undefined;
@@ -752,7 +759,10 @@ class World {
         return this.catchingUp;
       }),
     tip: (_directory: string, branch: string) =>
-      Effect.succeed(this.movedTips.get(branch) ?? this.branches.get(branch)?.tip),
+      Effect.sync(() => {
+        this.tipsRead.push(branch);
+        return this.movedTips.get(branch) ?? this.branches.get(branch)?.tip;
+      }),
     branches: () =>
       this.branchReadError === undefined
         ? Effect.succeed([...this.branches.values()])
@@ -765,54 +775,63 @@ class World {
         return this.branches.delete(branch);
       }),
     setup: () => this.write("repository.setup", () => undefined),
-    merge: (
+    mergeBatch: (
       _directory: string,
-      branch: string,
-      commit: string,
+      batch: ReadonlyArray<{
+        readonly task: string;
+        readonly branch: string;
+        readonly commit: string;
+        readonly message: string;
+      }>,
       _verify: string | undefined,
       _proving: string,
-      message: string,
-      _how?: unknown,
       _reuse?: unknown,
       red?: string,
       _inspected?: unknown,
       verifying?: Verifying,
-    ) =>
-      Effect.sync(() => void this.proofsStarted.push(commit)).pipe(
+    ) => {
+      // As the real merge: a target still at the tip named red is not proved.
+      const stillRed = red !== undefined && red === this.movedTips.get("main");
+      return Effect.sync(() => {
+        if (!stillRed) this.proofRuns += 1;
+        batch.forEach(({ commit }) => this.proofsStarted.push(commit));
+      }).pipe(
         Effect.andThen(this.proofGate === undefined ? Effect.void : Deferred.await(this.proofGate)),
         Effect.andThen(() =>
-          this.write("repository.merge", () => {
-            this.leave(branch);
-            const answer = typeof this.landing === "function" ? this.landing(commit) : this.landing;
-            // As the real merge: a target still at the tip named red is not
-            // proved, and a branch it already contains is asked about first.
-            if (
-              answer._tag !== "Present" &&
-              red !== undefined &&
-              red === this.movedTips.get("main")
-            ) {
-              return { _tag: "StillRed", base: red } satisfies Landing;
+          this.write("repository.mergeBatch", () => {
+            const results = new Map<string, Landing>();
+            for (const branch of batch) {
+              this.leave(branch.branch);
+              const answer =
+                typeof this.landing === "function" ? this.landing(branch.commit) : this.landing;
+              // A branch the target already contains is asked about first.
+              if (stillRed && answer._tag !== "Present") {
+                results.set(branch.task, { _tag: "StillRed", base: red });
+                continue;
+              }
+              this.merged.push(branch.commit);
+              this.mergeMessages.push(branch.message);
+              // As git: a merged branch holds nothing the target lacks, so the
+              // recovery of unlanded work does not claim it again.
+              const record = this.branches.get(branch.branch);
+              if (answer._tag === "Merged" && record !== undefined) {
+                this.branches.set(branch.branch, { ...record, merged: true });
+              }
+              results.set(branch.task, answer);
             }
-            this.merged.push(commit);
-            this.mergeMessages.push(message);
-            // As git: a merged branch holds nothing the target lacks, so the
-            // recovery of unlanded work does not claim it again.
-            const record = this.branches.get(branch);
-            if (answer._tag === "Merged" && record !== undefined) {
-              this.branches.set(branch, { ...record, merged: true });
-            }
-            return answer;
+            return results;
           }),
         ),
         // As the real merge: only a landing that got as far as verifying takes
         // the heavy slot.
-        Effect.tap((answer) =>
+        Effect.tap((results) =>
           verifying !== undefined &&
-          (answer._tag === "Merged" || answer._tag === "Broke" || answer._tag === "Red")
+          [...results.values()].some((result) => ["Merged", "Broke", "Red"].includes(result._tag))
             ? verifying(() => Effect.succeed({ _tag: "Passed" } as const))
             : Effect.void,
         ),
-      ),
+      );
+    },
     check: (_directory: string, commit: string, base: string, command: string) =>
       this.write("repository.check", () => {
         this.checked.push([commit, command]);
@@ -895,8 +914,20 @@ class World {
               this.branches.delete(branch);
             }),
       ),
-    protectedPatch: (_directory: string, _branch: string, tip: string) =>
-      Effect.succeed({ target: "main", base: "base", tip, patch: this.protectedPatch }),
+    protectedPatch: (directory: string, branch: string, tip: string) =>
+      this.targetless.has(branch)
+        ? Effect.fail(
+            new RepositoryError({ directory, detail: `${branch} lands on no branch git can read` }),
+          )
+        : Effect.succeed({
+            target: "main",
+            base: "base",
+            tip,
+            patch:
+              typeof this.protectedPatch === "function"
+                ? this.protectedPatch(tip)
+                : this.protectedPatch,
+          }),
     trunkBranch: () => Effect.succeed("main"),
     history: () => Effect.succeed({ log: "", numstat: "" }),
     commitsBetween: () => Effect.succeed(this.branchCommits),
@@ -2127,7 +2158,7 @@ describe("Dispatcher tick", () => {
         yield* dispatcher.tick;
         yield* dispatcher.tick;
         const resting = yield* SubscriptionRef.get(dispatcher.state);
-        const proofsWhileRed = world.merged.length;
+        const proofsWhileRed = world.proofRuns;
         // The target moves and reads green: the held landings are proved again and land.
         world.movedTips.set(TRUNK, "t2");
         world.landing = {
@@ -2264,6 +2295,7 @@ describe("Dispatcher tick", () => {
         }).pipe(Effect.provide(layerFor(world)));
 
         expect(world.merged).toContain("f1");
+        expect(world.proofsStarted[0]).toBe("f1");
         const fixLog = world.logs
           .filter(([task]) => task === fix.id)
           .map(([, message]) => message)
@@ -2310,6 +2342,7 @@ describe("Dispatcher tick", () => {
 
       // The fix lands on the first tick; the landing it held, on the next.
       expect(statuses[0]).toEqual(["done", "in_progress"]);
+      expect(world.proofsStarted[0]).toBe("f1");
       expect(statuses[1]?.[1]).toBe("done");
       expect(state.targetRed.has("test")).toBe(false);
     }),
@@ -2773,7 +2806,7 @@ describe("a merged target pushed to the project's forge", () => {
       yield* after(world, 3);
 
       // The landing reached its merge, so the empty push list is the verdict's doing.
-      expect(world.writes).toContain("repository.merge");
+      expect(world.writes).toContain("repository.mergeBatch");
       expect(world.forgePushes).toEqual([]);
     }),
   );
@@ -3245,28 +3278,223 @@ describe("a project's proving fiber", () => {
     }),
   );
 
-  it.live("a project proves one landing at a time", () =>
+  it.live("a project proves its waiting landings together", () =>
     Effect.gen(function* () {
       usePolicy({ slots: 2, fallback: 0 });
-      const world = worldWith(["ts-one", "c1"], ["ts-two", "c2"]);
+      const world = worldWith(["ts-one", "c1"], ["ts-two", "c2"], ["ts-three", "c3"]);
       world.proofGate = yield* Deferred.make<void>();
 
       yield* Dispatcher.use((dispatcher) =>
         Effect.gen(function* () {
           yield* dispatcher.tick;
+          expect(world.proofsStarted).toEqual(["c1", "c2", "c3"]);
+          // A second tick while the batch proof is suspended starts no other,
+          // and reads no peer to choose one: each landing reads its own tip.
+          const read = world.tipsRead.length;
           yield* dispatcher.tick;
-          expect(world.proofsStarted).toHaveLength(1);
+          expect(world.proofRuns).toBe(1);
+          expect(world.tipsRead.slice(read).toSorted()).toEqual([
+            "foreman/ts-one",
+            "foreman/ts-three",
+            "foreman/ts-two",
+          ]);
 
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          yield* dispatcher.tick;
+          expect(world.merged).toEqual(["c1", "c2", "c3"]);
+          expect(world.proofRuns).toBe(1);
+          expect(world.heavyRuns).toBe(1);
+          expect(world.rows.filter((row) => row.move === "complete")).toHaveLength(3);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a batch leaves out a peer that cannot land now and proves the rest together", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(
+        ["ts-one", "c1"],
+        ["ts-protected", "c2"],
+        ["ts-moved", "c3"],
+        ["ts-targetless", "c4"],
+        ["ts-five", "c5"],
+      );
+      world.protectedPatch = (tip) =>
+        tip === "c2" ? "diff --git a/protected.ts b/protected.ts\n+guarded" : "";
+      world.movedTips.set("foreman/ts-moved", "c3-later");
+      world.targetless.add("foreman/ts-targetless");
+
+      yield* Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world)));
+
+      // The eligible branches share one proof, the fifth included: the cap of
+      // four counts only branches that can land.
+      expect(world.proofRuns).toBe(1);
+      expect(world.proofsStarted).toEqual(["c1", "c5"]);
+      expect(world.merged).toEqual(["c1", "c5"]);
+      // Only the protected task's own landing parks it, once.
+      expect(
+        world.logs.filter(([id, line]) => id === "ts-protected" && line.includes("+guarded")),
+      ).toHaveLength(1);
+      expect(protectedHoldOf(world.tasks.get("ts-protected")?.parked)?.tip).toBe("c2");
+    }),
+  );
+
+  it.live("a red batch returns only its breaking branch and lands the others", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(["ts-good-one", "c1"], ["ts-breaking", "c2"], ["ts-good-two", "c3"]);
+      world.landing = (commit) =>
+        commit === "c2"
+          ? { _tag: "Broke", output: "the second branch broke verification" }
+          : { _tag: "Merged", commit: `m-${commit}`, base: "t0", verified: true };
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          yield* dispatcher.tick;
+
+          // Every branch was merged for the proof; only the sound ones landed.
+          expect(world.merged).toEqual(["c1", "c2", "c3"]);
+          expect(world.branches.get("foreman/ts-good-one")?.merged).toBe(true);
+          expect(world.branches.get("foreman/ts-breaking")?.merged).toBe(false);
+          expect(world.branches.get("foreman/ts-good-two")?.merged).toBe(true);
+          expect(world.tasks.get("ts-good-one")?.status).toBe("done");
+          expect(world.tasks.get("ts-good-two")?.status).toBe("done");
+          expect(world.tasks.get("ts-breaking")?.status).toBe("open");
+          expect(world.rows.filter((row) => row.move === "complete")).toHaveLength(2);
+          expect(world.logs.find(([id]) => id === "ts-breaking")?.[1]).toContain(
+            "the second branch broke verification",
+          );
+          expect(world.proofsStarted).toEqual(["c1", "c2", "c3"]);
+          expect(world.heavyRuns).toBe(1);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a proof does not take in a branch the same tick returned", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(["ts-one", "c1"]);
+      world.landing = { _tag: "Broke", output: "c1 broke verification" };
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          world.tasks.set("ts-two", approvedAt("ts-two", "c2"));
+          world.branches.set("foreman/ts-two", unmerged("ts-two", "c2"));
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          // The next proof would pass with c1 in it.
+          world.landing = (commit) => ({
+            _tag: "Merged",
+            commit: `m-${commit}`,
+            base: "t0",
+            verified: true,
+          });
+          yield* dispatcher.tick;
+
+          expect(world.tasks.get("ts-one")?.status).toBe("open");
+          expect(world.proofsStarted).toEqual(["c1", "c2"]);
+          expect(world.branches.get("foreman/ts-one")?.merged).toBe(false);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a proof does not take in a branch whose verdict waits to be read", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      const world = worldWith(["ts-two", "c2"]);
+      world.landing = (commit) =>
+        commit === "c2"
+          ? { _tag: "Broke", output: "c2 broke verification" }
+          : { _tag: "Merged", commit: `m-${commit}`, base: "t0", verified: true };
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          // A landing that the next tick reaches before the proved one.
+          const proved = world.tasks.get("ts-two")!;
+          world.tasks.delete("ts-two");
+          world.tasks.set("ts-one", approvedAt("ts-one", "c1"));
+          world.tasks.set("ts-two", proved);
+          world.branches.set("foreman/ts-one", unmerged("ts-one", "c1"));
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          yield* dispatcher.tick;
+
+          expect(world.proofsStarted).toEqual(["c2", "c1"]);
+          expect(world.tasks.get("ts-two")?.status).toBe("open");
+          expect(world.logs.find(([id]) => id === "ts-two")?.[1]).toContain(
+            "c2 broke verification",
+          );
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  // A fast-forward leaves no merge commit of its own on the target, so inside
+  // a batch nothing would tell its move from the batch's.
+  it.live("a fast-forward landing proves alone", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      // The first-priority task lands by fast-forward, any other by merge.
+      writeFileSync(
+        join(policies, "pipelines.json"),
+        JSON.stringify({
+          pipelines: {
+            test: {
+              nodes: [
+                ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+                  node.kind === "gate" && node.id === "land-gate" ? { ...node, next: "how" } : node,
+                ),
+                {
+                  kind: "router",
+                  id: "how",
+                  routes: [{ when: "priority=1", to: "land-fast" }],
+                  else: "land",
+                },
+                { kind: "land", id: "land-fast", how: "fast-forward" },
+              ],
+            },
+          },
+        }),
+      );
+      const world = worldWith(["ts-fast", "c1"], ["ts-merge", "c2"]);
+      world.tasks.set("ts-merge", { ...world.tasks.get("ts-merge")!, priority: 2 });
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          expect(world.proofsStarted).toEqual(["c1"]);
           yield* Deferred.succeed(world.proofGate!, undefined);
           yield* settleFibers;
           yield* dispatcher.tick;
           yield* settleFibers;
           yield* dispatcher.tick;
-          expect(world.proofsStarted).toHaveLength(2);
-          expect(world.merged).toHaveLength(2);
+          expect(world.proofsStarted).toEqual(["c1", "c2"]);
+          expect(world.proofRuns).toBe(2);
         }),
       ).pipe(Effect.provide(layerFor(world)));
-    }),
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() =>
+          writeFileSync(
+            join(policies, "pipelines.json"),
+            JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.worktree } }),
+          ),
+        ),
+      ),
+    ),
   );
 
   it.live("a verdict whose target moved holds the landing and the next tick proves again", () =>
@@ -3462,7 +3690,7 @@ describe("a fleet that is not running", () => {
 
       expect(world.writes).toEqual(
         expect.arrayContaining([
-          "repository.merge",
+          "repository.mergeBatch",
           "repository.remove",
           "records.release",
           "records.write",
