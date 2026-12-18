@@ -259,6 +259,8 @@ class World {
   readonly movedTips = new Map<string, string>();
   /** The worktrees holding uncommitted work, which `holdsWork` reports. */
   readonly dirty = new Set<string>();
+  /** Worktrees whose status git cannot read. */
+  readonly unreadable = new Set<string>();
   /** The linked worktrees git has registered, by path, with the branch each has out. */
   readonly linkedWorktrees = new Map<string, string | undefined>();
   /** The commit message of every work commit a tick made, in order. */
@@ -732,7 +734,10 @@ class World {
     changes: () => Effect.sync(() => (this.treeDirty ? ["uncommitted.txt"] : [])),
     head: () => Effect.sync(() => this.headCommit),
     differs: () => Effect.succeed(true),
-    holdsWork: (directory: string) => Effect.sync(() => this.dirty.has(directory)),
+    holdsWork: (directory: string) =>
+      this.unreadable.has(directory)
+        ? Effect.fail(new RepositoryError({ directory, detail: "fatal: index file corrupt" }))
+        : Effect.sync(() => this.dirty.has(directory)),
     commitWork: (directory: string, _branch: string, message: string) =>
       this.write("repository.commitWork", () => {
         this.commits.push(message);
@@ -5233,7 +5238,16 @@ describe("a route's workspace blocks", () => {
         });
         expect(world.branches.get(`foreman/${id}`)?.tip).toBe("p1");
 
+        // An unread status is not a clean tree: the worktree stays.
         world.dirty.delete(worktree);
+        world.unreadable.add(worktree);
+        expect(yield* Effect.flip(submit(world, "patch", "review", id))).toMatchObject({
+          detail: expect.stringContaining("git could not say"),
+        });
+        expect(world.closed).not.toContain(id);
+        expect(world.branches.get(`foreman/${id}`)?.tip).toBe("p1");
+
+        world.unreadable.delete(worktree);
         yield* submit(world, "patch", "review", id);
         expect(world.closed).toContain(id);
         expect(world.branches.get(`foreman/${id}`)?.tip).toBe("p2");

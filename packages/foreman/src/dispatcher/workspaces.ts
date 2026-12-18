@@ -365,19 +365,37 @@ export const makeWorkspaces = Effect.gen(function* () {
   ) =>
     repository.worktrees(project.directory).pipe(
       Effect.flatMap((worktrees) =>
-        Effect.forEach(tasks, (task) => {
-          const holding = worktreeForTask(worktrees, task, project);
-          return holding === undefined
-            ? Effect.succeed([] as ReadonlyArray<string>)
-            : repository.holdsWork(holding.path, labelFor(task.id)).pipe(
-                Effect.map((holds) => (holds ? [task.id] : [])),
-                Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-              );
-        }),
+        Effect.forEach(tasks, (task) =>
+          holdsWorkIn(worktrees, task, project).pipe(
+            Effect.map((holds) => (holds ? [task.id] : [])),
+            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+          ),
+        ),
       ),
       Effect.map((held) => held.flat()),
       Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
     );
+
+  const holdsWorkIn = (
+    worktrees: ReadonlyArray<Worktree>,
+    task: Item,
+    project: Pick<Project, "name">,
+  ) => {
+    const holding = worktreeForTask(worktrees, task, project);
+    return holding === undefined
+      ? Effect.succeed(false)
+      : repository.holdsWork(holding.path, labelFor(task.id));
+  };
+
+  /**
+   * Whether the task's worktree holds uncommitted work, failing when git
+   * cannot say. For a caller about to remove the worktree: there an unread
+   * status is not evidence the tree is clean.
+   */
+  const worktreeHoldsWork = (task: Item, project: Pick<Project, "name" | "directory">) =>
+    repository
+      .worktrees(project.directory)
+      .pipe(Effect.flatMap((worktrees) => holdsWorkIn(worktrees, task, project)));
 
   const holdsUncommittedWork = (task: Item, project: Pick<Project, "name" | "directory">) =>
     holdingUncommittedWork([task], project).pipe(Effect.map((held) => held.length > 0));
@@ -504,6 +522,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     targetHoldsOf,
     branchCommitted,
     holdingUncommittedWork,
+    worktreeHoldsWork,
     holdsIntervenableWork,
     repositoryFor,
     teardown,

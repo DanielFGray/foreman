@@ -1017,6 +1017,27 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       }),
   );
 
+  // A caller about to remove a worktree reads this answer; "no work" for a
+  // status git could not read would let it delete the work.
+  it.effect("fails, instead of answering no work, when a worktree's status cannot be read", () =>
+    Effect.gen(function* () {
+      const here = yield* checkoutIn("foreman-unreadable-");
+      const worktree = join(here, "..", "review");
+      const task = "foreman/ts-unreadable";
+      yield* git(here, "init", "-q", "-b", "main");
+      yield* git(here, "commit", "-q", "--allow-empty", "-m", "start");
+      yield* git(here, "worktree", "add", "-q", "-b", task, worktree);
+      writeFileSync(join(worktree, "untracked.txt"), "work\n");
+      const gitDir = yield* git(worktree, "rev-parse", "--absolute-git-dir");
+      writeFileSync(join(gitDir, "index"), "not an index");
+
+      const answer = yield* Effect.result(holdsWork(worktree, task));
+
+      expect(answer._tag).toBe("Failure");
+      expect(existsSync(join(worktree, "untracked.txt"))).toBe(true);
+    }),
+  );
+
   // A check judges one commit of a branch that has not landed, so it must see
   // that commit's tree and leave the operator's checkout as it was.
   it.effect("checks a branch's commit in the proving ground, against where it was cut", () =>

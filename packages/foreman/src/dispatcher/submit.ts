@@ -20,7 +20,7 @@ export const makeSubmit = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const { readWorld } = yield* makeReading;
   const { record } = yield* makeRunActions;
-  const { rangeBetween, holdingUncommittedWork, teardown } = yield* makeWorkspaces;
+  const { rangeBetween, worktreeHoldsWork, teardown } = yield* makeWorkspaces;
 
   return Effect.fn("foreman.submit")(function* (
     directory: string,
@@ -132,7 +132,15 @@ export const makeSubmit = Effect.gen(function* () {
           detail: `${taskBranch} holds commits ${branch} does not. Merge them into ${branch}, or submit ${taskBranch} itself with --task ${task.id}`,
         });
       }
-      if ((yield* holdingUncommittedWork([task], project)).length > 0) {
+      const holdsWork = yield* worktreeHoldsWork(task, project).pipe(
+        Effect.mapError(
+          (error) =>
+            new Refused({
+              detail: `git could not say whether a worktree of ${taskBranch} holds uncommitted work, so nothing was changed: ${error.detail}`,
+            }),
+        ),
+      );
+      if (holdsWork) {
         return yield* new Refused({
           detail: `a worktree of ${taskBranch} holds uncommitted work. Commit or discard it, then submit again`,
         });
