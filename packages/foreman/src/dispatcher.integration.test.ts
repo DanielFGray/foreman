@@ -3441,6 +3441,62 @@ describe("a project's proving fiber", () => {
     }),
   );
 
+  // A fast-forward leaves no merge commit of its own on the target, so inside
+  // a batch nothing would tell its move from the batch's.
+  it.live("a fast-forward landing proves alone", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 2, fallback: 0 });
+      // The first-priority task lands by fast-forward, any other by merge.
+      writeFileSync(
+        join(policies, "pipelines.json"),
+        JSON.stringify({
+          pipelines: {
+            test: {
+              nodes: [
+                ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+                  node.kind === "gate" && node.id === "land-gate" ? { ...node, next: "how" } : node,
+                ),
+                {
+                  kind: "router",
+                  id: "how",
+                  routes: [{ when: "priority=1", to: "land-fast" }],
+                  else: "land",
+                },
+                { kind: "land", id: "land-fast", how: "fast-forward" },
+              ],
+            },
+          },
+        }),
+      );
+      const world = worldWith(["ts-fast", "c1"], ["ts-merge", "c2"]);
+      world.tasks.set("ts-merge", { ...world.tasks.get("ts-merge")!, priority: 2 });
+      world.proofGate = yield* Deferred.make<void>();
+
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          expect(world.proofsStarted).toEqual(["c1"]);
+          yield* Deferred.succeed(world.proofGate!, undefined);
+          yield* settleFibers;
+          yield* dispatcher.tick;
+          yield* settleFibers;
+          yield* dispatcher.tick;
+          expect(world.proofsStarted).toEqual(["c1", "c2"]);
+          expect(world.proofRuns).toBe(2);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() =>
+          writeFileSync(
+            join(policies, "pipelines.json"),
+            JSON.stringify({ pipelines: { test: EXAMPLE_PIPELINES.worktree } }),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.live("a verdict whose target moved holds the landing and the next tick proves again", () =>
     Effect.gen(function* () {
       usePolicy({ slots: 1, fallback: 0 });

@@ -17,6 +17,8 @@ When a project's proving fiber is free, it takes every approved branch waiting
 at the land step that could land now, up to four, in queue order. It does not
 wait to fill a batch. The queue is derived from tasks at their land step;
 foreman stores no second queue. A `target:red` task is proved alone and first.
+A fast-forward landing is proved alone: it leaves no merge commit of its own,
+so the target's one move for a batch would not name its landing.
 
 A branch could land now when its tip is still the approved commit, its
 protected patch is empty or approved, and its protection was read against the

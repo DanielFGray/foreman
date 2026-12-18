@@ -765,8 +765,10 @@ export const makeLanding = Effect.gen(function* () {
               (candidate.block.how ?? "merge") === "merge" &&
               !verdicts.has(candidate.task.id),
           );
+        // A fast-forward proves alone too: it leaves no merge commit of its
+        // own, so in a batch the target's one move would not name its landing.
         const peers =
-          knownRed !== undefined || fixesRed
+          knownRed !== undefined || fixesRed || how !== "merge"
             ? []
             : (yield* Effect.forEach(later, ({ task: candidate }) =>
                 branchBeside(candidate, project, inspected),
