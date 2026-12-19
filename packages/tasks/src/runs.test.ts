@@ -560,6 +560,27 @@ layer(freshRuns(), { buildPerTest: true })("naming an exit", (it) => {
     }),
   );
 
+  it.effect(
+    "a blocked ending stands on the open run, and its run closes with it and its notes",
+    () =>
+      Effect.gen(function* () {
+        const closed = yield* Effect.gen(function* () {
+          const runs = yield* Runs;
+          const tasks = yield* Tasks;
+          const id = yield* filed;
+          yield* tasks.send(id, "start");
+          const run_ = yield* runs.openRun(run({ task: id, node: "author" }));
+          yield* runs.recordExit(id, { ending: "blocked-decision", notes: "which store wins?" });
+          yield* runs.closeRun(run_, { ending: "released" });
+          return (yield* runs.recordsOf([id])).map((r) => [
+            Option.getOrUndefined(r.ending),
+            Option.getOrUndefined(r.notes),
+          ]);
+        });
+        expect(closed).toEqual([["blocked-decision", "which store wins?"]]);
+      }),
+  );
+
   it.effect("is refused with no open run, or with a process ending's name, and moves nothing", () =>
     Effect.gen(function* () {
       const [none, process, status] = yield* Effect.gen(function* () {
