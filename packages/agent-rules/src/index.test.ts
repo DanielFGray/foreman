@@ -246,6 +246,10 @@ describe("headless agents", () => {
     'claude -p "fix it"',
     "claude --print --model opus",
     "pi -p 'review x'",
+    'agy -p "fix it"',
+    "agy -p='fix it'",
+    'agy --print "fix it"',
+    'agy --prompt="fix it"',
     'codex exec "do x"',
     'opencode run "do x"',
     "cd x && claude -p y | tee out",
@@ -265,6 +269,8 @@ describe("headless agents", () => {
     "opencode debug config",
     'hc run --bg --name x claude "task"',
     "pi --model a/b",
+    "agy usage --json",
+    'agy --mode auto -i "task"',
     "echo claude -p",
   ])("%s runs", (command) => {
     expect(judge(command, operator)._tag).not.toBe("Deny");

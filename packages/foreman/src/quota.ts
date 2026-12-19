@@ -1,4 +1,10 @@
-import { accountName, spendsName, type Account, type Spends } from "./account.ts";
+import {
+  accountName,
+  spendsName,
+  type Account,
+  type AntigravityGroup,
+  type Spends,
+} from "./account.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
@@ -50,14 +56,22 @@ export const USAGE_REFRESH_INTERVAL = Duration.minutes(5);
 
 export class Quota extends Context.Service<Quota>()("Quota", {
   make: Effect.gen(function* () {
-    const [go, codex, claude, cursor] = yield* Effect.all([
+    const [go, codex, claude, cursor, antigravity] = yield* Effect.all([
       goProbe,
       codexProbe,
       claudeProbe,
       cursorProbe,
+      antigravityProbe,
     ]);
 
-    const probes = { claude, codex, go, cursor } as const;
+    const probes = {
+      claude,
+      codex,
+      go,
+      cursor,
+      "antigravity-gemini": antigravity("gemini"),
+      "antigravity-claude-gpt": antigravity("claude-gpt"),
+    } as const;
     /** What the account `spends` names has left of its allowance. */
     const cache = yield* makeUsageCache((probeName, account) =>
       boundedUsage(account, probes[probeName](account)),
@@ -242,7 +256,16 @@ export const walledSeats = (
 
 /** Where an account's allowance is read: one of the probes, or nowhere and why. */
 export type UsageSource =
-  | { readonly _tag: "Probe"; readonly probe: "claude" | "codex" | "go" | "cursor" }
+  | {
+      readonly _tag: "Probe";
+      readonly probe:
+        | "claude"
+        | "codex"
+        | "go"
+        | "cursor"
+        | "antigravity-gemini"
+        | "antigravity-claude-gpt";
+    }
   | { readonly _tag: "None"; readonly detail: string; readonly permanent: boolean };
 
 /**
@@ -255,7 +278,9 @@ export const usageSourceOf = (spends: Spends): UsageSource => {
   if (spends._tag === "Unread") {
     return { _tag: "None", detail: spends.reason, permanent: spends.permanent };
   }
-  const probe = (name: "claude" | "codex" | "go" | "cursor"): UsageSource => ({
+  const probe = (
+    name: "claude" | "codex" | "go" | "cursor" | "antigravity-gemini" | "antigravity-claude-gpt",
+  ): UsageSource => ({
     _tag: "Probe",
     probe: name,
   });
@@ -265,6 +290,8 @@ export const usageSourceOf = (spends: Spends): UsageSource => {
     Match.when({ vendor: "openai", login: "subscription" }, () => probe("codex")),
     Match.when({ vendor: "opencode", login: "go" }, () => probe("go")),
     Match.when({ vendor: "cursor" }, () => probe("cursor")),
+    Match.when({ vendor: "google", login: "gemini" }, () => probe("antigravity-gemini")),
+    Match.when({ vendor: "google", login: "claude-gpt" }, () => probe("antigravity-claude-gpt")),
     Match.when({ vendor: "opencode", login: "zen" }, () =>
       none("no zen usage endpoint — the pay-as-you-go balance is not exposed"),
     ),
@@ -976,6 +1003,138 @@ const cursorProbe = Effect.gen(function* () {
         cause instanceof QuotaError ? cause : asQuotaError(provider, cause),
       ),
     );
+});
+
+// ------------------------------------------------------- google (antigravity)
+
+const AgyBucket = S.Struct({
+  id: S.String,
+  window: S.String,
+  remaining_fraction: S.Finite,
+  reset_time: S.optional(S.NullOr(S.String)),
+});
+
+const AgyGroup = S.Struct({
+  name: S.String,
+  buckets: S.Array(AgyBucket),
+});
+
+const AgyUsageReply = S.Struct({
+  status: S.optional(S.String),
+  command: S.Struct({
+    name: S.String,
+    data: S.Struct({
+      groups: S.Array(AgyGroup),
+    }),
+  }),
+});
+
+const AGY_GROUP_NAME: Record<AntigravityGroup, string> = {
+  gemini: "Gemini Models",
+  "claude-gpt": "Claude and GPT models",
+};
+
+const agyWindowMinutes = (window: string): number | undefined => {
+  if (window === "weekly") return 7 * 24 * 60;
+  if (window === "5h") return 5 * 60;
+  return undefined;
+};
+
+const agyResetDate = (value: string | null | undefined): Date | undefined => {
+  if (value === undefined || value === null || value === "") return undefined;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : undefined;
+};
+
+/**
+ * Reads one quota group out of `agy usage --json` into paced allowances.
+ *
+ * `agy` reports `remaining_fraction` in 0..1 and omits `reset_time` while a
+ * bucket is unused at 100% remaining. Missing `reset_time` stays absent so
+ * an unused bucket never enters a break.
+ */
+export const antigravityUsageFrom = (
+  account: string,
+  group: AntigravityGroup,
+  body: unknown,
+): Effect.Effect<Usage, QuotaError | S.SchemaError> =>
+  Effect.gen(function* () {
+    const decoded = yield* S.decodeUnknownEffect(AgyUsageReply)(body);
+    const expected = AGY_GROUP_NAME[group];
+    const matched = decoded.command.data.groups.find((one) => one.name === expected);
+    if (matched === undefined || matched.buckets.length === 0) {
+      return yield* new QuotaError({
+        account,
+        detail: `agy usage carried no windows for ${expected}`,
+        permanent: false,
+      });
+    }
+    return {
+      account,
+      plan: undefined,
+      allowances: matched.buckets.map((bucket) => ({
+        window: bucket.window,
+        minutes: agyWindowMinutes(bucket.window),
+        usedPercent: Math.min(100, Math.max(0, (1 - bucket.remaining_fraction) * 100)),
+        resetsAt: agyResetDate(bucket.reset_time),
+      })),
+    } satisfies Usage;
+  });
+
+/**
+ * Antigravity states both Google AI Pro quota groups in one `agy usage --json`
+ * call. A short TTL cache shares that single process across concurrent reads
+ * for the Gemini and Claude/GPT accounts within one tick.
+ */
+const antigravityProbe = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+  const readAll = Effect.gen(function* () {
+    const process = yield* spawner.spawn(
+      ChildProcess.make("agy", ["usage", "--json"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    );
+    const [exitCode, stdout, stderr] = yield* Effect.all(
+      [
+        process.exitCode,
+        Stream.decodeText(process.stdout).pipe(Stream.mkString),
+        Stream.decodeText(process.stderr).pipe(Stream.mkString),
+      ],
+      { concurrency: 3 },
+    );
+    const code = Number(exitCode);
+    if (code !== 0) {
+      const combined = `${stdout}\n${stderr}`.toLowerCase();
+      const signedOut = combined.includes("not signed in");
+      return yield* new QuotaError({
+        account: "antigravity",
+        detail: signedOut ? "agy is not signed in — run agy login" : `agy usage exited ${code}`,
+        permanent: signedOut,
+      });
+    }
+    return yield* S.decodeEffect(S.fromJsonString(AgyUsageReply))(stdout.trim());
+  }).pipe(Effect.scoped);
+
+  const shared = yield* Effect.cachedWithTTL(readAll, (exit) =>
+    Exit.isSuccess(exit) ? Duration.seconds(30) : Duration.zero,
+  );
+
+  return (group: AntigravityGroup) =>
+    (account: string): Effect.Effect<Usage, QuotaError> =>
+      shared.pipe(
+        Effect.flatMap((reply) => antigravityUsageFrom(account, group, reply)),
+        Effect.mapError((cause) =>
+          cause instanceof QuotaError
+            ? new QuotaError({
+                account,
+                detail: cause.detail,
+                permanent: cause.permanent,
+              })
+            : asQuotaError(account, cause),
+        ),
+      );
 });
 
 export const windowName = (rank: string, durationMins: number | undefined): string =>

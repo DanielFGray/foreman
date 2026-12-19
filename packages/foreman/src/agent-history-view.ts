@@ -14,7 +14,7 @@ export const AgentTurn = S.Struct({
 
 /** The session a terminal's agent is in, and its last turns, oldest first. */
 export const AgentHistoryView = S.Struct({
-  source: S.Literals(["claude", "codex", "cursor", "opencode"]),
+  source: S.Literals(["antigravity", "claude", "codex", "cursor", "opencode"]),
   sessionId: S.String,
   turns: S.Array(AgentTurn),
 });

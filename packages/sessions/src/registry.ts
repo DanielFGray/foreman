@@ -1,4 +1,5 @@
 /** Which source owns an id, and how to read it once found. */
+import { antigravity } from "./antigravity";
 import { claude } from "./claude";
 import { codex } from "./codex";
 import { cursor } from "./cursor";
@@ -6,7 +7,7 @@ import { opencode } from "./opencode";
 import { chooseSession, continuesLast, harnessOf, sessionIdFromArgv, type Launch } from "./find";
 import type { Found, LoadOptions, Source, SourceName } from "./types";
 
-const sources: Record<SourceName, Source> = { claude, codex, cursor, opencode };
+const sources: Record<SourceName, Source> = { antigravity, claude, codex, cursor, opencode };
 
 /**
  * opencode ids carry a `ses_` prefix, so the source needs no scan. The other
@@ -16,13 +17,24 @@ const sources: Record<SourceName, Source> = { claude, codex, cursor, opencode };
 const OPENCODE_PREFIX = "ses_";
 
 export function isSourceName(value: string): value is SourceName {
-  return value === "claude" || value === "codex" || value === "cursor" || value === "opencode";
+  return (
+    value === "antigravity" ||
+    value === "claude" ||
+    value === "codex" ||
+    value === "cursor" ||
+    value === "opencode"
+  );
 }
 
 export function resolve(query: string, only?: SourceName): Found[] {
   if (only !== undefined) return sources[only].locate(query);
   if (query.startsWith(OPENCODE_PREFIX)) return opencode.locate(query);
-  return [...claude.locate(query), ...codex.locate(query), ...cursor.locate(query)];
+  return [
+    ...antigravity.locate(query),
+    ...claude.locate(query),
+    ...codex.locate(query),
+    ...cursor.locate(query),
+  ];
 }
 
 export function load(found: Found, options: LoadOptions) {
@@ -52,6 +64,7 @@ export function locateSession(launch: Launch): Found | null {
 /** Newest sessions across every source, for the report that lists what exists. */
 export function recent(limit: number): Found[] {
   const all = [
+    ...antigravity.recent(limit),
     ...claude.recent(limit),
     ...codex.recent(limit),
     ...cursor.recent(limit),

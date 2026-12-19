@@ -9,6 +9,7 @@ describe("sessionIdFromArgv", () => {
     expect(sessionIdFromArgv(["claude", "--resume", ID, "--no-chrome"])).toBe(ID);
     expect(sessionIdFromArgv(["claude", "--session-id", ID])).toBe(ID);
     expect(sessionIdFromArgv(["claude", `--resume=${ID}`])).toBe(ID);
+    expect(sessionIdFromArgv(["agy", "--conversation", ID])).toBe(ID);
     expect(sessionIdFromArgv(["opencode", "-s", "ses_abc123"])).toBe("ses_abc123");
   });
 
@@ -27,6 +28,8 @@ describe("sessionIdFromArgv", () => {
 describe("harnessOf", () => {
   test("app name first, then the program", () => {
     expect(harnessOf({ app: "claude-code", argv: [] })).toBe("claude");
+    expect(harnessOf({ app: "antigravity", argv: ["agy"] })).toBe("antigravity");
+    expect(harnessOf({ app: null, argv: ["/usr/bin/agy", "-i", "hi"] })).toBe("antigravity");
     expect(harnessOf({ app: null, argv: ["/home/u/.local/bin/codex", "resume"] })).toBe("codex");
     expect(harnessOf({ app: "zsh", argv: ["zsh"] })).toBeNull();
   });
