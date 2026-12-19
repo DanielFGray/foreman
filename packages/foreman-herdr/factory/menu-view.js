@@ -1,10 +1,10 @@
-// The popup that a right-click on the floor opens (`menu.js` makes its items).
+// The popup that a right-click on the floor or a pane header opens (`menu.js` and `pane.js` make its items).
 // It is another copy of this mod (`part: "menu"`), so it holds its own state:
 // the item armed to confirm, and the text input of a rename. A mod's text input
 // must be made in `init` or a handler, never in `render`.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, props, run } from "herdr";
+import { checking, closeOverlay, openOverlay, props, run } from "herdr";
 import { doneText, ITEM_HEIGHT, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
 import { reasonOf } from "./reason.js";
@@ -103,6 +103,7 @@ const pick = (view, item, cx) => {
   close();
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
+  else if (act.do === "move") openMovePane(act);
   else run(act.command, act.args);
 };
 
@@ -128,5 +129,17 @@ const callProject = (view, act, cx) => {
     cx.notify();
   });
 };
+
+// The move-pane overlay (`move-pane-view.js`), placed like herdr-app's own.
+const openMovePane = (act) =>
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    at: "top",
+    offset: 40,
+    width: 420,
+    height: 0.7,
+    props: { part: "move-pane", terminal: act.terminal, pane: act.pane },
+  });
 
 const close = () => closeOverlay(props().overlay);
