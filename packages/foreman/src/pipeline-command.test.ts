@@ -10,7 +10,7 @@ import { pipelineCommand as pipelineCommandWith } from "./pipeline-command.ts";
 import { readPipelines } from "./pipeline-file.ts";
 
 import { cheapRungPlatform } from "./scratch-store.ts";
-import { PLAIN_PIPELINES } from "./pipeline-fixture.ts";
+import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-pipeline-command-"));
 const path = join(folder, "pipelines.json");
@@ -34,7 +34,7 @@ const run = (...args: ReadonlyArray<string>) =>
   Command.runWith(pipelineCommand, { version: "test" })(args);
 
 /** Sets the checkout pipeline for amux: the drawing a test then edits. */
-const setCheckout = () => run("set", "amux", fileWith(PLAIN_PIPELINES.checkout));
+const setCheckout = () => run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout));
 
 /** The detail of the error a refused command fails with. */
 const refusal = (...args: ReadonlyArray<string>) =>
@@ -50,7 +50,7 @@ const fileWith = (pipeline: unknown) => {
 };
 
 const pinned = {
-  nodes: PLAIN_PIPELINES.worktree.nodes.map((node) =>
+  nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
     node.id === "author" ? { ...node, model: "cheap" } : node,
   ),
 };
@@ -72,7 +72,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })("foreman pipeline", (it)
   it.effect("set refuses a pipeline the ladder cannot run, and writes nothing", () =>
     Effect.gen(function* () {
       const gone = {
-        nodes: PLAIN_PIPELINES.worktree.nodes.map((node) =>
+        nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
           node.id === "author" ? { ...node, model: "strong" } : node,
         ),
       };
@@ -149,9 +149,9 @@ layer(cheapRungPlatform, { excludeTestServices: true })("drawing a draft", (it) 
         yield* setCheckout();
         yield* run("edit", "amux", change({ _tag: "Remove", id: "climb" }));
         expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
-          PLAIN_PIPELINES.checkout,
+          EXAMPLE_PIPELINES.checkout,
         );
-        expect(draftOf().base).toEqual(PLAIN_PIPELINES.checkout);
+        expect(draftOf().base).toEqual(EXAMPLE_PIPELINES.checkout);
         expect(draftOf().pipeline.nodes.some((node: { id: string }) => node.id === "climb")).toBe(
           false,
         );
@@ -167,12 +167,12 @@ layer(cheapRungPlatform, { excludeTestServices: true })("drawing a draft", (it) 
         expect(draftOf().pipeline.positions).toEqual({ climb: { x: 240, y: 120 } });
         // The drawing the project runs is untouched until save, and its wires are the same ones.
         expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
-          PLAIN_PIPELINES.checkout,
+          EXAMPLE_PIPELINES.checkout,
         );
         yield* run("save", "amux");
         const saved = JSON.parse(readFileSync(path, "utf8")).pipelines.amux;
         expect(saved.positions).toEqual({ climb: { x: 240, y: 120 } });
-        expect(saved.nodes).toEqual(PLAIN_PIPELINES.checkout.nodes);
+        expect(saved.nodes).toEqual(EXAMPLE_PIPELINES.checkout.nodes);
       }),
   );
 
@@ -227,7 +227,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })("drawing a draft", (it) 
     () =>
       Effect.gen(function* () {
         yield* setCheckout();
-        yield* run("set", "amux", fileWith(PLAIN_PIPELINES.checkout));
+        yield* run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout));
         yield* run(
           "edit",
           "amux",
@@ -285,7 +285,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })("drawing a draft", (it) 
   it.effect("MakeComposite carries the definition on the draft, and save writes both", () =>
     Effect.gen(function* () {
       yield* setCheckout();
-      yield* run("set", "amux", fileWith(PLAIN_PIPELINES.checkout));
+      yield* run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout));
       yield* run(
         "edit",
         "amux",
@@ -312,8 +312,8 @@ layer(cheapRungPlatform, { excludeTestServices: true })("drawing a draft", (it) 
     () =>
       Effect.gen(function* () {
         yield* setCheckout();
-        yield* run("set", "amux", fileWith(PLAIN_PIPELINES.checkout));
-        yield* run("set", "fibrae", fileWith(PLAIN_PIPELINES.checkout));
+        yield* run("set", "amux", fileWith(EXAMPLE_PIPELINES.checkout));
+        yield* run("set", "fibrae", fileWith(EXAMPLE_PIPELINES.checkout));
         const make = change({
           _tag: "MakeComposite",
           ids: ["review-gate", "review"],
@@ -335,7 +335,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })("drawing a draft", (it) 
   it.effect("one change of a land to pull-request leaves a draft that saves", () =>
     Effect.gen(function* () {
       yield* setCheckout();
-      yield* run("set", "amux", fileWith(PLAIN_PIPELINES.worktree));
+      yield* run("set", "amux", fileWith(EXAMPLE_PIPELINES.worktree));
       yield* run(
         "edit",
         "amux",
@@ -364,7 +364,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })("drawing a draft", (it) 
       );
       expect(yield* refusal("save", "amux")).toMatch(/cannot run/);
       expect(JSON.parse(readFileSync(path, "utf8")).pipelines.amux).toEqual(
-        PLAIN_PIPELINES.checkout,
+        EXAMPLE_PIPELINES.checkout,
       );
       expect(draftOf()).toBeDefined();
     }),
@@ -656,7 +656,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })("foreman pipeline check"
     Effect.gen(function* () {
       const drawn = {
         nodes: [
-          ...PLAIN_PIPELINES.checkout.nodes,
+          ...EXAMPLE_PIPELINES.checkout.nodes,
           {
             kind: "composite",
             id: "unknown",
@@ -698,7 +698,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })("foreman pipeline check"
         path,
         JSON.stringify({ pipelines: {}, composites: { "review-loop": reviewLoop } }),
       );
-      const nodes = PLAIN_PIPELINES.checkout.nodes
+      const nodes = EXAMPLE_PIPELINES.checkout.nodes
         .filter((node) => node.id !== "review-gate" && node.id !== "review")
         .map((node) =>
           node.kind === "agent" && node.id === "author"
@@ -772,7 +772,7 @@ layer(cheapRungPlatform, { excludeTestServices: true })(
     });
     const drawn = {
       nodes: [
-        ...PLAIN_PIPELINES.checkout.nodes
+        ...EXAMPLE_PIPELINES.checkout.nodes
           .filter((node) => node.id !== "review-gate" && node.id !== "review")
           .map((node) =>
             node.kind === "agent" && node.id === "author"

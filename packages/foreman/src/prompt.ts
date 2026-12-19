@@ -4,7 +4,6 @@ import { labelFor } from "./fleet.ts";
 import { authorClaim, submissionOf } from "./lap.ts";
 import {
   type AgentNode,
-  type BlockedReason,
   claimOf,
   type Exit,
   instructionsOf,
@@ -423,8 +422,7 @@ const exitsSection = (block: AgentNode, { task, workspace, pipeline }: AgentRun)
     "End your run by naming one exit:",
     "",
     ...block.exits.map(
-      (exit) =>
-        `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit, pipeline, outside, task.id)}`,
+      (exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit, pipeline, outside)}`,
     ),
     "",
     `Name exactly one exit; a second replaces the first. If you name none, the task ${block.stopped === "park" ? "parks" : "retries"}.${onBranch ? ` While ${labelFor(task.id)} conflicts with its target, foreman refuses an exit that hands it on, and a task whose author names none parks.` : ""}`,
@@ -438,33 +436,7 @@ const exitsSection = (block: AgentNode, { task, workspace, pipeline }: AgentRun)
   ].join("\n");
 };
 
-/**
- * When an agent names a wall, and what it records first, per reason. The
- * task parks with no failure charged, so the next rung does not meet the
- * same wall.
- */
-const wallHelp = (task: string, reason: BlockedReason): string => {
-  switch (reason) {
-    case "decision":
-      return `a decision only the operator can make blocks the work. File it first: \`foreman add "<the question>" -l question\` with \`-p\` for this project, then \`foreman blocks <question id> ${task}\`.`;
-    case "prerequisite":
-      return `another task must finish before this one can. Record it first: \`foreman blocks <that task> ${task}\`.`;
-    case "stale-brief":
-      return "the brief contradicts the code, and no reading of it is the work. Log each contradiction first with `foreman log`.";
-    case "environment":
-      return "the machine or its tools block the work, and no change in the repository fixes it. Log what you tried first with `foreman log`.";
-  }
-};
-
-const whereTo = (
-  exit: Exit,
-  pipeline: Pipeline | undefined,
-  outside: boolean,
-  task: string,
-): string => {
-  if (exit.blocked !== undefined) {
-    return `${wallHelp(task, exit.blocked)} Your notes say what unblocks it. The task parks for the operator, and no failure is charged.`;
-  }
+const whereTo = (exit: Exit, pipeline: Pipeline | undefined, outside: boolean): string => {
   if (outside && returnsToAuthor(pipeline, exit)) {
     return "the task parks for the operator with your findings.";
   }

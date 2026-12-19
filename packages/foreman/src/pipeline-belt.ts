@@ -918,21 +918,6 @@ export const setEmpty = (
     }),
   );
 
-/** Marks an agent's exit as a wall for `blocked`, or unmarks it (`Exit.blocked`). */
-export const setBlocked = (
-  pipeline: Drawing,
-  id: string,
-  name: string,
-  blocked: Exit["blocked"],
-): Drawing =>
-  mapExits(pipeline, id, (exits) =>
-    exits.map((exit) => {
-      if (exit.name !== name) return exit;
-      const { blocked: _blocked, ...rest } = exit;
-      return blocked === undefined ? rest : { ...rest, blocked };
-    }),
-  );
-
 /** Drops an exit. The blocks only it reached stay, as with a dropped route. */
 export const removeExit = (pipeline: Drawing, id: string, name: string): Drawing =>
   mapExits(pipeline, id, (exits) => exits.filter((exit) => exit.name !== name));

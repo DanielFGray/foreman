@@ -32,34 +32,6 @@ export const EXAMPLE_PIPELINES = {
   direct: S.decodeUnknownSync(Pipeline)(direct),
 } satisfies Record<string, Pipeline>;
 
-/**
- * An example without its walls: the blocked exits and the park blocks only
- * they lead to. Tests of the engine's structure (belts, layout, composites,
- * edits) read this, so a change to the walls a blueprint ships does not move
- * their expectations; tests of the examples themselves read `EXAMPLE_PIPELINES`.
- */
-const withoutWalls = (pipeline: Pipeline): Pipeline => {
-  const kept = pipeline.nodes.map((node) =>
-    node.kind === "agent"
-      ? { ...node, exits: node.exits.filter((exit) => exit.blocked === undefined) }
-      : node,
-  );
-  const walled = new Set(
-    pipeline.nodes.flatMap((node) =>
-      node.kind === "agent"
-        ? node.exits.flatMap((exit) => (exit.blocked === undefined || !exit.to ? [] : [exit.to]))
-        : [],
-    ),
-  );
-  return { nodes: kept.filter((node) => !(node.kind === "park" && walled.has(node.id))) };
-};
-
-export const PLAIN_PIPELINES = {
-  checkout: withoutWalls(EXAMPLE_PIPELINES.checkout),
-  worktree: withoutWalls(EXAMPLE_PIPELINES.worktree),
-  direct: withoutWalls(EXAMPLE_PIPELINES.direct),
-} satisfies Record<string, Pipeline>;
-
 /** `insertOn` for a wire the fixture has, so a test reads the result directly. */
 export const insertedOn = (...args: Parameters<typeof insertOn>) => {
   const inserted = insertOn(...args);

@@ -49,30 +49,6 @@
           "name": "already-done",
           "to": "review-gate",
           "empty": "claim"
-        },
-        {
-          "id": "blocked-decision",
-          "name": "blocked-decision",
-          "to": "parked",
-          "blocked": "decision"
-        },
-        {
-          "id": "blocked-prerequisite",
-          "name": "blocked-prerequisite",
-          "to": "parked",
-          "blocked": "prerequisite"
-        },
-        {
-          "id": "blocked-stale-brief",
-          "name": "blocked-stale-brief",
-          "to": "parked",
-          "blocked": "stale-brief"
-        },
-        {
-          "id": "blocked-environment",
-          "name": "blocked-environment",
-          "to": "parked",
-          "blocked": "environment"
         }
       ]
     },
@@ -98,30 +74,6 @@
           "name": "returned",
           "to": "climb",
           "fails": "author"
-        },
-        {
-          "id": "blocked-decision",
-          "name": "blocked-decision",
-          "to": "parked",
-          "blocked": "decision"
-        },
-        {
-          "id": "blocked-prerequisite",
-          "name": "blocked-prerequisite",
-          "to": "parked",
-          "blocked": "prerequisite"
-        },
-        {
-          "id": "blocked-stale-brief",
-          "name": "blocked-stale-brief",
-          "to": "parked",
-          "blocked": "stale-brief"
-        },
-        {
-          "id": "blocked-environment",
-          "name": "blocked-environment",
-          "to": "parked",
-          "blocked": "environment"
         }
       ]
     },
@@ -134,10 +86,6 @@
     {
       "kind": "done",
       "id": "done"
-    },
-    {
-      "kind": "park",
-      "id": "parked"
     }
   ]
 }

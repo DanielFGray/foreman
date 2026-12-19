@@ -14,7 +14,7 @@ import {
   pipelineOf,
   COMMAND_KINDS,
   stagesOf,
-  PLAIN_PIPELINES,
+  EXAMPLE_PIPELINES,
 } from "./pipeline-fixture.ts";
 import { writtenDrawingOf } from "./pipeline-layout.ts";
 
@@ -51,7 +51,7 @@ describe("a pipeline built from nothing", () => {
   const stages = CHECKOUT_STAGES;
 
   test("edits alone build the checkout example, all but its exit ids", () => {
-    expect(withoutExitIds(stages.at(-1)!)).toEqual(withoutExitIds(PLAIN_PIPELINES.checkout));
+    expect(withoutExitIds(stages.at(-1)!)).toEqual(withoutExitIds(EXAMPLE_PIPELINES.checkout));
   });
 
   test("every drawing on the way is valid: a loose end idles a block, it is no problem", () => {

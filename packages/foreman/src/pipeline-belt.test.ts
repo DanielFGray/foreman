@@ -4,7 +4,7 @@ import { isExit } from "tasks";
 import { expand } from "./composite.ts";
 import { type Drawing, LANDED_EXIT, problemsOf, type SeatOffers } from "./pipeline.ts";
 import { applyChange } from "./pipeline-edit.ts";
-import { insertedOn, pipelineOf, COMMAND_KINDS, PLAIN_PIPELINES } from "./pipeline-fixture.ts";
+import { insertedOn, pipelineOf, COMMAND_KINDS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import {
   addExit,
   addRoute,
@@ -45,7 +45,7 @@ const at = (pipeline: Drawing) =>
 
 describe("the example pipeline as belts", () => {
   test("runs one belt, with the retry branch on a row of its own", () => {
-    expect(at(PLAIN_PIPELINES.worktree)).toEqual({
+    expect(at(EXAMPLE_PIPELINES.worktree)).toEqual({
       queue: [0, 0],
       branch: [1, 0],
       worktree: [2, 0],
@@ -58,7 +58,7 @@ describe("the example pipeline as belts", () => {
       "land-gate": [8, 0],
       land: [9, 0],
     });
-    const belt = beltOf(PLAIN_PIPELINES.worktree);
+    const belt = beltOf(EXAMPLE_PIPELINES.worktree);
     expect([belt.columns, belt.rows]).toEqual([10, 2]);
     // The author's two exits onward are two wires to the same gate.
     expect(belt.wires).toHaveLength(14);
@@ -72,7 +72,7 @@ describe("the example pipeline as belts", () => {
 describe("belt edits", () => {
   test("a block put on a wire runs on to where the wire went", () => {
     const { pipeline, id } = insertedOn(
-      PLAIN_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "review", port: "exit:approved" },
       "agent",
       undefined,
@@ -101,7 +101,7 @@ describe("belt edits", () => {
 
   test("a command put on a wire names no command until the operator sets one", () => {
     const { pipeline, id } = insertedOn(
-      PLAIN_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "author", port: "exit:done" },
       "command",
       "check",
@@ -137,7 +137,7 @@ describe("belt edits", () => {
 
   test("a command block's heavy setting is set, kept when absent, and cleared by false", () => {
     const { pipeline, id } = insertedOn(
-      PLAIN_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "author", port: "exit:done" },
       "command",
       "check",
@@ -185,7 +185,7 @@ describe("belt edits", () => {
 
   test("new blocks never reuse an id", () => {
     const first = insertedOn(
-      PLAIN_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "queue", port: "next" },
       "gate",
       undefined,
@@ -204,7 +204,7 @@ describe("belt edits", () => {
   });
 
   test("taking a block out joins the wires around it", () => {
-    const pipeline = remove(PLAIN_PIPELINES.worktree, "retry");
+    const pipeline = remove(EXAMPLE_PIPELINES.worktree, "retry");
     expect(node(pipeline, "worktree")).toMatchObject({ next: "start" });
     // The review's returned exit still reaches climb after the router goes.
     expect(ids(pipeline)).toContain("climb");
@@ -212,7 +212,7 @@ describe("belt edits", () => {
   });
 
   test("an end turns from land to done to park and back", () => {
-    const done = swapEnd(PLAIN_PIPELINES.worktree, "land");
+    const done = swapEnd(EXAMPLE_PIPELINES.worktree, "land");
     expect(node(done, "land")).toEqual({ kind: "done", id: "land" });
     const park = swapEnd(done, "land");
     expect(node(park, "land")).toEqual({ kind: "park", id: "land" });
@@ -220,7 +220,7 @@ describe("belt edits", () => {
   });
 
   test("a land is set to merge or fast-forward", () => {
-    const pipeline = configure(PLAIN_PIPELINES.worktree, "land", {
+    const pipeline = configure(EXAMPLE_PIPELINES.worktree, "land", {
       kind: "land",
       how: "fast-forward",
     });
@@ -229,7 +229,7 @@ describe("belt edits", () => {
   });
 
   test("a land set to go on takes its landed exit, loose until it is wired", () => {
-    const onward = configure(PLAIN_PIPELINES.worktree, "land", {
+    const onward = configure(EXAMPLE_PIPELINES.worktree, "land", {
       kind: "land",
       how: "merge",
       goesOn: true,
@@ -263,7 +263,7 @@ describe("belt edits", () => {
   });
 
   test("a land's one exit is landed: it is not added to, renamed, removed or charged", () => {
-    const onward = configure(PLAIN_PIPELINES.worktree, "land", {
+    const onward = configure(EXAMPLE_PIPELINES.worktree, "land", {
       kind: "land",
       how: "merge",
       goesOn: true,
@@ -280,7 +280,7 @@ describe("belt edits", () => {
   });
 
   test("a land is set to land onto a branch, and a setting without onto clears it", () => {
-    const onto = configure(PLAIN_PIPELINES.worktree, "land", {
+    const onto = configure(EXAMPLE_PIPELINES.worktree, "land", {
       kind: "land",
       how: "merge",
       onto: "develop",
@@ -293,7 +293,7 @@ describe("belt edits", () => {
 
   test("a land set to pull-request gets a publish gate, and one set back loses it", () => {
     for (const workspace of ["checkout", "worktree"] as const) {
-      const published = configure(PLAIN_PIPELINES[workspace], "land", {
+      const published = configure(EXAMPLE_PIPELINES[workspace], "land", {
         kind: "land",
         how: "pull-request",
         onto: "develop",
@@ -301,7 +301,7 @@ describe("belt edits", () => {
       expect(problemsOf(pipelineOf(published), OFFERS, COMMAND_KINDS)).toEqual([]);
       expect(gateSteps(published)).toContain("publish");
       const merged = configure(published, "land", { kind: "land", how: "merge" });
-      expect(merged).toEqual(PLAIN_PIPELINES[workspace]);
+      expect(merged).toEqual(EXAMPLE_PIPELINES[workspace]);
       const forwarded = configure(published, "land", { kind: "land", how: "fast-forward" });
       expect(gateSteps(forwarded)).not.toContain("publish");
       expect(problemsOf(pipelineOf(forwarded), OFFERS, COMMAND_KINDS)).toEqual([]);
@@ -309,7 +309,11 @@ describe("belt edits", () => {
   });
 
   test("a land reached through a composite instance still gets its publish gate", () => {
-    const made = makeComposite(PLAIN_PIPELINES.checkout, ["review-gate", "review"], "review-loop");
+    const made = makeComposite(
+      EXAMPLE_PIPELINES.checkout,
+      ["review-gate", "review"],
+      "review-loop",
+    );
     expect(made._tag).toBe("Made");
     if (made._tag !== "Made") return;
     const composites = { "review-loop": made.definition };
@@ -328,7 +332,7 @@ describe("belt edits", () => {
   });
 
   test("a pull-request land keeps the publish gate it has", () => {
-    const published = configure(PLAIN_PIPELINES.worktree, "land", {
+    const published = configure(EXAMPLE_PIPELINES.worktree, "land", {
       kind: "land",
       how: "pull-request",
     });
@@ -350,7 +354,7 @@ describe("belt edits", () => {
   });
 
   test("a land behind no land gate gets one with its publish gate", () => {
-    const authorGated = configure(PLAIN_PIPELINES.worktree, "land-gate", {
+    const authorGated = configure(EXAMPLE_PIPELINES.worktree, "land-gate", {
       kind: "gate",
       step: "author",
     });
@@ -367,16 +371,16 @@ describe("belt edits", () => {
   });
 
   test("a block's position is drawn state only: moving it moves no wire", () => {
-    const moved = move(PLAIN_PIPELINES.worktree, "climb", { x: 320.4, y: 48.6 });
+    const moved = move(EXAMPLE_PIPELINES.worktree, "climb", { x: 320.4, y: 48.6 });
     expect(moved.positions).toEqual({ climb: { x: 320, y: 49 } });
-    expect(moved.nodes).toEqual(PLAIN_PIPELINES.worktree.nodes);
+    expect(moved.nodes).toEqual(EXAMPLE_PIPELINES.worktree.nodes);
     expect(problemsOf(pipelineOf(moved), OFFERS, COMMAND_KINDS)).toEqual(
-      problemsOf(pipelineOf(PLAIN_PIPELINES.worktree), OFFERS, COMMAND_KINDS),
+      problemsOf(pipelineOf(EXAMPLE_PIPELINES.worktree), OFFERS, COMMAND_KINDS),
     );
   });
 
   test("taking a block out drops its position, and the last one leaves no empty map", () => {
-    const moved = move(PLAIN_PIPELINES.worktree, "climb", { x: 320, y: 48 });
+    const moved = move(EXAMPLE_PIPELINES.worktree, "climb", { x: 320, y: 48 });
     expect(move(moved, "author", { x: 20, y: 20 }).positions).toEqual({
       climb: { x: 320, y: 48 },
       author: { x: 20, y: 20 },
@@ -387,13 +391,16 @@ describe("belt edits", () => {
   });
 
   test("taking the worktree out leaves the task's branch in the operator's checkout", () => {
-    const pipeline = remove(PLAIN_PIPELINES.worktree, "worktree");
+    const pipeline = remove(EXAMPLE_PIPELINES.worktree, "worktree");
     expect(node(pipeline, "branch")).toMatchObject({ next: "retry" });
     expect(problemsOf(pipelineOf(pipeline), OFFERS, COMMAND_KINDS)).toEqual([]);
   });
 
   test("a branch and a worktree go on a wire with nothing to set", () => {
-    const direct = swapEnd(remove(remove(PLAIN_PIPELINES.worktree, "worktree"), "branch"), "land");
+    const direct = swapEnd(
+      remove(remove(EXAMPLE_PIPELINES.worktree, "worktree"), "branch"),
+      "land",
+    );
     expect(problemsOf(pipelineOf(direct), OFFERS, COMMAND_KINDS)).toEqual([]);
     const branched = insertedOn(
       direct,
@@ -414,7 +421,7 @@ describe("belt edits", () => {
   });
 
   test("a new route joins else at once, and blocks go on it", () => {
-    const routed = addRoute(PLAIN_PIPELINES.worktree, "retry", "size>=3");
+    const routed = addRoute(EXAMPLE_PIPELINES.worktree, "retry", "size>=3");
     expect(node(routed, "retry")).toMatchObject({
       routes: [{}, {}, { when: "size>=3", to: "start" }],
     });
@@ -431,7 +438,7 @@ describe("belt edits", () => {
   });
 
   test("dropping a route keeps the blocks only it reached, which take no task", () => {
-    const routed = addRoute(PLAIN_PIPELINES.worktree, "retry", "size>=3");
+    const routed = addRoute(EXAMPLE_PIPELINES.worktree, "retry", "size>=3");
     const inserted = insertedOn(
       routed,
       { from: "retry", port: 2 },
@@ -447,8 +454,8 @@ describe("belt edits", () => {
   });
 
   test("removing the only source removes that block alone, and a new source joins the rest", () => {
-    const pipeline = remove(PLAIN_PIPELINES.worktree, "queue");
-    expect(ids(pipeline)).toEqual(ids(PLAIN_PIPELINES.worktree).filter((id) => id !== "queue"));
+    const pipeline = remove(EXAMPLE_PIPELINES.worktree, "queue");
+    expect(ids(pipeline)).toEqual(ids(EXAMPLE_PIPELINES.worktree).filter((id) => id !== "queue"));
     expect(problemsOf(pipelineOf(pipeline), OFFERS, COMMAND_KINDS)).toEqual([]);
     const { pipeline: supplied, id } = addSource(pipeline, "");
     expect(node(supplied, id)).toMatchObject({ next: "branch" });
@@ -457,7 +464,7 @@ describe("belt edits", () => {
 
   test("an end goes, and the wires into it become loose ends", () => {
     const routed = insertedOn(
-      PLAIN_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "queue", port: "next" },
       "router",
       undefined,
@@ -466,7 +473,7 @@ describe("belt edits", () => {
     );
     const parked = { nodes: [...routed.pipeline.nodes, { kind: "park" as const, id: "hold" }] };
     expect(ids(remove(parked, "hold"))).not.toContain("hold");
-    expect(node(remove(PLAIN_PIPELINES.worktree, "land"), "land-gate")).toEqual({
+    expect(node(remove(EXAMPLE_PIPELINES.worktree, "land"), "land-gate")).toEqual({
       kind: "gate",
       id: "land-gate",
       step: "land",
@@ -475,12 +482,12 @@ describe("belt edits", () => {
   });
 
   test("a wire rejoins a later block or an earlier one, never one the pipeline lacks", () => {
-    const skip = rejoin(PLAIN_PIPELINES.worktree, { from: "climb", port: "next" }, "review-gate");
+    const skip = rejoin(EXAMPLE_PIPELINES.worktree, { from: "climb", port: "next" }, "review-gate");
     expect(Option.map(skip, (pipeline) => node(pipeline, "climb"))).toEqual(
       Option.some({ kind: "gate", id: "climb", step: "climb", next: "review-gate" }),
     );
     const looped = rejoin(
-      PLAIN_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "review", port: "exit:approved" },
       "start",
     ).pipe(Option.getOrThrow);
@@ -496,12 +503,16 @@ describe("belt edits", () => {
       /nothing ends the loop/,
     );
     expect(
-      rejoin(PLAIN_PIPELINES.worktree, { from: "review", port: "exit:approved" }, "no-such-block"),
+      rejoin(
+        EXAMPLE_PIPELINES.worktree,
+        { from: "review", port: "exit:approved" },
+        "no-such-block",
+      ),
     ).toEqual(Option.none());
   });
 
   test("an exit is added where the first exit leads, renamed, charged and removed", () => {
-    const added = addExit(PLAIN_PIPELINES.worktree, "author", "stuck");
+    const added = addExit(EXAMPLE_PIPELINES.worktree, "author", "stuck");
     const stuck = exitsOf(added, "author")[2]?.id ?? "";
     // A fresh id, not the name: a name given back after a removal would
     // otherwise place the removed exit's tasks at the new one.
@@ -531,13 +542,13 @@ describe("belt edits", () => {
       exits: [{}, {}, { id: stuck, name: "blocked", to: "start" }],
     });
     expect(node(removeExit(renamed, "author", "blocked"), "author")).toEqual(
-      node(PLAIN_PIPELINES.worktree, "author"),
+      node(EXAMPLE_PIPELINES.worktree, "author"),
     );
   });
 
   test("an exit leads back to the queue, and renaming an exit a router counts renames it in the filter", () => {
     const returned = rejoin(
-      PLAIN_PIPELINES.worktree,
+      EXAMPLE_PIPELINES.worktree,
       { from: "review", port: "exit:returned" },
       "queue",
     ).pipe(Option.getOrThrow);
@@ -569,7 +580,7 @@ describe("belt edits", () => {
   });
 
   test("marking an exit the claim unmarks the author's other exits", () => {
-    const moved = setEmpty(PLAIN_PIPELINES.worktree, "author", "done", "claim");
+    const moved = setEmpty(EXAMPLE_PIPELINES.worktree, "author", "done", "claim");
     expect(exitsOf(moved, "author").map((exit) => [exit.name, exit.empty])).toEqual([
       ["done", "claim"],
       ["already-done", undefined],
@@ -579,24 +590,26 @@ describe("belt edits", () => {
   });
 
   test("a wire can rejoin an acyclic sibling in the same column", () => {
-    expect(at(PLAIN_PIPELINES.worktree).climb?.[0]).toBe(at(PLAIN_PIPELINES.worktree).start?.[0]);
-    const joined = rejoin(PLAIN_PIPELINES.worktree, { from: "climb", port: "next" }, "start");
+    expect(at(EXAMPLE_PIPELINES.worktree).climb?.[0]).toBe(
+      at(EXAMPLE_PIPELINES.worktree).start?.[0],
+    );
+    const joined = rejoin(EXAMPLE_PIPELINES.worktree, { from: "climb", port: "next" }, "start");
     expect(Option.map(joined, (pipeline) => node(pipeline, "climb"))).toEqual(
       Option.some({ kind: "gate", id: "climb", step: "climb", next: "start" }),
     );
     expect(Option.map(joined, (pipeline) => node(pipeline, "review"))).toEqual(
-      Option.some(node(PLAIN_PIPELINES.worktree, "review")),
+      Option.some(node(EXAMPLE_PIPELINES.worktree, "review")),
     );
   });
 
   test("a new source starts a belt that joins the first one", () => {
-    const { pipeline, id } = addSource(PLAIN_PIPELINES.worktree, "label:research");
+    const { pipeline, id } = addSource(EXAMPLE_PIPELINES.worktree, "label:research");
     expect(node(pipeline, id)).toMatchObject({ filter: "label:research", next: "branch" });
     expect(at(pipeline)[id]).toEqual([0, 2]);
   });
 
   test("configuring a block keeps its id and wires", () => {
-    const pipeline = configure(PLAIN_PIPELINES.worktree, "author", {
+    const pipeline = configure(EXAMPLE_PIPELINES.worktree, "author", {
       kind: "agent",
       role: "author",
       model: "cheap",
@@ -622,7 +635,7 @@ describe("belt edits", () => {
     expect(node(unslotted, "author")).not.toHaveProperty("slots");
     expect(
       node(
-        configure(PLAIN_PIPELINES.worktree, "retry", {
+        configure(EXAMPLE_PIPELINES.worktree, "retry", {
           kind: "router",
           route: 1,
           when: "attempts>=2",
@@ -636,7 +649,7 @@ describe("belt edits", () => {
 
   test("a looped file still draws", () => {
     const looped: Drawing = {
-      nodes: PLAIN_PIPELINES.worktree.nodes.map((n) =>
+      nodes: EXAMPLE_PIPELINES.worktree.nodes.map((n) =>
         n.id === "land-gate" ? { ...n, next: "author" } : n,
       ),
     };

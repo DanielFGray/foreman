@@ -3143,14 +3143,7 @@ describe("naming an exit", () => {
         expect(yield* exit(world, task.id, "shipped")).toEqual({
           _tag: "Undeclared",
           block: "review",
-          declared: [
-            "approved",
-            "returned",
-            "blocked-decision",
-            "blocked-prerequisite",
-            "blocked-stale-brief",
-            "blocked-environment",
-          ],
+          declared: ["approved", "returned"],
         });
         expect(world.tasks.get(task.id)).toEqual(before);
       }),
@@ -6084,12 +6077,7 @@ describe("a route's workspace blocks", () => {
           DIRECT.flatMap((node): ReadonlyArray<PipelineNode> =>
             node.kind === "agent" && node.role === "author"
               ? [
-                  {
-                    ...node,
-                    exits: node.exits.map((exit) =>
-                      exit.blocked ? exit : { ...exit, to: "lint-gate" },
-                    ),
-                  },
+                  { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
                   { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
                   {
                     kind: "command",
@@ -7262,38 +7250,6 @@ describe("a drawn pipeline", () => {
     }),
   );
 
-  it.live("an author's wall exit parks the task with its reason and notes, charging nothing", () =>
-    Effect.gen(function* () {
-      draw(EXAMPLE_PIPELINES.worktree.nodes);
-      // The author named the wall, and its pane is idle: settle closes the run.
-      const wall = authorRun("cheap", {
-        ending: "blocked-decision",
-        commit: "c1",
-        notes: Option.some("pick a storage engine"),
-      });
-      const world = new World(item("ts-walled", "in_progress", [], "test", [wall]));
-      world.workers.set("ts-walled", worker("ts-walled", "author", "settled"));
-      world.branches.set("foreman/ts-walled", {
-        branch: "foreman/ts-walled",
-        merged: false,
-        empty: false,
-        stale: undefined,
-        tip: "c1",
-      });
-      yield* tick(world);
-      yield* tick(world);
-      yield* tick(world);
-
-      const task = world.tasks.get("ts-walled");
-      expect(task?.parked).toBe(
-        "blocked (decision): blocked-decision at author: pick a storage engine",
-      );
-      expect(task?.charges).toEqual([]);
-      expect(world.writes.filter((write) => write === "records.park")).toHaveLength(1);
-      expect(world.spawned).toEqual([]);
-    }),
-  );
-
   it.live("a claimed task whose exit leads to a park block is parked once", () =>
     Effect.gen(function* () {
       draw(
@@ -7336,10 +7292,7 @@ describe("a drawn pipeline", () => {
     beforeEach(() =>
       draw(
         withAuthor((author) => [
-          {
-            ...author,
-            exits: author.exits.map((exit) => (exit.blocked ? exit : { ...exit, to: "lint-gate" })),
-          },
+          { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
           { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
           {
             kind: "command",
@@ -8014,10 +7967,7 @@ describe("foreman pipeline trace", () => {
       const trace = yield* agree(
         THREE,
         withAuthor((author) => [
-          {
-            ...author,
-            exits: author.exits.map((exit) => (exit.blocked ? exit : { ...exit, to: "lint-gate" })),
-          },
+          { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
           { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
           {
             kind: "command",
@@ -9605,12 +9555,7 @@ describe("the work queue and fallback", () => {
         (node): ReadonlyArray<PipelineNode> =>
           node.kind === "agent" && node.id === "author"
             ? [
-                {
-                  ...node,
-                  exits: node.exits.map((exit) =>
-                    exit.blocked ? exit : { ...exit, to: "lint-gate" },
-                  ),
-                },
+                { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
                 { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
                 {
                   kind: "command",

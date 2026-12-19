@@ -81,7 +81,7 @@ const COMMAND_KINDS: CommandKinds = kindsOf({ commands: {} });
 /** The block with each exit that does not return to the queue wired to `to`. */
 const onward = <N extends AgentNode | CommandNode>(node: N, to: string): N => ({
   ...node,
-  exits: node.exits.map((exit) => (exit.to === QUEUE || exit.blocked ? exit : { ...exit, to })),
+  exits: node.exits.map((exit) => (exit.to === QUEUE ? exit : { ...exit, to })),
 });
 
 describe("filters", () => {
@@ -612,10 +612,7 @@ describe("validation", () => {
       COMMAND_KINDS,
     );
     expect(problems[0]).toMatch(/^the wires loop through .*author.*nothing ends the loop/);
-    // The example's walls lead to a park, so the loop is not also a dead end.
-    expect(problems).not.toContain(
-      "no route from queue reaches a land, a done, a park or a loose end",
-    );
+    expect(problems).toContain("no route from queue reaches a land, a done, a park or a loose end");
   });
 
   test("refuses a route to a land that skips review", () => {
@@ -853,9 +850,8 @@ describe("the Mermaid drawing", () => {
   test("draws every block and one arrow per wire", () => {
     const lines = toMermaid(EXAMPLE_PIPELINES.worktree).split("\n");
     expect(lines[0]).toBe("flowchart LR");
-    // The author's done and already-done are two arrows to the same gate, and
-    // each agent's four walls are four arrows to the park.
-    expect(lines.filter((line) => line.includes("-->"))).toHaveLength(22);
+    // The author's done and already-done are two arrows to the same gate.
+    expect(lines.filter((line) => line.includes("-->"))).toHaveLength(14);
     expect(lines.some((line) => line.includes('"failed"'))).toBe(true);
     expect(lines.some((line) => line.includes("author: author on ladder"))).toBe(true);
   });
@@ -1153,27 +1149,6 @@ describe("exits", () => {
         COMMAND_KINDS,
       ),
     ).toContain("review: only an author claims trunk already does the task");
-  });
-
-  test("a wall leads to a park and charges no rung", () => {
-    const wall = (over: Partial<Exit>) =>
-      problemsOf(
-        replace(
-          author([
-            { id: "done", name: "done", to: "review-gate" },
-            { id: "blocked", name: "blocked", to: "parked", blocked: "decision", ...over },
-          ]),
-        ),
-        OFFERS,
-        COMMAND_KINDS,
-      );
-    expect(wall({ to: "review-gate" })).toContain(
-      "author: the wall blocked leads to review-gate, which is no park",
-    );
-    expect(wall({ fails: "self" })).toContain(
-      "author: the wall blocked is an agent's exit and charges no rung, and it is no claim",
-    );
-    expect(wall({}).filter((problem) => problem.includes("wall"))).toEqual([]);
   });
 
   test("a claim that reaches another author or a park before a review is refused", () => {
