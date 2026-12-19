@@ -113,6 +113,33 @@ describe("factoryOf", () => {
     ).toEqual({ _tag: "no-input" });
   });
 
+  test("the queue is output-full while the author stage has no power; the review stage follows its own block", () => {
+    const stalls = (readingOf: Parameters<typeof reading>[0]) =>
+      boxOf(factoryOf(reading(readingOf), []), "app").stalls;
+    const starvedOf = (role: "author" | "review") => ({
+      project: "app",
+      node: role,
+      role,
+      accounts: ["acct-a"],
+      freeAt: null,
+    });
+    const queued = placement("ts-q", "app", { column: "queue", state: "waiting" });
+    const reviewing = placement("ts-v", "app", { column: "review", state: "running" });
+    expect(stalls({}).queue).toEqual({ _tag: "no-input" });
+    expect(stalls({ placements: [queued] }).queue).toEqual({ _tag: "working" });
+    expect(stalls({ placements: [queued], starved: [starvedOf("author")] }).queue).toEqual({
+      _tag: "output-full",
+      waitsOn: "author",
+    });
+    expect(stalls({}).review).toEqual({ _tag: "no-input" });
+    expect(stalls({ placements: [reviewing] }).review).toEqual({ _tag: "working" });
+    expect(stalls({ starved: [starvedOf("review")] }).review).toEqual({
+      _tag: "no-power",
+      accounts: ["acct-a"],
+      freeAt: null,
+    });
+  });
+
   test("a blocked task the reading also places stands where it is placed", () => {
     const factory = factoryOf(reading({ placements: [placement("ts-a", "app")] }), [
       blocked("ts-a", "app", [blocker("ts-b", "app")]),

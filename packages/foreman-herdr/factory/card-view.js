@@ -61,6 +61,7 @@ const status = (t, data, z, parts) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
         ),
     )
+    .children(data.stalls.map((line) => div().text_color(t.blocked).child(line)))
     .when(data.attention.finding !== null, (el) => el.child(muted(t, data.attention.finding)));
 
 const muted = (t, text) => div().text_color(t.muted).child(text);

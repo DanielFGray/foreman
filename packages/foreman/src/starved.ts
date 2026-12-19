@@ -60,7 +60,9 @@ export const starvedBlocks = (
 
 /** The seats of every account that is spent or on break, by role. */
 const stoppedSeats = (providers: ReadonlyArray<Provider>) => {
-  const stops = providers.filter((provider) => exhausted(provider) || provider.onBreak !== undefined);
+  const stops = providers.filter(
+    (provider) => exhausted(provider) || provider.onBreak !== undefined,
+  );
   return {
     author: new Set(stops.flatMap((provider) => provider.rungs)),
     review: new Set(stops.flatMap((provider) => provider.reviewers)),

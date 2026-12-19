@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@effect/vitest";
 import type { FactoryBox, FactoryToken } from "./factory-view.ts";
-import { FLOOR_PAD, projectFloor } from "./floor-view.ts";
+import { FLOOR_PAD, projectFloor, stallText } from "./floor-view.ts";
 import type { DrawingView } from "./pipeline-view.ts";
 
 const block = (id: string, x: number, y: number) => ({
@@ -76,5 +76,21 @@ describe("projectFloor", () => {
       w: FLOOR_PAD * 2,
       h: FLOOR_PAD * 2,
     });
+  });
+});
+
+describe("stallText", () => {
+  test("says each stall in one line", () => {
+    expect(stallText({ _tag: "working" })).toBe("working");
+    expect(stallText({ _tag: "no-input" })).toBe("no input");
+    expect(stallText({ _tag: "output-full", waitsOn: "author" })).toBe(
+      "output full: waits on author",
+    );
+    expect(stallText({ _tag: "no-power", accounts: ["a", "b"], freeAt: null })).toBe(
+      "no power: a, b, return unknown",
+    );
+    expect(
+      stallText({ _tag: "no-power", accounts: ["a"], freeAt: "2026-12-19T03:00:00.000Z" }),
+    ).toBe("no power: a, back 2026-12-19T03:00:00.000Z");
   });
 });

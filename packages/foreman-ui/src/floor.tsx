@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { FactoryBox } from "foreman/factory-view";
-import { projectFloor, type ProjectFloor } from "foreman/floor-view";
+import { projectFloor, stallText, type ProjectFloor } from "foreman/floor-view";
 import { UiRpc, pageInputsAtom } from "./rpc.ts";
 import { terminalCard } from "./terminal-card.ts";
 
@@ -76,8 +76,24 @@ const ProjectFloorView = ({ box }: { readonly box: FactoryBox }) => {
       token.terminal === null ? [] : [[token.key, token.terminal] as const],
     ),
   );
-  return <RegionView floor={projectFloor(box, pipeline.value.drawing)} terminals={terminals} />;
+  return (
+    <>
+      <StallStrip box={box} />
+      <RegionView floor={projectFloor(box, pipeline.value.drawing)} terminals={terminals} />
+    </>
+  );
 };
+
+/** Each pipeline stage with the one reason it is or is not moving. */
+const StallStrip = ({ box }: { readonly box: FactoryBox }) => (
+  <ul className="floor-stalls" data-testid="floor-stalls">
+    {Object.entries(box.stalls).map(([stage, stall]) => (
+      <li key={stage} className={`stall-${stall._tag}`} data-testid="floor-stall" data-stage={stage}>
+        <strong>{stage}</strong> {stallText(stall)}
+      </li>
+    ))}
+  </ul>
+);
 
 /** The region, with its blocks at their drawn rectangles and tokens at their block's centre. */
 const RegionView = ({

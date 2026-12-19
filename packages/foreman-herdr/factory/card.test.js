@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { POWER } from "./power-fixture.js";
-import { beltOf, cardOf, lightOf } from "./card.js";
+import { beltOf, cardOf, lightOf, stallLines } from "./card.js";
 
 const block = (id, kind) => ({ id, kind, x: 0, y: 0, w: 100, h: 40 });
 const drawing = {
@@ -20,6 +20,29 @@ const box = (tokens, extra = {}) => ({
   ...extra,
 });
 const stat = (node, perHour) => ({ project: "foreman", node, passed: 1, perHour, time: null });
+
+describe("stallLines", () => {
+  test("lists a stage with no power or a full output, and leaves idle and working stages out", () => {
+    expect(
+      stallLines({
+        queue: { _tag: "output-full", waitsOn: "author" },
+        author: { _tag: "no-power", accounts: ["acct-a", "acct-b"], freeAt: null },
+        review: { _tag: "working" },
+        landing: { _tag: "no-input" },
+      }),
+    ).toEqual([
+      "queue: output full, waits on author",
+      "author: no power, acct-a, acct-b return unknown",
+    ]);
+  });
+
+  test("a card carries its box's stall lines", () => {
+    const stalls = { author: { _tag: "output-full", waitsOn: "review" } };
+    expect(cardOf(box([], { stalls }), null, null, [], null).stalls).toEqual([
+      "author: output full, waits on review",
+    ]);
+  });
+});
 
 describe("beltOf", () => {
   test("with a drawing: blocked, queued, then agent, check and landing blocks in drawing order", () => {

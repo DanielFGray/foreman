@@ -51,6 +51,17 @@ git reads (`scripts/first-reading.ts` measures the wait).
   key, so the floor offers what the CLI offers.
 - **Order.** `placeGraph` puts the boxes in columns and rows by the links
   between projects, so a project stands after the projects it waits for.
+- **Stalls** say why a stage of a project's line is or is not moving, one
+  reason per stage (`FactoryBox.stalls`: `queue`, `author`, `review`; the
+  review stage covers the board's review lane, which holds reviews, checks and
+  landings). `no-power`: every seat the stage's block may use is on an account
+  that is spent or on break (`starvedBlocks`); it names the accounts and when
+  the earliest can pay again (`freeAt`, null when unknown). `output-full`: the
+  queue holds tasks while the author stage has no power. `no-input`: no task
+  stands at the stage. `working`: otherwise. The web floor and the herdr card
+  draw the same reasons; the card lists only the stages that hold work back.
+  The production tab's landings, authored and reviewed rows per hour are the
+  throughput strip.
 - **Alerts** are what needs the operator: a failed dispatcher, a policy file
   error, stopped pipelines, unreachable trackers, and the attention rows.
 - **Meters** are each account's usage windows.

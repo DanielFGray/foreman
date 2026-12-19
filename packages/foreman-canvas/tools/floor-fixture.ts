@@ -89,7 +89,7 @@ export const floorFactory: FactoryView = {
     stopped: [],
     unreachable: null,
     tokens: TOKENS.filter((one) => one.project === project),
-    stalls: { author: { _tag: "no-input" } },
+    stalls: { queue: { _tag: "no-input" }, author: { _tag: "no-input" }, review: { _tag: "no-input" } },
   })),
   links: [
     { from: "atlas", to: "fjord", count: 2 },

@@ -108,7 +108,9 @@ describe("starvedBlocks", () => {
         freeAt: until,
       },
     ]);
-    expect(starved([block("author", "author", "ladder")], [paused("acct-a"), account("acct-b", 10)])).toEqual([]);
+    expect(
+      starved([block("author", "author", "ladder")], [paused("acct-a"), account("acct-b", 10)]),
+    ).toEqual([]);
   });
 
   test("lists a ladder block when every author rung is on a spent account", () => {
