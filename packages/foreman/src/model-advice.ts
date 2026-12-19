@@ -602,12 +602,16 @@ const buildCandidate = (
  * account on break at `now` (`pacedSeats`). An account with no reading walls
  * nothing and has no pace, as in dispatch.
  *
+ * `size` is the task size the answer is for. The advisory passes 1: its answer is the
+ * failure floor, and a size-1 task starts at the bottom, so the floor alone decides.
+ *
  * No task is in hand, so no usage wall on a task's own runs (`walledBy`) applies,
  * and no tick has drawn an account yet: those two inputs of dispatch are empty.
  */
 export const ladderChoice = (
   ladder: Ladder,
   failures: ReadonlyArray<string>,
+  size: number | undefined,
   usageOf: (account: string) => Option.Option<Usage>,
   lastStarts: LastStarts,
   now: Date,
@@ -631,6 +635,7 @@ export const ladderChoice = (
   return authorFor(
     ladder,
     failures,
+    size,
     walledSeats(providers).author,
     new Set(),
     lastStarts,

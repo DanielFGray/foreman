@@ -17,11 +17,26 @@ import type {
   SubmissionRun,
 } from "tasks";
 import { authoredBy, isRound, lapOf, reviewedBy, reviewFailedBy, submissionOf } from "./lap.ts";
-import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
+import {
+  authorFor,
+  type Choice,
+  type Ladder,
+  levelSpent,
+  levelPeers,
+  startFloorFor,
+} from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
 import { exitAt, QUEUE, returnsToAuthor } from "./pipeline.ts";
-import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
+import {
+  attemptsOf,
+  countOf,
+  failuresOf,
+  isResearch,
+  type Item,
+  SIZE,
+  type TaskStatus,
+} from "./records.ts";
 import { type FeedLine, oneLine } from "./fleet-events.ts";
 import type { AgentRole } from "./fleet.ts";
 
@@ -407,12 +422,14 @@ export const openAgentOf = (
  * recorded has never been dispatched, so the rung it would get next is the
  * honest answer.
  */
-export const ranAt = (task: Pick<Item, "runs" | "charges">, ladder: Ladder): string => {
-  const next = authorFor(ladder, failuresOf(task));
-  const bottom = ladder[0];
+export const ranAt = (task: Pick<Item, "labels" | "runs" | "charges">, ladder: Ladder): string => {
+  const size = countOf(task, SIZE);
+  const next = authorFor(ladder, failuresOf(task), size);
+  // The first rung at the task's start level: the rung it would have started on.
+  const start = ladder.find((rung) => rung.level >= startFloorFor(ladder, size));
   // A dispatch only reaches here with rungs to name, so an empty ladder is a caller's bug.
-  if (bottom === undefined) throw new Error("ranAt read an empty ladder");
-  return authoredBy(task) ?? (next._tag === "Dispatch" ? next.rung.name : bottom.name);
+  if (start === undefined) throw new Error("ranAt read an empty ladder");
+  return authoredBy(task) ?? (next._tag === "Dispatch" ? next.rung.name : start.name);
 };
 
 /** The row of an event that writes nothing. */
@@ -755,7 +772,10 @@ const climb = (task: Stepping, rules: StepRules): RunStep => {
   const failed = ranAt(task, rules.ladder);
   return {
     ...step({ charges: [failed] }),
-    climb: { failed, next: authorFor(rules.ladder, [...failuresOf(task), failed]) },
+    climb: {
+      failed,
+      next: authorFor(rules.ladder, [...failuresOf(task), failed], countOf(task, SIZE)),
+    },
   };
 };
 

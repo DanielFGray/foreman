@@ -199,9 +199,12 @@ export const breakNotes = Effect.gen(function* () {
       ),
     { concurrency: "unbounded" },
   ).pipe(Effect.map(Arr.getSomes));
+  // The bottom level holds the size-1 and size-2 starts, so a break there stops those. A
+  // larger or unlabeled task may still start above it, which the note does not claim.
   const next = authorFor(
     ladder,
     [],
+    1,
     walledSeats(accounts).author,
     new Set(),
     new Map(),

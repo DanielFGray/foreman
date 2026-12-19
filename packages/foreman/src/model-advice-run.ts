@@ -135,6 +135,7 @@ export const runSuggest = (rawOptions: unknown) =>
       ladderChoice(
         ladder,
         Option.toArray(floor.label),
+        1,
         (provider) => usageIn(readingOf(provider)),
         starts,
         now,

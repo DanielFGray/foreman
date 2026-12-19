@@ -299,7 +299,7 @@ const suggested = (
           usage: found,
         })),
       ),
-    ladderChoice(ladder, failures, usageOf, starts, NOW, () => DEFAULT_PACE),
+    ladderChoice(ladder, failures, 1, usageOf, starts, NOW, () => DEFAULT_PACE),
   );
 };
 
@@ -327,6 +327,7 @@ const dispatched = (
   return authorFor(
     ladder,
     failures,
+    1,
     walledSeats(providers).author,
     new Set(),
     starts,

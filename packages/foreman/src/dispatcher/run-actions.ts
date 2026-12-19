@@ -1,7 +1,7 @@
 import { Effect, Option } from "effect";
 import { Settings } from "../config.ts";
 import { Fleet, type Worker } from "../fleet.ts";
-import { failuresOf, needsYou, type Item, Records } from "../records.ts";
+import { countOf, failuresOf, needsYou, type Item, Records, SIZE } from "../records.ts";
 import { type RunEvent, type RunStep, stepOf } from "../run-step.ts";
 import { authorFor, highestFailure, levelOf } from "../ladder.ts";
 import { type Pipeline } from "../pipeline.ts";
@@ -177,7 +177,7 @@ export const makeRunActions = Effect.gen(function* () {
       const failures = failuresOf(task);
       const unparked = needsYou(task);
       if (unparked) yield* records.unpark(task.id);
-      if (unparked && authorFor(ladder, failures)._tag !== "Yours") {
+      if (unparked && authorFor(ladder, failures, countOf(task, SIZE))._tag !== "Yours") {
         return yield* tracker.log(task.id, `foreman: descend took back the park on ${task.id}.`);
       }
       const highest = highestFailure(ladder, failures);
