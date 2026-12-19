@@ -43,7 +43,7 @@ describe("paneMenu", () => {
   const labels = (items) => items.map((item) => item.label);
 
   test("a pane in a tab offers the split, zoom, move and close actions", () => {
-    expect(labels(paneMenu({ pane: "p1", terminal: "t1", name: "api", inTab: true }))).toEqual([
+    expect(labels(paneMenu({ pane: "p1", terminal: "t1", name: "api" }))).toEqual([
       "Rename",
       "Split right",
       "Split down",
@@ -54,24 +54,19 @@ describe("paneMenu", () => {
     ]);
   });
 
-  test("a terminal shown outside a tab has no pane actions, only the right-click route", () => {
-    expect(labels(paneMenu({ pane: "block-1", terminal: "t1", name: "api", inTab: false }))).toEqual([
-      "Send right-clicks to pane",
-    ]);
-  });
 
   test("a terminal that routes right-clicks to the program offers the Herdr menu back", () => {
-    const items = paneMenu({ pane: "p1", terminal: "t1", name: "api", inTab: true, toProgram: true });
+    const items = paneMenu({ pane: "p1", terminal: "t1", name: "api", toProgram: true });
     expect(items.find((item) => item.id === "right-click").label).toBe("Use Herdr right-click menu");
   });
 
   test("a sub-agent offers to go back under its parent", () => {
-    const items = paneMenu({ pane: "p1", terminal: "t1", name: "api", inTab: true, parent: "claude-main" });
+    const items = paneMenu({ pane: "p1", terminal: "t1", name: "api", parent: "claude-main" });
     expect(items.find((item) => item.id === "send-back").label).toBe("Send back to claude-main");
   });
 
   test("each action carries the pane it acts on", () => {
-    const items = paneMenu({ pane: "p1", terminal: "t1", name: "api", inTab: true });
+    const items = paneMenu({ pane: "p1", terminal: "t1", name: "api" });
     expect(items.find((item) => item.id === "split-right").act).toEqual({
       do: "run",
       command: "pane.split",
@@ -87,7 +82,7 @@ describe("paneMenu", () => {
   });
 
   test("a mod pane has no terminal, so it offers no move, right-click routing or send back", () => {
-    const items = paneMenu({ pane: "p1", terminal: null, name: "sheet", inTab: true, parent: "claude-main" });
+    const items = paneMenu({ pane: "p1", terminal: null, name: "sheet", parent: "claude-main" });
     expect(labels(items)).toEqual(["Rename", "Split right", "Split down", "Zoom", "Close pane"]);
   });
 });

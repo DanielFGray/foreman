@@ -67,7 +67,6 @@ export const paneView = (base, view) => {
           pane: p.pane,
           terminal: p.terminal,
           name,
-          inTab: true,
           toProgram: terminal?.labels?.["herdr.right-click"] === "program",
           parent: parent ? parent.name || parent.address : null,
         }),

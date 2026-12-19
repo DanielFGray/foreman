@@ -101,15 +101,10 @@ describe("moveTarget", () => {
   ];
 
   test("an explicit pane moves with its own terminal", () => {
-    expect(moveTarget({ pane: "p1" }, panes, "t9")).toEqual({ terminal: "t1", pane: "p1" });
+    expect(moveTarget({ pane: "p1" }, panes)).toEqual({ terminal: "t1", pane: "p1" });
   });
 
   test("a mod pane (no terminal) is never moved as the focused terminal", () => {
-    expect(moveTarget({ pane: "p2" }, panes, "t9")).toEqual({ error: "That pane has no terminal to move." });
-  });
-
-  test("without props, the focused terminal and its pane are the target", () => {
-    expect(moveTarget({}, panes, "t1")).toEqual({ terminal: "t1", pane: "p1" });
-    expect(moveTarget({}, panes, null)).toEqual({ error: "No terminal is focused." });
+    expect(moveTarget({ pane: "p2" }, panes)).toEqual({ error: "That pane has no terminal to move." });
   });
 });

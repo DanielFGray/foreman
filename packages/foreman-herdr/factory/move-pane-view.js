@@ -5,7 +5,7 @@
 // the move-pane mod of the herdr-dfg layout set, which has no upstream.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { checking, closeOverlay, exec, focused, hc, notify, panes, props, run, setShared, shared, spaces } from "herdr";
+import { checking, closeOverlay, exec, hc, notify, panes, props, run, setShared, shared, spaces } from "herdr";
 import { colorsFor, labelArgs, machineOf, moveTarget, movableSpaces, pickTab, PROJECT_COLORS } from "./move-pane.js";
 import { paneName } from "./pane.js";
 
@@ -38,7 +38,7 @@ export const initMovePane = (view, cx) => {
   if (checking()) return;
 
   const p = props() ?? {};
-  const target = moveTarget(p, panes(), focused()?.terminal ?? null);
+  const target = moveTarget(p, panes());
   if (target.error) {
     view.nothing = target.error;
     cx.timer.after(1, () => closeOverlay(view.overlay));
@@ -52,10 +52,6 @@ export const initMovePane = (view, cx) => {
   view.source = spaces().find((s) => s.tabs.some((t) => t.id === tab)) ?? null;
   view.sourceTab = tab;
   view.name = paneName(panes().find((x) => x.pane === pane) ?? {});
-  if (p.space) {
-    start(view, p.space, p.tab, cx);
-    return;
-  }
   view.input = InputState.new({ placeholder: "Filter spaces…" });
   view.input.on("change", (_e, cx) => {
     view.filter = view.input.value().toLowerCase();
