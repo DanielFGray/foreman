@@ -197,6 +197,13 @@ describe("startFloorFor", () => {
   test("starts every task at the bottom when no level sits above it", () => {
     expect(startFloorFor([bottom], undefined)).toBe(1);
   });
+
+  test("skips a level above the bottom with no rung able to author", () => {
+    const retired = rung("mid", { harness: "claude", level: 2, enabled: false });
+    const notAuthor = rung("tall", { harness: "codex", level: 3, author: false });
+    expect(startFloorFor([bottom, retired, tall], 3)).toBe(3);
+    expect(startFloorFor([bottom, retired, notAuthor], 3)).toBe(1);
+  });
 });
 
 describe("authorFor by task size", () => {
@@ -212,6 +219,15 @@ describe("authorFor by task size", () => {
   test("gives a larger or unlabeled task the rung above the bottom", () => {
     expect(authorFor(sized, [], 3)).toEqual({ _tag: "Dispatch", rung: mid });
     expect(authorFor(sized, [], undefined)).toEqual({ _tag: "Dispatch", rung: mid });
+  });
+
+  test("never parks a larger task on a level with no rung able to author", () => {
+    const retired = rung("mid", { harness: "claude", level: 2, enabled: false });
+    const notAuthor = rung("tall", { harness: "codex", level: 3, author: false });
+    expect(authorFor([bottom, retired, notAuthor], [], 3)).toEqual({
+      _tag: "Dispatch",
+      rung: bottom,
+    });
   });
 
   test("lets a failure above the start level raise the floor further", () => {

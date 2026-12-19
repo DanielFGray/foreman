@@ -487,7 +487,7 @@ const suggest = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Show the rung dispatch would pick next, with catalog list prices and current quotas (advisory only)",
+    "Show the rung dispatch would pick next for a size-1 task, with catalog list prices and current quotas (advisory only)",
   ),
 );
 

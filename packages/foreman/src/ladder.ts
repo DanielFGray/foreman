@@ -260,13 +260,17 @@ export const leastRecentFirst = (lastStarts: LastStarts): Order.Order<Seat> =>
 /**
  * The lowest level a task may start at, from its `size:N` label. Size 1 and 2
  * start at the bottom level. A larger task, or one with no size (`undefined`),
- * starts at the next level above the bottom, so the bottom rungs see only
- * small work. With no level above the bottom, every task starts at the bottom.
+ * starts at the lowest level above the bottom that has a rung able to author,
+ * so the bottom rungs see only small work. When no such level exists, every
+ * task starts at the bottom: a start level with nothing to author is a park,
+ * which is worse than a small task on a cheap rung.
  */
 export const startFloorFor = (ladder: Ladder, size: number | undefined): number => {
   const bottom = ladder[0]?.level ?? 0;
   if (size !== undefined && size <= 2) return bottom;
-  const above = ladder.map((rung) => rung.level).filter((level) => level > bottom);
+  const above = ladder
+    .filter((rung) => rung.level > bottom && isEnabled(rung) && mayAuthor(rung))
+    .map((rung) => rung.level);
   return above.length === 0 ? bottom : Math.min(...above);
 };
 

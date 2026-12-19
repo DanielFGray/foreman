@@ -3985,16 +3985,27 @@ describe("a spent account and the reviewers", () => {
     }),
   );
 
-  it.live("starts a size-1 task on the bottom rung and a size-3 task one level above it", () =>
+  it.live("starts a lone size-1 task on the bottom rung", () =>
     Effect.gen(function* () {
-      const world = new World(
-        item("ts-small", "open", ["size:1"]),
-        item("ts-big", "open", ["size:3"]),
-      );
-      yield* tickWith(world, [], 2);
-
+      const world = new World(item("ts-small", "open", ["size:1"]));
+      yield* tickWith(world, [], 1);
       expect(authoredBy(world.tasks.get("ts-small")!)).toBe("cheap");
+    }),
+  );
+
+  it.live("starts a lone size-3 task one level above the bottom rung", () =>
+    Effect.gen(function* () {
+      const world = new World(item("ts-big", "open", ["size:3"]));
+      yield* tickWith(world, [], 1);
       expect(authoredBy(world.tasks.get("ts-big")!)).toBe("dear");
+    }),
+  );
+
+  it.live("starts a lone unlabeled task one level above the bottom rung", () =>
+    Effect.gen(function* () {
+      const world = new World(item("ts-unsized", "open", []));
+      yield* tickWith(world, [], 1);
+      expect(authoredBy(world.tasks.get("ts-unsized")!)).toBe("dear");
     }),
   );
 

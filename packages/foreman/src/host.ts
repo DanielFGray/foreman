@@ -199,17 +199,20 @@ export const breakNotes = Effect.gen(function* () {
       ),
     { concurrency: "unbounded" },
   ).pipe(Effect.map(Arr.getSomes));
-  // The check asks whether any task can start, so it reads the smallest start: a size-1 task
-  // takes the bottom level, the most rungs a task can take.
-  const next = authorFor(
-    ladder,
-    [],
-    1,
-    walledSeats(accounts).author,
-    new Set(),
-    new Map(),
-    pacedSeats(accounts).author,
-  );
+  // A bottom rung on break does not stop a larger task, which starts above it. The
+  // check reports only when a size-1 task and an unlabeled task both wait.
+  const probe = (size: number | undefined) =>
+    authorFor(
+      ladder,
+      [],
+      size,
+      walledSeats(accounts).author,
+      new Set(),
+      new Map(),
+      pacedSeats(accounts).author,
+    );
+  const next = probe(1);
+  if (probe(undefined)._tag === "Dispatch") return [];
   if (next._tag !== "Waiting" || next.onBreak.length === 0) return [];
   return accounts.flatMap(({ account, onBreak, rungs }) =>
     onBreak !== undefined && rungs.some((rung) => next.onBreak.includes(rung))
