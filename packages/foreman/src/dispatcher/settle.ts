@@ -12,7 +12,15 @@ import {
 } from "../ladder.ts";
 import { type Seats, seatOf } from "../reviewers.ts";
 import { hitWall, wallTargetOf } from "../harness.ts";
-import { isOnboarding, diagnosticIntent, failuresOf, type Item, Records } from "../records.ts";
+import {
+  countOf,
+  diagnosticIntent,
+  failuresOf,
+  isOnboarding,
+  type Item,
+  Records,
+  SIZE,
+} from "../records.ts";
 import { type Pipeline, QUEUE, isUnderReview, place } from "../pipeline.ts";
 import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
@@ -132,6 +140,7 @@ export const makeSettle = Effect.gen(function* () {
       const next = authorFor(
         seats.ladder,
         failuresOf(task),
+        countOf(task, SIZE),
         new Set([
           ...taskWalls(seats, task, walled).author,
           ...seatsOnWall(seats.ladder, wall.scope).map((seat) => seat.name),

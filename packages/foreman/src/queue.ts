@@ -2,12 +2,14 @@ import { Effect, Option } from "effect";
 import { rankWithScores } from "tasks";
 import { authorFor, type Ladder } from "./ladder.ts";
 import {
+  countOf,
   failuresOf,
   fixesRedTarget,
   isOnboarding,
   needsYou,
   type EpicProgress,
   type Item,
+  SIZE,
 } from "./records.ts";
 
 type RankedItem = Item & { readonly score: number };
@@ -143,7 +145,8 @@ export const queueFrom = (reading: {
   readonly yours: ReadonlyArray<Item>;
 } => {
   const parked = (task: Item) =>
-    needsYou(task) || authorFor(reading.ladder, failuresOf(task))._tag === "Yours";
+    needsYou(task) ||
+    authorFor(reading.ladder, failuresOf(task), countOf(task, SIZE))._tag === "Yours";
   const fractions = new Map(
     reading.epics.flatMap(({ children }) => {
       const fraction = children.filter((child) => child.status === "done").length / children.length;

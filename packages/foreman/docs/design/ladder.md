@@ -5,7 +5,10 @@ author-on and funded then — `authorFor` in `src/ladder.ts`. What the task
 durably carries is evidence: a charge per rung that was tried and was not
 enough (`failuresOf`). The ladder is an ordered list of levels, and the rungs
 of one level are peers: one charge on any of them puts the whole level below
-the task. The author comes from the lowest level above every charged level,
+the task. A task starts at the bottom level when its `size:N` is 1 or 2; a
+larger task, or one with no size label, starts at the next level above the
+bottom, so the bottom rungs see only small work (`startFloorFor`). The author
+comes from the lowest level above every charged level and above that start,
 and inside it the available author-on rung whose last run started longest ago
 takes the turn, so peers share the work. The last starts are read from the
 runs once per tick, per role, and each dispatch of the tick counts as a start,

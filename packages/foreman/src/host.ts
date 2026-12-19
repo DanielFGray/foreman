@@ -199,9 +199,12 @@ export const breakNotes = Effect.gen(function* () {
       ),
     { concurrency: "unbounded" },
   ).pipe(Effect.map(Arr.getSomes));
+  // The check asks whether any task can start, so it reads the smallest start: a size-1 task
+  // takes the bottom level, the most rungs a task can take.
   const next = authorFor(
     ladder,
     [],
+    1,
     walledSeats(accounts).author,
     new Set(),
     new Map(),

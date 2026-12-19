@@ -21,7 +21,15 @@ import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./l
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
 import { exitAt, QUEUE, returnsToAuthor } from "./pipeline.ts";
-import { attemptsOf, failuresOf, isResearch, type Item, type TaskStatus } from "./records.ts";
+import {
+  attemptsOf,
+  countOf,
+  failuresOf,
+  isResearch,
+  type Item,
+  SIZE,
+  type TaskStatus,
+} from "./records.ts";
 import { type FeedLine, oneLine } from "./fleet-events.ts";
 import type { AgentRole } from "./fleet.ts";
 
@@ -407,8 +415,8 @@ export const openAgentOf = (
  * recorded has never been dispatched, so the rung it would get next is the
  * honest answer.
  */
-export const ranAt = (task: Pick<Item, "runs" | "charges">, ladder: Ladder): string => {
-  const next = authorFor(ladder, failuresOf(task));
+export const ranAt = (task: Pick<Item, "labels" | "runs" | "charges">, ladder: Ladder): string => {
+  const next = authorFor(ladder, failuresOf(task), countOf(task, SIZE));
   const bottom = ladder[0];
   // A dispatch only reaches here with rungs to name, so an empty ladder is a caller's bug.
   if (bottom === undefined) throw new Error("ranAt read an empty ladder");
@@ -755,7 +763,10 @@ const climb = (task: Stepping, rules: StepRules): RunStep => {
   const failed = ranAt(task, rules.ladder);
   return {
     ...step({ charges: [failed] }),
-    climb: { failed, next: authorFor(rules.ladder, [...failuresOf(task), failed]) },
+    climb: {
+      failed,
+      next: authorFor(rules.ladder, [...failuresOf(task), failed], countOf(task, SIZE)),
+    },
   };
 };
 

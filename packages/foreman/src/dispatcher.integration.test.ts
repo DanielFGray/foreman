@@ -93,7 +93,7 @@ import { spendsName, type Spends } from "./account.ts";
 import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
-import { scheduleLabel, VERIFY_REQUEST_LABEL } from "./records.ts";
+import { countOf, scheduleLabel, SIZE, VERIFY_REQUEST_LABEL } from "./records.ts";
 import { slotAtOrBefore } from "./cron-time.ts";
 import { scheduleCommand } from "./schedule-command.ts";
 import { callerFleet } from "./fleet-fixture.ts";
@@ -3970,7 +3970,10 @@ describe("a spent account and the reviewers", () => {
     Effect.gen(function* () {
       // Every free slot reads the same allowances, so without spreading the whole
       // burst takes the cheapest rung — and spends one account until it dies.
-      const world = new World(item("ts-one", "open", []), item("ts-two", "open", []));
+      const world = new World(
+        item("ts-one", "open", ["size:1"]),
+        item("ts-two", "open", ["size:1"]),
+      );
       yield* tickWith(world, [], 2);
 
       expect(world.spawned).toEqual([
@@ -3979,6 +3982,19 @@ describe("a spent account and the reviewers", () => {
       ]);
       const rungs = world.tasks.values().map((task) => authoredBy(task));
       expect(new Set(rungs)).toEqual(new Set(["cheap", "dear"]));
+    }),
+  );
+
+  it.live("starts a size-1 task on the bottom rung and a size-3 task one level above it", () =>
+    Effect.gen(function* () {
+      const world = new World(
+        item("ts-small", "open", ["size:1"]),
+        item("ts-big", "open", ["size:3"]),
+      );
+      yield* tickWith(world, [], 2);
+
+      expect(authoredBy(world.tasks.get("ts-small")!)).toBe("cheap");
+      expect(authoredBy(world.tasks.get("ts-big")!)).toBe("dear");
     }),
   );
 
@@ -4051,7 +4067,7 @@ describe("a spent account and the reviewers", () => {
 
   it.live("takes the cheapest rung nothing has recorded against the task", () =>
     Effect.gen(function* () {
-      const world = new World(item("ts-fresh", "open", []));
+      const world = new World(item("ts-fresh", "open", ["size:1"]));
       yield* tickWith(world, []);
 
       expect(world.spawned).toEqual([["ts-fresh", "author"]]);
@@ -4288,7 +4304,7 @@ describe("a spent account and the reviewers", () => {
 
     it.live("does not climb to a dearer level to get round a break", () =>
       Effect.gen(function* () {
-        const world = new World(item("ts-one", "open", []));
+        const world = new World(item("ts-one", "open", ["size:1"]));
         const quota = weekAt(Date.now, sinceStart(12, 0.055), ["openai subscription"]);
         yield* tickOn(world, quota);
 
@@ -6633,7 +6649,7 @@ describe("a reviewer that stops without naming an exit, and one that names retur
     () =>
       Effect.gen(function* () {
         const id = "ts-returned";
-        const world = new World(item(id, "open", []));
+        const world = new World(item(id, "open", ["size:1"]));
         const exitNamed = (name: string) =>
           Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.none())).pipe(
             Effect.provide(layerFor(world)),
@@ -6698,7 +6714,7 @@ describe("a reviewer that stops without naming an exit, and one that names retur
         writeFileSync(drawn, JSON.stringify({ pipelines: { test: { nodes } } }));
         try {
           const id = "ts-looped";
-          const world = new World(item(id, "open", []));
+          const world = new World(item(id, "open", ["size:1"]));
           const exitNamed = (name: string) =>
             Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.none())).pipe(
               Effect.provide(layerFor(world)),
@@ -7652,7 +7668,8 @@ describe("foreman pipeline trace", () => {
   const played = (ladder: Ladder, pipeline: Pipeline, events: ReadonlyArray<TraceEvent>) => {
     const id = "ts-traced";
     const branch = `foreman/${id}`;
-    const world = new World(item(id, "open", []));
+    // Size 1, as the trace pretends: the same start rung on both sides of the comparison.
+    const world = new World(item(id, "open", ["size:1"]));
     world.branches.set(branch, {
       branch,
       tip: "c0",
@@ -7729,7 +7746,8 @@ describe("foreman pipeline trace", () => {
       }
       const world = yield* played(ladder, pipeline, events);
       const trace = traceOf(
-        { labels: [], size: undefined, priority: 1, parent: undefined },
+        // Size 1: these traces test failures and climbs, not the start rung.
+        { labels: [], size: 1, priority: 1, parent: undefined },
         events,
         {
           ladder,
@@ -8338,7 +8356,7 @@ describe("ladder levels", () => {
 
       const left = world.tasks.get("ts-yours")!;
       expect(left.parked).toBeUndefined();
-      expect(authorFor(LEVELS, failuresOf(left))._tag).toBe("Dispatch");
+      expect(authorFor(LEVELS, failuresOf(left), countOf(left, SIZE))._tag).toBe("Dispatch");
     }),
   );
 });
@@ -9243,7 +9261,7 @@ describe("the ladder a tick reads", () => {
   it.live("a rung disabled between two ticks is skipped by the next tick", () =>
     Effect.gen(function* () {
       usePolicy({ ...ALLOWED, slots: 3 });
-      const world = new World(item("ts-first", "open", []));
+      const world = new World(item("ts-first", "open", ["size:1"]));
       yield* Effect.scoped(
         Effect.gen(function* () {
           const context = yield* Layer.build(
@@ -9258,7 +9276,7 @@ describe("the ladder a tick reads", () => {
           expect(authoredBy(world.tasks.get("ts-first")!)).toBe("cheap");
 
           yield* sql`UPDATE ladder SET enabled = 0 WHERE rung = 'cheap'`;
-          world.tasks.set("ts-second", item("ts-second", "open", []));
+          world.tasks.set("ts-second", item("ts-second", "open", ["size:1"]));
           yield* tick;
           expect(authoredBy(world.tasks.get("ts-second")!)).toBe("dear");
         }),
