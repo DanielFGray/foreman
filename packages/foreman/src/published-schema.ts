@@ -65,11 +65,14 @@ export type PublishedRow = typeof PublishedRow.Type;
  * The stages of a pipeline, in the order work goes through them: the queue
  * hands work to the author blocks, then review blocks read it, command blocks
  * prove it, and land and done blocks land it. A block's kind and role name its
- * stage (`stageOf`); the queue is no block.
+ * stage (`stageOf`). The queue is no block, so a task stands only at one of
+ * the `BLOCK_STAGES`; the queue is where a task that never ran comes from.
  */
-export const STAGES = ["queue", "author", "review", "proof", "landing"] as const;
-export const Stage = S.Literals(STAGES);
-export type Stage = typeof Stage.Type;
+export const BLOCK_STAGES = ["author", "review", "proof", "landing"] as const;
+export const BlockStage = S.Literals(BLOCK_STAGES);
+export type BlockStage = typeof BlockStage.Type;
+export const STAGES = ["queue", ...BLOCK_STAGES] as const;
+export type Stage = (typeof STAGES)[number];
 
 /**
  * What the dispatcher's plan does with a task it was offered (`stepsOf`):
@@ -106,7 +109,7 @@ export const PublishedPlacement = S.Struct({
   /** The board column the task shows in (`columnOf`). */
   column: S.Literals(BOARD_COLUMNS),
   /** The stage of `node`; null for a task parked, idle or whose exit is gone. */
-  stage: S.NullOr(Stage),
+  stage: S.NullOr(BlockStage),
   /** What the plan does with the task this reading; null when it was not offered one. */
   step: S.NullOr(PublishedStep),
   ...Links,

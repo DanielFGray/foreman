@@ -9,7 +9,7 @@ import { BOARD_COLUMNS } from "./board-columns.ts";
 import { HeavyView } from "./heavy-view.ts";
 import { WireRef } from "./pipeline.ts";
 import { Power } from "./power-view.ts";
-import { DispatcherStatus, Stage } from "./published-schema.ts";
+import { BlockStage, DispatcherStatus } from "./published-schema.ts";
 import { ChangesSummary } from "./task-changes-view.ts";
 
 /** A box's lanes, left to right: tasks a blocker holds, then the board's columns. */
@@ -78,7 +78,7 @@ export const Stall = S.Union([
   S.TaggedStruct("working", {}),
   S.TaggedStruct("no-power", { accounts: S.Array(S.String), freeAt: S.NullOr(S.String) }),
   S.TaggedStruct("no-input", { waiting: S.Int, why: S.NullOr(S.String) }),
-  S.TaggedStruct("output-full", { waitsOn: Stage }),
+  S.TaggedStruct("output-full", { waitsOn: BlockStage }),
 ]);
 export type Stall = typeof Stall.Type;
 

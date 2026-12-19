@@ -7,7 +7,7 @@
  * "Stalls".
  */
 import type { SlotView, StageStalls, Stall } from "./factory-view.ts";
-import type { Published, PublishedPlacement, Stage } from "./published-schema.ts";
+import { STAGES, type Published, type PublishedPlacement, type Stage } from "./published-schema.ts";
 
 /**
  * Each stage's stall over one project's placements. The first rule that
@@ -16,7 +16,9 @@ import type { Published, PublishedPlacement, Stage } from "./published-schema.ts
  * 1. `working`: a task runs at the stage, or the plan moves one there this
  *    tick. The queue works when the plan starts a task that never ran.
  * 2. `no-power`: a task at the stage waits on spent or paused accounts.
- * 3. `output-full`: a task the stage handed on waits at another stage, held.
+ * 3. `output-full`: a task the stage handed on waits, held, at a later stage.
+ *    Work sent back to an earlier stage (a returned review, a failed check)
+ *    does not fill the stage that sent it.
  * 4. `no-input`: otherwise, with the tasks held at the stage for other reasons.
  *
  * A stage of several blocks takes the first rule that holds for any of them,
@@ -68,7 +70,7 @@ const stallOf = (stage: Stage, placements: ReadonlyArray<PublishedPlacement>): S
     (placement) =>
       from(placement) === stage &&
       placement.stage !== null &&
-      placement.stage !== stage &&
+      STAGES.indexOf(placement.stage) > STAGES.indexOf(stage) &&
       placement.state === "waiting" &&
       placement.step !== null &&
       !moves(placement),

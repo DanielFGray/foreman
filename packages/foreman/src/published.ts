@@ -30,7 +30,7 @@ import {
   PublishedPlacement,
   PublishedRow,
   type PublishedStep,
-  type Stage,
+  type BlockStage,
 } from "./published-schema.ts";
 
 /** The status of a dispatcher that is running, read off its last reading's policy. */
@@ -177,8 +177,8 @@ export const taskRowOf = (state: FleetState, task: string) => {
   };
 };
 
-/** The stage a work block belongs to (`STAGES`). */
-const stageOf = (node: Extract<Placement, { readonly _tag: "At" }>["node"]): Stage => {
+/** The stage a work block belongs to (`BLOCK_STAGES`). */
+const stageOf = (node: Extract<Placement, { readonly _tag: "At" }>["node"]): BlockStage => {
   switch (node.kind) {
     case "agent":
       return node.role;

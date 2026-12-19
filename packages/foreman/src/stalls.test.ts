@@ -105,6 +105,22 @@ describe("stageStalls", () => {
     expect(stalls.author).toEqual(IDLE);
   });
 
+  test("work sent back to the author fills no stage: neither the review that returned it nor the check that failed it", () => {
+    const stalls = stageStalls([
+      at("ts-a", "author", {
+        step: { _tag: "held", why: "no free slot" },
+        runs: [closed("author"), closed("review")],
+      }),
+      at("ts-b", "author", {
+        step: { _tag: "held", why: "no free slot" },
+        runs: [closed("author"), closed("check")],
+      }),
+    ]);
+    expect(stalls.review).toEqual(IDLE);
+    expect(stalls.proof).toEqual(IDLE);
+    expect(stalls.author).toEqual({ _tag: "no-input", waiting: 2, why: "no free slot" });
+  });
+
   test("a review backlog leaves the author stage output-full", () => {
     const stalls = stageStalls([
       at("ts-a", "review", {

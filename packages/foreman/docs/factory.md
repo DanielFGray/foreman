@@ -55,8 +55,9 @@ git reads (`scripts/first-reading.ts` measures the wait).
   or is not moving: one reason each (`src/stalls.ts`). The stages are `queue`,
   `author`, `review`, `proof` and `landing`; a placement's stage is its
   block's kind and role (an agent block is `author` or `review`, a command
-  block `proof`, a land or done block `landing`), and a task the plan has not
-  placed on a block yet is in the `queue`. The reasons come from the
+  block `proof`, a land or done block `landing`). The queue is no block: a
+  task stands at its first block from the start, and the queue is the stage
+  a task that never ran comes from. The reasons come from the
   dispatcher's own plan, not a second judgement: each tick `planFrom` records
   why it takes no step for each candidate it skips (`Plan.waits`), and
   `stepsOf` (`src/dispatcher/steps.ts`) turns that into one step per offered
@@ -71,7 +72,8 @@ git reads (`scripts/first-reading.ts` measures the wait).
     tasks, and the earliest return.
   - `output-full`: a task this stage handed on (the role of its last closed
     run, or the queue for a task that never ran) is held at a later stage;
-    `waitsOn` names that stage.
+    `waitsOn` names that stage. Work sent back to an earlier stage, such as a
+    returned review or a failed check, fills no stage.
   - `no-input`: otherwise; with the count of tasks held at the stage and the
     first reason, or none.
 
