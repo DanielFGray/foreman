@@ -10,7 +10,7 @@
  * browser bundle of the contract pulls no file system.
  *
  * The fixture `tests/fixtures/panel-layout.json` holds the canonical decode
- * cases and the apply cases; this module's suite is its only reader.
+ * cases and the apply cases that `panel-layout.test.ts` checks.
  */
 import { Schema as S, SchemaGetter } from "effect";
 

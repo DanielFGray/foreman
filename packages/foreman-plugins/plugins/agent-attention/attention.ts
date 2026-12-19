@@ -1,7 +1,7 @@
 /**
  * What needs the operator among the hc terminals, from `hc events --json`.
- * Pure, apart from naming the `Waiting` service. This is the one copy of the
- * rule: a change to what "needs the operator" means changes this file alone.
+ * Pure, apart from naming the `Waiting` service. It is the one copy of the rule
+ * for what needs the operator, so a change to that meaning changes this file.
  *
  * A terminal's state is the program's own report (`status`). hc counts a
  * `turn` each time the status leaves `working`, and herdr-app keeps the last

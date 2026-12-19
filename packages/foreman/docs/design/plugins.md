@@ -3,7 +3,7 @@
 Status: decided with the operator on 2026-12-09. The plugin host
 (`packages/foreman-plugins`) runs the tracer: the host core, the WireHost, the
 server, `needs-you`, and the live authoring loop below. Settings and
-placement beyond the HUD are not built. The work is filed under the canvas
+placement beyond the HUD are not built. The work is filed under the web-floor
 epic.
 
 ## Goal
@@ -233,9 +233,8 @@ payload)`. The WireHost finds the handler and calls `dispatch`. An event for
   no canvas. The WireHost's patch output is a pure function of host calls,
   with a test for each bug found.
 
-The patch, event and Command Schemas are part of the plugin contract.
-`tools/contract.ts` writes them to `contract/*.schema.json` beside the UI
-contract, and the canvas decodes against them.
+The patch, event and Command Schemas are part of the plugin contract
+(`packages/foreman-plugins/src/contract.ts`).
 
 ## Placement
 
@@ -263,10 +262,10 @@ there and not in a HUD panel: a panel shows the same card whatever the camera
 is over, which is the fleet's view, not the project's.
 
 A world view scales with the floor, as everything else about its project
-does. The canvas draws it at a fixed number of floor units per pixel
-(`FloorPlan.VIEW_SCALE`), so it keeps its place and its share of the
-project's header at every zoom, and the project's layout never changes with
-the camera. While the view is drawn too small to read, the canvas hides it
+does. The front end draws it at a fixed number of floor units per pixel, so it
+keeps its place and its share of the project's header at every zoom, and the
+project's layout never changes with the camera. While the view is drawn too
+small to read, the front end hides it
 and the project's own name and stats stand in its place. The header band is
 as tall as the view needs and at least as tall as the project's tower, and
 the box is wide enough for the view, the Tidy button and the tower side by
@@ -411,7 +410,7 @@ fly to). The command palette lists them.
 ### The canvas's actions
 
 The client publishes its keymap to the host with the `Actions` call: each
-action's name, description, keys as the operator reads them (so a `keys.json`
+action's name, description, keys as the operator reads them (so a
 rebinding shows), when it applies (`always`, `card`, `task`, `typing`) and
 whether it works while a card types. The host keeps the latest table per
 connection, and a view reads it as `canvas.actions`. A `RunAction` Command
@@ -538,8 +537,8 @@ refusal on stderr and a non-zero exit.
 The host loads the names in `$XDG_CONFIG_HOME/foreman/plugins.json`
 (`{ "plugins": ["foreman-client", "needs-you"] }`) once at start, and every
 plugin in the development folder. With no such file it loads
-`DEFAULT_PLUGINS` (`src/configured.ts`): the HUD set the canvas README's "The
-HUD's edges" lays out, with the services those plugins inject. A file, even
+`DEFAULT_PLUGINS` (`packages/foreman-plugins/src/configured.ts`): the default
+HUD set, with the services those plugins inject. A file, even
 an empty list, decides alone, so an operator who wants fewer plugins writes
 the file. A name is `foreman-client` (the plugin that owns the connection to
 serve), `foreman-tracker` (tasks and quota), `foreman-ladder` (the ladder
@@ -568,20 +567,14 @@ alerts first in foreman's order, then the terminals oldest first (a
 `FactoryAlert` has no time, so the two cannot share one order), and a task
 alert whose agent's terminal waits is that terminal's row. A row only names
 and flies: `PanToTask` for a task alert, `PanTo` for a line alert,
-`FocusTerminal` for a terminal. The canvas keeps the marks on cards and projects, hiding a settled
-card and the J key, because the vocabulary has no element that draws on a card.
-Both sides read "needs the operator" from the same two hc fields; a
-change to that rule changes `attention.ts`.
+`FocusTerminal` for a terminal. Drawing the marks on cards and projects is the floor's job, because the
+vocabulary has no element that draws on a card. The rule for "needs the
+operator" reads two hc fields and lives in `attention.ts` alone.
 
-## What stays in the canvas core
+## Built plugins
 
-Camera, input routing, the patch applier, the slot containers. The terminal cards and their level of detail, the production line,
-CRT, the top bar, alerts, tooltips, the palette and minimap, the models board,
-doctor checks, the tasks window, the pipeline editor and the history glance
-are plugins. The palette (`plugins/palette`, Ctrl+K) and the minimap
-(`plugins/minimap`) are built, on the key, drawing, floor and camera pieces above. Features that the core has today move out one task at a time,
-the production line first: a plugin reads `Pipeline` and draws the
-line.
+The palette (`plugins/palette`, Ctrl+K) and the minimap (`plugins/minimap`)
+are plugins on the key, drawing, floor and camera pieces above.
 
 The `power` plugin (`plugins/power`) is the floor's RAM view: a machine meter
 and a bar of the RAM in use in `hud.top`, the meter opening a panel
@@ -605,7 +598,8 @@ amux's `ARCHITECTURE.md` planned three things this design does not use:
 - A hand-made plain-data widget tree with its own diff. `effect/ui` with a
   WireHost replaces it.
 - A component-kind broker, where clients report the kinds they draw and the
-  daemon expands the rest. 
+  daemon expands the rest. Not used: the WireHost sends one patch format to
+  every client, so no client needs a kind list.
 - Downloading a plugin's UI code into each client. Only patches cross the
   wire.
 

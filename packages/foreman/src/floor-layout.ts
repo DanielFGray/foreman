@@ -18,8 +18,10 @@ export const CardPlace = S.Struct({ x: S.Int, y: S.Int });
 export type CardPlace = typeof CardPlace.Type;
 
 /**
- * Where the operator arranged the floor, in its world units, apart from the
- * factory floor's cards: the two draw at other scales.
+ * Where the operator arranged the `canvas` section of the layout, in world
+ * units, apart from the factory floor's cards: the two draw at other scales.
+ * No client in this repository writes this section; it is kept until a
+ * follow-up task decides whether a client still needs it.
  * A project's place is the origin of its box; a terminal's place is its card's
  * offset from its project's origin, keyed by the terminal's address and
  * creation time (`address@created_ms`), so a later terminal at the same
