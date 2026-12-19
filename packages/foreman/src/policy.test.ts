@@ -43,9 +43,10 @@ const START = "2026-07-01T14:00:00.000Z";
 const item = (status: string) => ({ status }) as unknown as Item;
 
 describe("modeOf", () => {
-  test("the default policy is running, and pause wins", () => {
+  test("the default policy is running, and the mode is the one the file names", () => {
     expect(modeOf(DEFAULT_POLICY)).toBe("running");
-    expect(modeOf({ ...DEFAULT_POLICY, paused: true })).toBe("paused");
+    expect(modeOf({ ...DEFAULT_POLICY, mode: "draining" })).toBe("draining");
+    expect(modeOf({ ...DEFAULT_POLICY, mode: "paused" })).toBe("paused");
   });
 });
 
@@ -121,7 +122,7 @@ describe("the policy file", () => {
       const path = join(folder, "broken.json");
       writeFileSync(path, `{ "slots": "many" }`);
       const read = yield* run(readPolicy(path));
-      expect(read.policy.paused).toBe(true);
+      expect(read.policy.mode).toBe("paused");
       expect(read.error).toContain("does not decode");
     }),
   );
@@ -130,10 +131,10 @@ describe("the policy file", () => {
     Effect.gen(function* () {
       const path = join(folder, "policy.json");
       yield* run(updatePolicy(path, (policy) => ({ ...policy, slots: 5 })));
-      yield* run(updatePolicy(path, (policy) => ({ ...policy, paused: true })));
+      yield* run(updatePolicy(path, (policy) => ({ ...policy, mode: "paused" as const })));
       const written = JSON.parse(readFileSync(path, "utf8"));
       expect(written.slots).toBe(5);
-      expect(written.paused).toBe(true);
+      expect(written.mode).toBe("paused");
       expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     }),
   );
@@ -147,14 +148,14 @@ describe("the policy file", () => {
         updatePolicy(path, (policy) => {
           calls += 1;
           // Another writer changes the file after this one read it, once.
-          if (calls === 1) writeFileSync(path, JSON.stringify({ slots: 2, paused: true }));
+          if (calls === 1) writeFileSync(path, JSON.stringify({ slots: 2, mode: "paused" }));
           return { ...policy, slots: 4 };
         }),
       );
       const written = JSON.parse(readFileSync(path, "utf8"));
       expect(calls).toBe(2);
       // The other writer's pause survives, and this writer's change is on top.
-      expect(written).toMatchObject({ slots: 4, paused: true });
+      expect(written).toMatchObject({ slots: 4, mode: "paused" });
     }),
   );
 

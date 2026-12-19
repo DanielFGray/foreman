@@ -31,7 +31,7 @@ export const readPolicy = (path: string) =>
       Effect.map((policy) => ({ policy, error: undefined, text: text.value })),
       Effect.catch((error) =>
         Effect.succeed({
-          policy: { ...DEFAULT_POLICY, paused: true },
+          policy: { ...DEFAULT_POLICY, mode: "paused" as const },
           error: `${path} does not decode, so the fleet is paused: ${error.message}`,
           text: text.value,
         }),

@@ -136,13 +136,14 @@ export const makeReading = Effect.gen(function* () {
     });
 
   /**
-   * Whether this tick reads the accounts: while the fleet runs, and once at
-   * the start so the first reading has them. The policy is the previous
-   * reading's, so a pause takes one poll to stop the probes.
+   * Whether this tick reads the accounts: unless the fleet is paused, and once
+   * at the start so the first reading has them. A draining fleet still needs
+   * them for the work under way. The policy is the previous reading's, so a
+   * pause takes one poll to stop the probes.
    */
   const probeWanted = Effect.gen(function* () {
     const previousPolicy = (yield* SubscriptionRef.get(state)).policy;
-    return modeOf(previousPolicy) === "running" || !(yield* Ref.get(everProbed));
+    return modeOf(previousPolicy) !== "paused" || !(yield* Ref.get(everProbed));
   });
 
   /** A registry that cannot be read refuses as an unusable ladder does, naming the read. */

@@ -76,7 +76,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
         if (yield* codeMoved) return "moved" as const;
         const reading = yield* readSeats;
         const { current, providers } = yield* read(reading);
-        if (modeOf(current.policy) !== "running") return "ran" as const;
+        if (modeOf(current.policy) === "paused") return "ran" as const;
         // An unusable ladder runs the passes that choose no seat: tidy, reclaim and
         // recover. It skips settle, which hands walled work to a seat and reviews
         // finished work, and fill, which dispatches. Landing is inside settle, so it

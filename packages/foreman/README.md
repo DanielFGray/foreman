@@ -65,23 +65,25 @@ no asks; the work queue and `fallback` are the only grant of new work.
 
 ```json
 {
-  "paused": false,
+  "mode": "running",
   "slots": 3,
   "fallback": 0,
   "queue": ["ts-abcd", "ep-1234"]
 }
 ```
 
-The policy also says whether a tick acts at all:
+The policy's `mode` says whether a tick acts at all:
 
-- **running**: `paused` is false. Each tick settles, tidies, reclaims,
-  recovers and fills.
-- **paused**: `paused` is set. The tick reads the world and publishes the
-  reading, and writes nothing: no task-store change, no git change, no
-  workspace opened, stopped or closed, no policy change.
+- **running**: Each tick settles, tidies, reclaims, recovers and fills.
+- **draining**: As running, but fill starts no queued or fallback task. Work
+  already under way (a review to land, a returned task) finishes, then the
+  fleet idles.
+- **paused**: The tick reads the world and publishes the reading, and writes
+  nothing: no task-store change, no git change, no workspace opened, stopped
+  or closed, no policy change.
 
-Change it with `foreman policy` (`pause`, `resume`, `slots <n>`, `fallback
-<n>`, `tracker`, `pull-request`, `heavy-slots <n>`), `foreman queue`, or the
+Change it with `foreman policy` (`drain`, `pause`, `resume`, `slots <n>`,
+`fallback <n>`, `tracker`, `pull-request`, `heavy-slots <n>`), `foreman queue`, or the
 Foreman pane. Both write the file the same way, and the dispatcher reads it on
 every tick. With no file the fleet is running with an empty queue and fallback
 0, so nothing starts. A file that does not decode pauses the fleet, and the

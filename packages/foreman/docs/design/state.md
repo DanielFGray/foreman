@@ -32,7 +32,7 @@ the pipelines file (`src/pipeline-file.ts`), the drafts file beside it
 Schemas and pure rules in `src/command-kinds.ts`) and the instructions files in
 `prompts/` beside them (`src/prompt.ts`) are the only durable things foreman
 holds, because nothing in the world records the operator's intention. The
-policy holds `paused`, `slots`, `fallback` (how many slots may take the top of
+policy holds `mode` (`running`, `draining` or `paused`), `slots`, `fallback` (how many slots may take the top of
 the task list while no queued task is ready and quota is spare), `queue` (the
 work queue: task and epic ids in the operator's order, the only grant of new
 work; the dispatcher drops an entry once its task or epic is done, canceled or

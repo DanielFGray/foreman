@@ -3990,7 +3990,7 @@ describe("a fleet that is not running", () => {
 
   it.live("a paused tick writes nothing, whatever the policy would otherwise allow", () =>
     Effect.gen(function* () {
-      usePolicy({ ...everything, paused: true });
+      usePolicy({ ...everything, mode: "paused" });
       const before = policyText();
       const world = busy();
 
@@ -4129,7 +4129,7 @@ describe("a fleet that is not running", () => {
 
   it.live("still publishes its reading", () =>
     Effect.gen(function* () {
-      usePolicy({ ...everything, paused: true });
+      usePolicy({ ...everything, mode: "paused" });
       const world = busy();
       const state = yield* Effect.gen(function* () {
         const dispatcher = yield* Dispatcher;
@@ -4142,7 +4142,67 @@ describe("a fleet that is not running", () => {
       expect(state.availableMemory).toBeGreaterThan(0);
       // The machine reading rides along on the published state.
       expect(state.power?.machine.total).toBeGreaterThan(0);
-      expect(state.policy.paused).toBe(true);
+      expect(state.policy.mode).toBe("paused");
+    }),
+  );
+});
+
+describe("a draining fleet", () => {
+  // Draining starts nothing new: the queue and fallback stop, while work
+  // already under way (a review to land, a claimed task at its author) goes on.
+  const queuedOnly = { slots: 5, fallback: 100, queue: ["ts-queued"] };
+
+  it.live("lands the approved task and starts no queued task", () =>
+    Effect.gen(function* () {
+      const approved = item("ts-approved", "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+      const queued = item("ts-queued", "open", []);
+      const world = new World(approved, queued);
+      world.branches.set(`foreman/${approved.id}`, {
+        branch: `foreman/${approved.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      usePolicy({ ...queuedOnly, mode: "draining" });
+
+      yield* tick(world);
+
+      expect(world.tasks.get(approved.id)?.status).toBe("done");
+      expect(world.spawned).toEqual([]);
+      expect(world.tasks.get(queued.id)?.status).toBe("open");
+    }),
+  );
+
+  it.live("sends a returned task back to its author, and starts no queued task", () =>
+    Effect.gen(function* () {
+      // A review that returned the task leaves it claimed, waiting at its author.
+      const returned = item("ts-returned", "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "returned", commit: "c1", open: false }),
+      ]);
+      const queued = item("ts-queued", "open", []);
+      const world = new World(returned, queued);
+      usePolicy({ ...queuedOnly, mode: "draining" });
+
+      yield* tick(world);
+
+      expect(world.spawned).toEqual([[returned.id, "author"]]);
+    }),
+  );
+
+  it.live("the control: a running tick starts the queued task over the same world", () =>
+    Effect.gen(function* () {
+      const queued = item("ts-queued", "open", []);
+      const world = new World(queued);
+      usePolicy({ ...queuedOnly, mode: "running" });
+
+      yield* tick(world);
+
+      expect(world.spawned).toEqual([[queued.id, "author"]]);
     }),
   );
 });
@@ -4192,7 +4252,7 @@ describe("quota probing", () => {
       // "Never read" and "nothing left" look the same on a dashboard, so a fleet
       // that has just started says which one it is before it stops asking.
       const quota = countingQuota();
-      yield* ticking(quota.layer, { ...ALLOWED, paused: true }, 1);
+      yield* ticking(quota.layer, { ...ALLOWED, mode: "paused" }, 1);
       expect(quota.calls()).toBe(1);
     }),
   );
@@ -4200,7 +4260,7 @@ describe("quota probing", () => {
   it.live("a paused fleet stops asking after that first one", () =>
     Effect.gen(function* () {
       const quota = countingQuota();
-      yield* ticking(quota.layer, { ...ALLOWED, paused: true }, 3);
+      yield* ticking(quota.layer, { ...ALLOWED, mode: "paused" }, 3);
       expect(quota.calls()).toBe(1);
     }),
   );
@@ -5399,7 +5459,7 @@ describe("a new commit in foreman's own checkout", () => {
 describe("a policy change", () => {
   it.live("is published when the file changes, not at the next poll", () =>
     Effect.gen(function* () {
-      usePolicy({ ...ALLOWED, paused: true });
+      usePolicy({ ...ALLOWED, mode: "paused" });
       yield* Effect.scoped(
         Effect.gen(function* () {
           const dispatcher = yield* Dispatcher;
@@ -9004,7 +9064,7 @@ describe("Dispatcher schedules", () => {
     Effect.gen(function* () {
       usePolicy({
         ...ALLOWED,
-        paused: true,
+        mode: "paused",
         projects: { test: { schedules: [schedule] } },
       });
       const world = new World(item("ts-a", "done", []), item("ts-b", "done", []));

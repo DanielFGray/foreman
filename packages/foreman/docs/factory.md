@@ -488,7 +488,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
     bar's own connection to the UI server, not the floor's `Factory` stream
     and not a shared value: every `setShared` re-renders every mod, too often
     for a value that changes with each reading. It shows a state chip
-    (`running`, `paused`, `failed`, `no dispatcher`; `connecting`,
+    (`running`, `draining`, `paused`, `failed`, `no dispatcher`; `connecting`,
     `offline` while the UI server does not answer, and `waiting` before its
     first value), the needs-you count, running agents against slots, and the
     machine meter. Each has a tooltip in plain words (`fleetChip`,
