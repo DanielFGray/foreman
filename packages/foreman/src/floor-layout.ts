@@ -1,5 +1,6 @@
 /**
- * The order of the project cards on the factory floor, and the canvas's places.
+ * The order of the project cards on the factory floor, and the separate
+ * `canvas` coordinate section in `floor-layout.json`.
  *
  * The floor (the herdr `factory` mod) flows its cards through columns that
  * fill its width, in one order; the operator drags a card to move it in that
@@ -13,13 +14,17 @@
 import { Effect, Schema as S } from "effect";
 import { applyPanelEdit, EMPTY_PANELS, PanelEdit, PanelLayout } from "./panel-layout.ts";
 
-/** A top-left corner, in the canvas's world units. */
+/** A top-left corner, in world units. */
 export const CardPlace = S.Struct({ x: S.Int, y: S.Int });
 export type CardPlace = typeof CardPlace.Type;
 
 /**
- * Where the operator arranged the canvas (the Godot client), in its world
- * units, apart from the factory floor's cards: the two draw at other scales.
+ * Separate world-unit coordinates stored under the `canvas` key of
+ * `floor-layout.json`, apart from the factory floor's `order` list. No client
+ * in this repository currently reads or writes this section or calls
+ * `CanvasPlace`; it is kept in the schema until a follow-up task decides
+ * whether a remaining client still needs it.
+ *
  * A project's place is the origin of its box; a terminal's place is its card's
  * offset from its project's origin, keyed by the terminal's address and
  * creation time (`address@created_ms`), so a later terminal at the same
@@ -29,10 +34,9 @@ export type CardPlace = typeof CardPlace.Type;
  * A project's strip is its free terminals as columns, left to right: each
  * column lists the keys of the terminals that stand in it, top to bottom (a
  * terminal's sub-agents stand under it without being listed). A column with a
- * `width` holds its terminals at that share of the canvas's window; one
- * without is as wide as its cards. A terminal in
- * no column stands in a column of its own after the listed ones. A file
- * written before the canvas had strips decodes with none.
+ * `width` holds its terminals at that share of the window; one without is as
+ * wide as its cards. A terminal in no column stands in a column of its own
+ * after the listed ones. A file without strips decodes with none.
  */
 export const StripColumn = S.Struct({
   cards: S.Array(S.String),

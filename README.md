@@ -124,7 +124,7 @@ systemctl --user enable --now foreman.service
 
 `foreman.service` names `foreman-plugins.service` in `Wants=`, so starting
 foreman starts the plugin host (`packages/foreman-plugins`), which serves
-plugin views to the canvas on `127.0.0.1:7342`. Link the plugin unit first:
+plugin views to front-end clients on `127.0.0.1:7342`. Link the plugin unit first:
 systemd ignores a `Wants=` it cannot find, without an error.
 
 To add the pane to herdr-app:

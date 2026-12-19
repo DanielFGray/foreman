@@ -1,7 +1,7 @@
 /**
  * The web renderer of the plugin tag vocabulary (`packages/foreman-plugins/src/vocabulary.ts`).
  * It applies a view's wire ops to the DOM and reports each event back to the
- * plugin host, so the Factory page draws a HUD plugin as the canvas does.
+ * plugin host, so the Factory page draws each HUD plugin in the DOM.
  *
  * Every tag of the vocabulary has a painter in `painters`; the test in
  * `web-renderer.test.ts` checks the two sets are equal. A tag's look is the

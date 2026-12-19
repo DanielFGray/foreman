@@ -42,7 +42,9 @@ const run = Command.make(
       yield* watchDevFolder(host, path.join(configDirectory, "plugins"));
       return yield* Layer.launch(pluginServer(host, port, serveGate(uiPort).origins));
     }).pipe(Effect.scoped, Effect.provide(Paths.layer)),
-).pipe(Command.withDescription("Run the plugin host: foreman's plugins, served to the canvas"));
+).pipe(
+  Command.withDescription("Run the plugin host: foreman's plugins, served to front-end clients"),
+);
 
 BunRuntime.runMain(run.pipe(Command.run({ version: "0.0.0" }), Effect.provide(BunServices.layer)), {
   disableErrorReporting: false,
