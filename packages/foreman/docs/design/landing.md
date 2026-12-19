@@ -92,7 +92,10 @@ its merged tree remains red.
 
 The project's own `scripts/verify` from the target runs on the merged tree.
 When a batch changes `scripts/verify`, the merged tree must pass both the
-target's verify and the changed verify from the batch. Package-level verify
+target's verify and the changed verify from the batch. The target's copy is
+read from the target and swapped into the proving ground for its run; the
+merged copy runs first, and a changed gate is never answered from a green run
+on record. Package-level verify
 scripts are read from the merged tree. No verify command means the merge itself
 is the gate, and the task log says so.
 

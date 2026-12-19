@@ -2880,3 +2880,86 @@ layer(services, { excludeTestServices: true })("Repository commit tracing", (it)
     }),
   );
 });
+
+// The target's gate is the trunk's own `scripts/verify`. A batch that changes
+// the script is judged by the trunk's copy as well as by its own.
+layer(services, { excludeTestServices: true })("Repository's target gate", (it) => {
+  const gate = (body: string) => `#!/bin/sh\n${body}\n`;
+
+  const repo = () =>
+    Effect.gen(function* () {
+      const here = yield* checkoutIn("foreman-target-gate-");
+      yield* git(here, "init", "-q", "-b", "main");
+      yield* git(here, "config", "branch.autoSetupMerge", "always");
+      mkdirSync(join(here, "scripts"));
+      writeFileSync(join(here, "scripts", "verify"), gate("test ! -f breaks"), { mode: 0o755 });
+      writeFileSync(join(here, "base.txt"), "base\n");
+      yield* git(here, "add", "scripts", "base.txt");
+      yield* git(here, "commit", "-qm", "base");
+      return here;
+    });
+
+  // Cuts `name` from main, runs `edit` in the checkout, and commits it.
+  const branchWith = (here: string, name: string, edit: () => void) =>
+    Effect.gen(function* () {
+      yield* git(here, "checkout", "-qb", name);
+      edit();
+      yield* git(here, "add", "-A");
+      yield* git(here, "commit", "-qm", name);
+      const commit = yield* git(here, "rev-parse", "HEAD");
+      yield* git(here, "checkout", "-q", "main");
+      const branch: LandingBranch = {
+        task: name,
+        branch: name,
+        commit,
+        message: `Merge ${name}`,
+        how: "merge",
+      };
+      return branch;
+    });
+
+  const land = (here: string, branch: LandingBranch) =>
+    Repository.use((repository) =>
+      repository.mergeBatch(here, [branch], "./scripts/verify", groundFor(here)),
+    ).pipe(Effect.map((landings) => landings.get(branch.task)));
+
+  it.effect("a branch that replaces the gate with exit 0 does not land", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      const branch = yield* branchWith(here, "gutted", () => {
+        writeFileSync(join(here, "breaks"), "boom\n");
+        writeFileSync(join(here, "scripts", "verify"), gate("exit 0"), { mode: 0o755 });
+      });
+      const before = yield* git(here, "rev-parse", "main");
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Broke" });
+      expect(yield* git(here, "rev-parse", "main")).toBe(before);
+    }),
+  );
+
+  it.effect("a branch that changes the gate lands when both versions pass", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      const branch = yield* branchWith(here, "both-pass", () => {
+        writeFileSync(join(here, "scripts", "verify"), gate("test ! -f breaks\necho changed"), {
+          mode: 0o755,
+        });
+      });
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Merged", verified: true });
+    }),
+  );
+
+  it.effect("a branch that changes the gate does not land when its version fails", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      const branch = yield* branchWith(here, "own-fails", () => {
+        writeFileSync(join(here, "scripts", "verify"), gate("exit 1"), { mode: 0o755 });
+      });
+      const before = yield* git(here, "rev-parse", "main");
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Broke" });
+      expect(yield* git(here, "rev-parse", "main")).toBe(before);
+    }),
+  );
+});
