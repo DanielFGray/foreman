@@ -156,7 +156,8 @@ export const makeCommands = Effect.gen(function* () {
      * Sends the lap's author one correction round: a run of its own, in a new
      * terminal that resumes the author's harness session. A harness whose
      * session could not be found starts fresh and is told to read the
-     * worktree and the task log. The reviewer's run stays open; the round's
+     * worktree and the task log. The reviewer's run stays open, unless the
+     * fleet is full: then the round takes the reviewer's slot. The round's
      * exit, stall, wall or vanish is judged as any author run's.
      */
     correct: (id: string, findings: string) =>
