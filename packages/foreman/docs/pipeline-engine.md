@@ -365,7 +365,8 @@ remains to take it.
 - A correction round (`foreman correct`) opens an author run with work
   `correction` in a new terminal that resumes the lap's author session, and adds
   one to the `rounds` statistic of the lap's author run. The reviewer's run stays
-  open.
+  open, except on a full fleet: the same write closes it `released` and the round
+  takes its slot.
 - Settle closes the run and keeps the agent's ending if the agent wrote one.
   Otherwise settle writes its own. An author run that hands off records the tip
   as `commit`.
