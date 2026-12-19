@@ -6,6 +6,7 @@ import {
   authorFor,
   dispatchable,
   floorFor,
+  startFloorFor,
   highestFailure,
   type Ladder,
   accountOf,
@@ -38,24 +39,24 @@ const ladder: Ladder = [cheap, middle, top];
 
 describe("authorFor", () => {
   test("starts a task nothing has failed at the bottom", () => {
-    const choice = authorFor(ladder, []);
+    const choice = authorFor(ladder, [], 1);
     expect(choice).toEqual({ _tag: "Dispatch", rung: cheap });
   });
 
   test("takes the cheapest rung above every rung that failed it", () => {
-    expect(authorFor(ladder, ["cheap"])).toEqual({ _tag: "Dispatch", rung: middle });
+    expect(authorFor(ladder, ["cheap"], 1)).toEqual({ _tag: "Dispatch", rung: middle });
     // Order among the charged rungs says nothing; the highest-ranked failure is the floor.
-    expect(authorFor(ladder, ["middle", "cheap"])).toEqual({ _tag: "Dispatch", rung: top });
+    expect(authorFor(ladder, ["middle", "cheap"], 1)).toEqual({ _tag: "Dispatch", rung: top });
   });
 
   test("hands a task every rung has failed to the operator", () => {
-    expect(authorFor(ladder, ["cheap", "middle", "top"])).toEqual({ _tag: "Yours" });
+    expect(authorFor(ladder, ["cheap", "middle", "top"], 1)).toEqual({ _tag: "Yours" });
   });
 
   test("steps over an account this same tick is already spending", () => {
     // The two cheapest rungs share one account and the third does not, so a burst
     // that took the cheapest again would run the whole tick off one wallet.
-    expect(authorFor(ladder, [], new Set(), new Set(["opencode zen"]))).toEqual({
+    expect(authorFor(ladder, [], 1, new Set(), new Set(["opencode zen"]))).toEqual({
       _tag: "Dispatch",
       rung: top,
     });
@@ -65,7 +66,7 @@ describe("authorFor", () => {
     // A preference and never a wall: an account with room is not spent, and a
     // task must not wait for a reset that nothing is waiting on.
     const oneAccount: Ladder = stacked([cheap, middle]);
-    expect(authorFor(oneAccount, [], new Set(), new Set(["opencode"]))).toEqual({
+    expect(authorFor(oneAccount, [], 1, new Set(), new Set(["opencode"]))).toEqual({
       _tag: "Dispatch",
       rung: cheap,
     });
@@ -74,21 +75,21 @@ describe("authorFor", () => {
   test("ignores a failure naming a rung the config has dropped", () => {
     // Deleting the entry drops the model from the rating, so what it recorded
     // cannot position anything.
-    expect(authorFor(ladder, ["retired"])).toEqual({ _tag: "Dispatch", rung: cheap });
+    expect(authorFor(ladder, ["retired"], 1)).toEqual({ _tag: "Dispatch", rung: cheap });
   });
 
   test("keeps the floor a retired rung earned while it holds its rank", () => {
     // The whole point of `enabled: false`: the rung is never dispatched, but
     // work that outgrew it must not drop back below it.
     const retired: Ladder = stacked([cheap, rung("middle", { enabled: false }), top]);
-    expect(authorFor(retired, ["middle"])).toEqual({ _tag: "Dispatch", rung: top });
-    expect(authorFor(retired, ["cheap"])).toEqual({ _tag: "Dispatch", rung: top });
+    expect(authorFor(retired, ["middle"], 1)).toEqual({ _tag: "Dispatch", rung: top });
+    expect(authorFor(retired, ["cheap"], 1)).toEqual({ _tag: "Dispatch", rung: top });
   });
 
   test("steps over a spent account to a rung that can pay", () => {
     // An allowance is evidence about a wallet, never about a model, so nothing
     // is recorded and the task simply runs dearer this tick.
-    expect(authorFor(ladder, [], new Set(["cheap"]))).toEqual({
+    expect(authorFor(ladder, [], 1, new Set(["cheap"]))).toEqual({
       _tag: "Dispatch",
       rung: middle,
     });
@@ -97,12 +98,12 @@ describe("authorFor", () => {
   test("waits, rather than parking on the operator, when only money is missing", () => {
     // The two must not collapse: this one clears itself when the account
     // resets, and no decision the operator can write changes it.
-    expect(authorFor(ladder, [], new Set(["cheap", "middle", "top"]))).toEqual({
+    expect(authorFor(ladder, [], 1, new Set(["cheap", "middle", "top"]))).toEqual({
       _tag: "Waiting",
       walled: ["cheap", "middle", "top"],
       onBreak: [],
     });
-    expect(authorFor(ladder, ["cheap", "middle"], new Set(["top"]))).toEqual({
+    expect(authorFor(ladder, ["cheap", "middle"], 1, new Set(["top"]))).toEqual({
       _tag: "Waiting",
       walled: ["top"],
       onBreak: [],
@@ -111,7 +112,7 @@ describe("authorFor", () => {
 
   test("skips a rung whose author role is off", () => {
     const roles: Ladder = stacked([rung("cheap", { author: false }), middle, top]);
-    expect(authorFor(roles, [])).toEqual({ _tag: "Dispatch", rung: middle });
+    expect(authorFor(roles, [], 1)).toEqual({ _tag: "Dispatch", rung: middle });
   });
 });
 
@@ -131,7 +132,7 @@ describe("authorFor across a level", () => {
       ["two", at(1000)],
       ["three", at(2000)],
     ]);
-    expect(authorFor(levels, ["low"], new Set(), new Set(), starts)).toEqual({
+    expect(authorFor(levels, ["low"], 1, new Set(), new Set(), starts)).toEqual({
       _tag: "Dispatch",
       rung: two,
     });
@@ -139,14 +140,14 @@ describe("authorFor across a level", () => {
 
   test("takes a peer that never started before one that has", () => {
     const starts = new Map([["one", at(1000)]]);
-    expect(authorFor(levels, ["low"], new Set(), new Set(), starts)).toEqual({
+    expect(authorFor(levels, ["low"], 1, new Set(), new Set(), starts)).toEqual({
       _tag: "Dispatch",
       rung: two,
     });
   });
 
   test("takes the peers in rank order when no run has started", () => {
-    expect(authorFor(levels, ["low"])).toEqual({ _tag: "Dispatch", rung: one });
+    expect(authorFor(levels, ["low"], 1)).toEqual({ _tag: "Dispatch", rung: one });
   });
 
   test("keeps a lower level ahead of an older start", () => {
@@ -154,14 +155,14 @@ describe("authorFor across a level", () => {
       ["low", at(5000)],
       ["one", at(1000)],
     ]);
-    expect(authorFor(levels, [], new Set(), new Set(), starts)).toEqual({
+    expect(authorFor(levels, [], 1, new Set(), new Set(), starts)).toEqual({
       _tag: "Dispatch",
       rung: low,
     });
   });
 
   test("climbs past the whole level on one failure in it", () => {
-    expect(authorFor(levels, ["two"])).toEqual({ _tag: "Dispatch", rung: high });
+    expect(authorFor(levels, ["two"], 1)).toEqual({ _tag: "Dispatch", rung: high });
     expect(floorFor(levels, ["two"])).toBe(2);
     expect(highestFailure(levels, ["low", "three"])).toBe("three");
   });
@@ -173,6 +174,65 @@ describe("floorFor", () => {
     expect(floorFor(ladder, ["cheap"])).toBe(1);
     expect(floorFor(ladder, ["cheap", "middle"])).toBe(2);
     expect(floorFor(ladder, ["unknown"])).toBe(0);
+  });
+});
+
+describe("startFloorFor", () => {
+  const bottom = rung("bottom", { level: 1 });
+  const mid = rung("mid", { harness: "claude", level: 2 });
+  const tall = rung("tall", { harness: "codex", level: 3 });
+  const sized = [bottom, mid, tall];
+
+  test("starts sizes 1 and 2 at the bottom level", () => {
+    expect(startFloorFor(sized, 1)).toBe(1);
+    expect(startFloorFor(sized, 2)).toBe(1);
+  });
+
+  test("starts a larger or unlabeled task one level above the bottom", () => {
+    expect(startFloorFor(sized, 3)).toBe(2);
+    expect(startFloorFor(sized, 7)).toBe(2);
+    expect(startFloorFor(sized, undefined)).toBe(2);
+  });
+
+  test("starts every task at the bottom when no level sits above it", () => {
+    expect(startFloorFor([bottom], undefined)).toBe(1);
+  });
+
+  test("skips a level above the bottom with no rung able to author", () => {
+    const retired = rung("mid", { harness: "claude", level: 2, enabled: false });
+    const notAuthor = rung("tall", { harness: "codex", level: 3, author: false });
+    expect(startFloorFor([bottom, retired, tall], 3)).toBe(3);
+    expect(startFloorFor([bottom, retired, notAuthor], 3)).toBe(1);
+  });
+});
+
+describe("authorFor by task size", () => {
+  const bottom = rung("bottom", { level: 1 });
+  const mid = rung("mid", { harness: "claude", level: 2 });
+  const tall = rung("tall", { harness: "codex", level: 3 });
+  const sized = [bottom, mid, tall];
+
+  test("gives a small task the bottom rung", () => {
+    expect(authorFor(sized, [], 1)).toEqual({ _tag: "Dispatch", rung: bottom });
+  });
+
+  test("gives a larger or unlabeled task the rung above the bottom", () => {
+    expect(authorFor(sized, [], 3)).toEqual({ _tag: "Dispatch", rung: mid });
+    expect(authorFor(sized, [], undefined)).toEqual({ _tag: "Dispatch", rung: mid });
+  });
+
+  test("never parks a larger task on a level with no rung able to author", () => {
+    const retired = rung("mid", { harness: "claude", level: 2, enabled: false });
+    const notAuthor = rung("tall", { harness: "codex", level: 3, author: false });
+    expect(authorFor([bottom, retired, notAuthor], [], 3)).toEqual({
+      _tag: "Dispatch",
+      rung: bottom,
+    });
+  });
+
+  test("lets a failure above the start level raise the floor further", () => {
+    expect(authorFor(sized, ["mid"], 3)).toEqual({ _tag: "Dispatch", rung: tall });
+    expect(authorFor(sized, ["bottom"], 1)).toEqual({ _tag: "Dispatch", rung: mid });
   });
 });
 
@@ -307,7 +367,7 @@ describe("rungsOn", () => {
 describe("authorFor break", () => {
   const peers = (): Ladder => [rung("a", { model: "acct-a/m" }), rung("b", { model: "acct-b/m" })];
   const pick = (ladder: Ladder, paced: string[]) => {
-    const choice = authorFor(ladder, [], new Set(), new Set(), new Map(), new Set(paced));
+    const choice = authorFor(ladder, [], 1, new Set(), new Set(), new Map(), new Set(paced));
     return choice._tag === "Dispatch" ? choice.rung.name : choice._tag;
   };
 
@@ -318,11 +378,13 @@ describe("authorFor break", () => {
   test("starts nothing when every peer is on break", () => {
     expect(pick(peers(), ["a", "b"])).toBe("Waiting");
     expect(pick(peers().slice(0, 1), ["a"])).toBe("Waiting");
-    expect(authorFor(peers(), [], new Set(), new Set(), new Map(), new Set(["a", "b"]))).toEqual({
-      _tag: "Waiting",
-      walled: [],
-      onBreak: ["a", "b"],
-    });
+    expect(authorFor(peers(), [], 1, new Set(), new Set(), new Map(), new Set(["a", "b"]))).toEqual(
+      {
+        _tag: "Waiting",
+        walled: [],
+        onBreak: ["a", "b"],
+      },
+    );
   });
 
   test("never steps up a level to get round a break", () => {
@@ -334,7 +396,7 @@ describe("authorFor break", () => {
   });
 
   test("a walled on-pace peer does not rescue a peer on break", () => {
-    const choice = authorFor(peers(), [], new Set(["b"]), new Set(), new Map(), new Set(["a"]));
+    const choice = authorFor(peers(), [], 1, new Set(["b"]), new Set(), new Map(), new Set(["a"]));
     expect(choice._tag).toBe("Waiting");
   });
 });

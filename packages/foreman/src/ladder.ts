@@ -182,6 +182,9 @@ export type LastStarts = ReadonlyMap<string, Date>;
  * search steps over them without the task recording anything, and the ordinary
  * rung is chosen again once the account has room.
  *
+ * `size` is the task's `size:N` label, or `undefined` when it has none. It sets
+ * the start level (`startFloorFor`); a failure can only raise the floor above it.
+ *
  * `lastStarts` orders the rungs of one level, so its peers take turns. Empty,
  * the order is the rank, which keeps a one-shot reader deterministic.
  *
@@ -207,12 +210,13 @@ export type LastStarts = ReadonlyMap<string, Date>;
 export const authorFor = (
   ladder: Ladder,
   failures: ReadonlyArray<string>,
+  size: number | undefined,
   walled: ReadonlySet<string> = new Set(),
   drawn: ReadonlySet<string> = new Set(),
   lastStarts: LastStarts = new Map(),
   paced: ReadonlySet<string> = new Set(),
 ): Choice => {
-  const floor = floorFor(ladder, failures);
+  const floor = Math.max(startFloorFor(ladder, size), floorFor(ladder, failures));
   const candidates = ladder.filter(
     (candidate) => candidate.level >= floor && isEnabled(candidate) && mayAuthor(candidate),
   );
@@ -254,8 +258,25 @@ export const leastRecentFirst = (lastStarts: LastStarts): Order.Order<Seat> =>
   );
 
 /**
- * The lowest level an author may take: one above the highest level that has
- * failed this task, else the bottom level.
+ * The lowest level a task may start at, from its `size:N` label. Size 1 and 2
+ * start at the bottom level. A larger task, or one with no size (`undefined`),
+ * starts at the lowest level above the bottom that has a rung able to author,
+ * so the bottom rungs see only small work. When no such level exists, every
+ * task starts at the bottom: a start level with nothing to author is a park,
+ * which is worse than a small task on a cheap rung.
+ */
+export const startFloorFor = (ladder: Ladder, size: number | undefined): number => {
+  const bottom = ladder[0]?.level ?? 0;
+  if (size !== undefined && size <= 2) return bottom;
+  const above = ladder
+    .filter((rung) => rung.level > bottom && isEnabled(rung) && mayAuthor(rung))
+    .map((rung) => rung.level);
+  return above.length === 0 ? bottom : Math.min(...above);
+};
+
+/**
+ * The lowest level an author may take after the task's failures: one above the
+ * highest level that has failed this task, else the bottom level.
  *
  * Levels, not names, so a failure on a retired rung still holds the work
  * above its level as long as that rung keeps its place in the config. One

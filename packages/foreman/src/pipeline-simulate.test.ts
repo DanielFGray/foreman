@@ -54,7 +54,8 @@ const item = (id: string, over: Partial<Item> = {}): Item => ({
   status: "open",
   priority: 2,
   parent: Option.none(),
-  labels: [],
+  // A task with no size label starts above the bottom rung; these fixtures test failures, so they are size 1.
+  labels: ["size:1"],
   description: "",
   definitionOfDone: Option.none(),
   createdAt: new Date(0),

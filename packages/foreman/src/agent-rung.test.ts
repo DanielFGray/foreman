@@ -85,8 +85,9 @@ const reviewer = (model: string): AgentNode => ({
   ],
 });
 
-/** A task charged with failing on each rung in `failedBy`, with these runs. */
+/** A size-1 task charged with failing on each rung in `failedBy`, with these runs. */
 const task = (failedBy: ReadonlyArray<string>, runs: ReadonlyArray<Run> = []) => ({
+  labels: ["size:1"],
   charges: failedBy.map((rung) => charged(rung)),
   runs,
 });

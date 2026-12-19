@@ -11,7 +11,8 @@ import { sendBackOf } from "./lap.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { newRunFor } from "./run-record.ts";
 import { notesLines } from "./run-summary.ts";
-import { applyRow, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
+import { applyRow, ranAt, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
+import type { Ladder } from "./ladder.ts";
 import { Tracker } from "./tracker.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import type { EventKind } from "./fleet-events.ts";
@@ -551,5 +552,22 @@ describe("stepOf writes an exit's notes with the exit", () => {
       notes: Option.some("no test"),
     });
     expect(bare.row.exit?.notes).toEqual(Option.none());
+  });
+});
+
+describe("ranAt names the rung a task with no author run would start on", () => {
+  const low = { ...rules.ladder[0]!, name: "low", level: 0 };
+  const high = { ...rules.ladder[0]!, name: "high", level: 1 };
+  const ladder: Ladder = [low, high];
+
+  test("a larger task that every rung above the start has failed names the start rung", () => {
+    // The failure on `high` leaves no rung for the task, so the answer is the rung it
+    // would have started on, which is `high` for a size-3 task and not the bottom.
+    const task = {
+      labels: ["size:3"],
+      runs: [],
+      charges: [{ rung: "high", run: Option.none(), forgiven: false }],
+    };
+    expect(ranAt(task, ladder)).toBe("high");
   });
 });

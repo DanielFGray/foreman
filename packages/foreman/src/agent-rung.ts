@@ -12,7 +12,7 @@ import {
 } from "./ladder.ts";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
 import type { AgentNode } from "./pipeline.ts";
-import { failuresOf, type Item, walledBy } from "./records.ts";
+import { countOf, failuresOf, type Item, SIZE, walledBy } from "./records.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 
 /**
@@ -53,7 +53,7 @@ export type BlockSeat<A extends Seat = Seat> =
 export const seatAt = (
   seats: Seats,
   block: AgentNode,
-  task: Pick<Item, "runs" | "charges">,
+  task: Pick<Item, "labels" | "runs" | "charges">,
   walled: PerRole<ReadonlySet<string>>,
   paced: PerRole<ReadonlySet<string>>,
   drawn: ReadonlySet<string> = new Set(),
@@ -69,21 +69,29 @@ export const seatAt = (
  * Which rung an author block runs `task` on.
  *
  * - `ladder`: the least recently started rung of the lowest level above the
- *   task's failures.
+ *   task's start level and failures.
  * - a rung name: that rung. A failure of that rung on this task leaves the
  *   block nothing to run, so the task parks.
  */
 const rungAt = (
   ladder: Ladder,
   block: AgentNode,
-  task: Pick<Item, "charges">,
+  task: Pick<Item, "labels" | "charges">,
   walled: ReadonlySet<string>,
   drawn: ReadonlySet<string>,
   lastStarts: LastStarts,
   paced: ReadonlySet<string>,
 ): BlockSeat<Rung> => {
   if (block.model === "ladder") {
-    const choice = authorFor(ladder, failuresOf(task), walled, drawn, lastStarts, paced);
+    const choice = authorFor(
+      ladder,
+      failuresOf(task),
+      countOf(task, SIZE),
+      walled,
+      drawn,
+      lastStarts,
+      paced,
+    );
     return choice._tag === "Dispatch"
       ? { _tag: "Dispatch", seat: choice.rung }
       : choice._tag === "Waiting"
@@ -144,7 +152,7 @@ const reviewerAt = (
 export const drawSeat = (
   seats: Seats,
   block: AgentNode,
-  task: Pick<Item, "runs" | "charges">,
+  task: Pick<Item, "labels" | "runs" | "charges">,
   walled: PerRole<ReadonlySet<string>>,
   paced: PerRole<ReadonlySet<string>>,
   drawn: Set<string> | undefined,

@@ -662,7 +662,9 @@ export const callerReference = (labels: ReadonlyArray<string>): string | undefin
 /**
  * How big a slice is, as the coordinator judged it when filing: `size:1` one
  * file or rule, `size:2` one package, `size:3` crosses packages. Larger is
- * allowed. An integer, so the trials record can compare sizes by order.
+ * allowed. An integer, so the trials record can compare sizes by order. A task
+ * with no size label starts above the bottom level (`startFloorFor`), so the
+ * label is read as absent rather than defaulted here.
  */
 export const SIZE = "size";
 
