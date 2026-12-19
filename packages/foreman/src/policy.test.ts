@@ -127,6 +127,16 @@ describe("the policy file", () => {
     }),
   );
 
+  it.live("an old paused field fails closed and names the field", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "old-policy.json");
+      writeFileSync(path, JSON.stringify({ paused: true }));
+      const read = yield* run(readPolicy(path));
+      expect(read.policy.mode).toBe("paused");
+      expect(read.error).toContain("paused");
+    }),
+  );
+
   it.live("an update writes the change whole and leaves no temporary file", () =>
     Effect.gen(function* () {
       const path = join(folder, "policy.json");
