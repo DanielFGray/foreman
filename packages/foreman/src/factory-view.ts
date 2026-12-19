@@ -75,14 +75,10 @@ export type FactoryToken = typeof FactoryToken.Type;
  * at an idle stage, and `why` is the plan's reason for the first of them.
  */
 export const Stall = S.Union([
-  S.Struct({ _tag: S.Literal("working") }),
-  S.Struct({
-    _tag: S.Literal("no-power"),
-    accounts: S.Array(S.String),
-    freeAt: S.NullOr(S.String),
-  }),
-  S.Struct({ _tag: S.Literal("no-input"), waiting: S.Int, why: S.NullOr(S.String) }),
-  S.Struct({ _tag: S.Literal("output-full"), waitsOn: Stage }),
+  S.TaggedStruct("working", {}),
+  S.TaggedStruct("no-power", { accounts: S.Array(S.String), freeAt: S.NullOr(S.String) }),
+  S.TaggedStruct("no-input", { waiting: S.Int, why: S.NullOr(S.String) }),
+  S.TaggedStruct("output-full", { waitsOn: Stage }),
 ]);
 export type Stall = typeof Stall.Type;
 

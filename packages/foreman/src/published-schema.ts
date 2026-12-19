@@ -78,13 +78,9 @@ export type Stage = typeof Stage.Type;
  * rule `why` names.
  */
 export const PublishedStep = S.Union([
-  S.Struct({ _tag: S.Literal("moves") }),
-  S.Struct({
-    _tag: S.Literal("no-power"),
-    accounts: S.Array(S.String),
-    freeAt: S.NullOr(S.String),
-  }),
-  S.Struct({ _tag: S.Literal("held"), why: S.String }),
+  S.TaggedStruct("moves", {}),
+  S.TaggedStruct("no-power", { accounts: S.Array(S.String), freeAt: S.NullOr(S.String) }),
+  S.TaggedStruct("held", { why: S.String }),
 ]);
 export type PublishedStep = typeof PublishedStep.Type;
 
