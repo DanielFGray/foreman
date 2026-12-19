@@ -31,6 +31,7 @@ import {
   PublishedRow,
   type PublishedStep,
   type BlockStage,
+  type Stage,
 } from "./published-schema.ts";
 
 /** The status of a dispatcher that is running, read off its last reading's policy. */
@@ -113,6 +114,7 @@ export const publishedOf = (
               ...placementOf(placement),
               column: columnOf(task, placement, decisionIds.has(task.id)),
               stage: placement._tag === "At" ? stageOf(placement.node) : null,
+              handedBy: handedBy(state, task.project, placement),
               step: stepOf(state.steps.get(task.id)),
               ...linksOf(state, task.id),
               terminal:
@@ -175,6 +177,27 @@ export const taskRowOf = (state: FleetState, task: string) => {
     detail: published.detail,
     actions: published.actions,
   };
+};
+
+/** The stage of the block that handed a task on to where it waits (`handedBy` on a placement). */
+const handedBy = (state: FleetState, project: string, placement: Placement): Stage | null => {
+  if (placement._tag !== "At" || placement.handedBy === null) return null;
+  const found = state.pipelines.get(project);
+  const node =
+    found?._tag === "Runs"
+      ? found.pipeline.nodes.find((candidate) => candidate.id === placement.handedBy)
+      : undefined;
+  switch (node?.kind) {
+    case "source":
+      return "queue";
+    case "agent":
+    case "command":
+    case "land":
+    case "done":
+      return stageOf(node);
+    default:
+      return null;
+  }
 };
 
 /** The stage a work block belongs to (`BLOCK_STAGES`). */

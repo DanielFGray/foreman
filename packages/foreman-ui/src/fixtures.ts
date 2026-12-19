@@ -93,6 +93,7 @@ export const fixtureReading = (): Published => {
         gates: [],
         column: "queue",
         stage: "author",
+        handedBy: "queue",
         step: {
           _tag: "no-power",
           accounts: ["openai subscription"],

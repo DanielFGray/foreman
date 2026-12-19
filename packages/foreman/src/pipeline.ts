@@ -473,6 +473,12 @@ export const Placement = S.Union([
      * and a running task is not queued on a wire.
      */
     via: S.NullOr(WireRef),
+    /**
+     * The block that handed the task on to this one: the source that took
+     * it, or the block whose exit moved it on. Null when the exit that placed
+     * it sends work back (it `fails` a rung), and while the task runs.
+     */
+    handedBy: S.NullOr(S.String),
   }),
 ]);
 export type Placement = typeof Placement.Type;
@@ -520,6 +526,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
   // leaves the walk at the source; one the drawing lacks places it nowhere;
   // a loose one leaves it idle at the block that named it.
   let viaExit = false;
+  let handedBy: string | null = source.id;
   let gone: NamedExit | undefined;
   for (let last = named.length - 1; last >= 0; last--) {
     const exit = named[last]!;
@@ -549,6 +556,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
     if (moved && binds) continue;
     reached = target;
     viaExit = true;
+    handedBy = returns(nodes.get(exit.node), exit.id) ? null : exit.node;
     break;
   }
 
@@ -565,6 +573,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
       ahead: aheadOf(nodes, runningAt, facts, bound),
       stands: runningAt.id,
       via: null,
+      handedBy: null,
     };
   }
   if (gone !== undefined) {
@@ -605,6 +614,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
     ahead: aheadOf(nodes, node, facts, bound),
     stands,
     via: state === "waiting" && arrived ? { from: arrived.from, port: arrived.port } : null,
+    handedBy: state === "waiting" ? handedBy : null,
   };
 };
 
@@ -1945,6 +1955,13 @@ interface Hop {
   readonly port: WireRef["port"];
   readonly to: string;
 }
+
+/**
+ * Whether the exit `id` of `node` sends work back. The property makes the
+ * return, not the exit's name or where it is wired (`sendBackOf`).
+ */
+const returns = (node: PipelineNode | undefined, id: string): boolean =>
+  node !== undefined && exitsOf(node).find((exit) => exit.id === id)?.fails !== undefined;
 
 /** The port a drawing names an agent's or command's exit by (`exit:<name>`). */
 const exitPort = (node: PipelineNode | undefined, id: string): `exit:${string}` => {

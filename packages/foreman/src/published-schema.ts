@@ -62,17 +62,18 @@ export const PublishedRow = S.Struct({
 export type PublishedRow = typeof PublishedRow.Type;
 
 /**
- * The stages of a pipeline, in the order work goes through them: the queue
- * hands work to the author blocks, then review blocks read it, command blocks
- * prove it, and land and done blocks land it. A block's kind and role name its
- * stage (`stageOf`). The queue is no block, so a task stands only at one of
- * the `BLOCK_STAGES`; the queue is where a task that never ran comes from.
+ * The stages a view groups a pipeline's blocks into, in display order. A
+ * block's kind and role name its stage (`stageOf`), and the queue is the
+ * stage of a source. The order says nothing about a route: a drawing may put
+ * a check before a review or after a land, so which stage hands work to which
+ * comes from the placement (`handedBy`).
  */
 export const BLOCK_STAGES = ["author", "review", "proof", "landing"] as const;
 export const BlockStage = S.Literals(BLOCK_STAGES);
 export type BlockStage = typeof BlockStage.Type;
 export const STAGES = ["queue", ...BLOCK_STAGES] as const;
-export type Stage = (typeof STAGES)[number];
+export const Stage = S.Literals(STAGES);
+export type Stage = typeof Stage.Type;
 
 /**
  * What the dispatcher's plan does with a task it was offered (`stepsOf`):
@@ -110,6 +111,12 @@ export const PublishedPlacement = S.Struct({
   column: S.Literals(BOARD_COLUMNS),
   /** The stage of `node`; null for a task parked, idle or whose exit is gone. */
   stage: S.NullOr(BlockStage),
+  /**
+   * The stage that handed the task on to `node` and waits for it to be taken:
+   * the queue for a task its source took. Null when it was sent back, runs, or
+   * stands at no work block.
+   */
+  handedBy: S.NullOr(Stage),
   /** What the plan does with the task this reading; null when it was not offered one. */
   step: S.NullOr(PublishedStep),
   ...Links,

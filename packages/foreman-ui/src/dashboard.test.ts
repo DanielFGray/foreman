@@ -33,6 +33,7 @@ const placed = (key: string, column: PublishedPlacement["column"]): PublishedPla
   gates: [],
   column,
   stage: "author",
+  handedBy: null,
   step: null,
   url: null,
   pr: null,

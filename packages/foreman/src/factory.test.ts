@@ -63,6 +63,7 @@ describe("factoryOf", () => {
         placements: [
           placement("ts-a", "app", {
             stage: "author",
+            handedBy: "queue",
             step: { _tag: "no-power", accounts: ["acct-a"], freeAt: null },
           }),
         ],
@@ -263,7 +264,7 @@ const reading = (input: {
 const placement = (
   key: string,
   project: string,
-  at: Partial<Pick<PublishedPlacement, "column" | "state" | "stage" | "step">> = {},
+  at: Partial<Pick<PublishedPlacement, "column" | "state" | "stage" | "step" | "handedBy">> = {},
 ): PublishedPlacement => ({
   key,
   label: key,
@@ -276,6 +277,7 @@ const placement = (
   gates: [],
   column: at.column ?? "queue",
   stage: at.stage ?? "author",
+  handedBy: at.handedBy ?? null,
   step: at.step ?? null,
   url: null,
   pr: null,

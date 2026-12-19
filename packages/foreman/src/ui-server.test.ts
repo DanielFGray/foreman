@@ -1453,6 +1453,7 @@ layer(uiStore, { excludeTestServices: true })((it) => {
           gates: [],
           column: "authoring" as const,
           stage: "author" as const,
+          handedBy: null,
           step: null,
           url: null,
           pr: null,

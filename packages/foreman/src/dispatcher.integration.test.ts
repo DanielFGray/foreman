@@ -70,6 +70,8 @@ import { authoredBy, reviewFailedBy } from "./lap.ts";
 import {
   authorRun,
   authorDone,
+  checkRun,
+  landRun,
   charged,
   reviewRun,
   roundRun,
@@ -1183,6 +1185,14 @@ const layerFor = (
 
 const tick = (world: World) =>
   Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world)));
+
+/** The stage stalls of project `test` and the slots, as the floor and the HUD draw them. */
+const floorOf = (state: FleetState) => {
+  const published = publishedOf(state, Option.some({ state: "running" }));
+  const factory = factoryOf(published, []);
+  const box = factory.boxes.find((found) => found.project === "test");
+  return { stalls: box?.stalls, slots: factory.slotStalls };
+};
 
 /** Runs `foreman exit` for the agent of the task's open run. */
 const exit = (world: World, id: string, name: string, role?: AgentRole) =>
@@ -4295,14 +4305,6 @@ describe("a spent account and the reviewers", () => {
     );
 
     describe("the floor's stalls", () => {
-      /** The stage stalls of project `test` and the slots, as the floor and the HUD draw them. */
-      const floorOf = (state: FleetState) => {
-        const published = publishedOf(state, Option.some({ state: "running" }));
-        const factory = factoryOf(published, []);
-        const box = factory.boxes.find((found) => found.project === "test");
-        return { stalls: box?.stalls, slots: factory.slotStalls };
-      };
-
       it.live(
         "an author stage on break has no power until the break ends, and the queue's output waits on it",
         () =>
@@ -7360,6 +7362,120 @@ describe("a drawn pipeline", () => {
       expect(world.spawned).toEqual([]);
     }),
   );
+
+  describe("the floor's stalls follow the drawn route", () => {
+    const IDLE = { _tag: "no-input", waiting: 0, why: null };
+    const lint = (
+      failed: Extract<PipelineNode, { kind: "command" }>["exits"][number],
+    ): ReadonlyArray<PipelineNode> =>
+      withAuthor((author) => [
+        { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+        { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+        {
+          kind: "command",
+          id: "lint",
+          of: "check",
+          set: { command: "bun run lint" },
+          exits: [{ id: "passed", name: "passed", to: "review-gate" }, failed],
+        },
+      ]);
+
+    /** The stalls after one tick over `id` with these runs, while another task's author holds the one slot. */
+    const stallsWith = (id: string, runs: ReadonlyArray<Run>, tip = "c1") =>
+      Effect.gen(function* () {
+        const world = new World(
+          item(id, "in_progress", [], "test", runs),
+          item("ts-busy", "in_progress", [], "test", [authorRun("cheap")]),
+        );
+        world.workers.set("ts-busy", worker("ts-busy", "author", "working"));
+        world.branches.set(`foreman/${id}`, {
+          branch: `foreman/${id}`,
+          merged: false,
+          empty: false,
+          stale: undefined,
+          tip,
+        });
+        const state = yield* Dispatcher.use((dispatcher) =>
+          dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+        ).pipe(Effect.provide(layerFor(world)));
+        expect(world.spawned).toEqual([]);
+        return floorOf(state).stalls;
+      });
+
+    it.live("a check drawn before the review is output-full while the work it passed waits", () =>
+      Effect.gen(function* () {
+        draw(lint({ id: "failed", name: "failed", to: "queue", fails: "author" }));
+        const stalls = yield* stallsWith("ts-passed", [
+          authorDone("cheap", "c1"),
+          checkRun("lint", "c1", "passed"),
+        ]);
+
+        expect(stalls?.proof).toEqual({ _tag: "output-full", waitsOn: "review" });
+        expect(stalls?.review).toMatchObject({ _tag: "no-input", waiting: 1 });
+        expect(stalls?.author).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("a check that fails work back to its author fills no stage", () =>
+      Effect.gen(function* () {
+        draw(lint({ id: "failed", name: "failed", to: "climb", fails: "author" }));
+        const stalls = yield* stallsWith("ts-failed", [
+          authorDone("cheap", "c1"),
+          checkRun("lint", "c1", "failed"),
+        ]);
+
+        expect(stalls?.proof).toEqual(IDLE);
+        expect(stalls?.queue).toEqual(IDLE);
+      }),
+    );
+
+    it.live("a review that returns work to its author fills no stage", () =>
+      Effect.gen(function* () {
+        const stalls = yield* stallsWith("ts-returned", [
+          authorDone("cheap", "c1"),
+          reviewRun("cheap", { ending: "returned", commit: "c1", open: false }),
+        ]);
+
+        expect(stalls?.review).toEqual(IDLE);
+        expect(stalls?.queue).toEqual(IDLE);
+      }),
+    );
+
+    it.live("a landing is output-full while the check drawn after it is held", () =>
+      Effect.gen(function* () {
+        draw([
+          ...EXAMPLE_PIPELINES.worktree.nodes.map((node): PipelineNode =>
+            node.kind === "land" ? { ...node, exits: [{ ...LANDED_EXIT, to: "smoke" }] } : node,
+          ),
+          {
+            kind: "command",
+            id: "smoke",
+            of: "check",
+            set: { command: "./scripts/smoke" },
+            exits: [
+              { id: "passed", name: "passed", to: "finished" },
+              { id: "failed", name: "failed", to: "held" },
+            ],
+          },
+          { kind: "done", id: "finished" },
+          { kind: "park", id: "held" },
+        ]);
+        usePolicy({ ...ALLOWED, paused: true });
+        const stalls = yield* stallsWith(
+          "ts-landed",
+          [
+            authorDone("cheap", "c1"),
+            reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+            landRun("land", "m1"),
+          ],
+          "m1",
+        );
+
+        expect(stalls?.landing).toEqual({ _tag: "output-full", waitsOn: "proof" });
+        expect(stalls?.proof).toEqual({ _tag: "no-input", waiting: 1, why: "the fleet is paused" });
+      }),
+    );
+  });
 
   describe("with a check after the author", () => {
     beforeEach(() =>

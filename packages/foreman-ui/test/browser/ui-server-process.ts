@@ -33,6 +33,7 @@ const server = await startFixtureServer({
               gates: [],
               column: "authoring",
               stage: "author",
+              handedBy: null,
               step: null,
               url: null,
               pr: null,

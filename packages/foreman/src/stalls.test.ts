@@ -6,20 +6,10 @@ import { publishedOf } from "./published.ts";
 import type { Published, PublishedPlacement } from "./published-schema.ts";
 import { slotStalls, stageStalls } from "./stalls.ts";
 
-type Run = PublishedPlacement["runs"][number];
-
-const closed = (role: Run["role"]): Run => ({
-  node: role,
-  role,
-  rung: null,
-  open: false,
-  ending: "done",
-});
-
 const at = (
   key: string,
   stage: PublishedPlacement["stage"],
-  more: Partial<Pick<PublishedPlacement, "state" | "step" | "runs">> = {},
+  more: Partial<Pick<PublishedPlacement, "state" | "step" | "handedBy">> = {},
 ): PublishedPlacement => ({
   key,
   label: key,
@@ -32,12 +22,13 @@ const at = (
   gates: [],
   column: "queue",
   stage,
+  handedBy: more.handedBy ?? null,
   step: more.step ?? null,
   url: null,
   pr: null,
   terminal: null,
   startedAt: null,
-  runs: more.runs ?? [],
+  runs: [],
 });
 
 const NO_POWER = { _tag: "no-power", accounts: ["acct-a"], freeAt: "2026-12-19T03:00:00.000Z" };
@@ -81,8 +72,8 @@ describe("stageStalls", () => {
 
   test("a check the plan runs makes proof work, and a landing it moves makes landing work", () => {
     const stalls = stageStalls([
-      at("ts-a", "proof", { step: { _tag: "moves" }, runs: [closed("author")] }),
-      at("ts-b", "landing", { step: { _tag: "moves" }, runs: [closed("review")] }),
+      at("ts-a", "proof", { step: { _tag: "moves" }, handedBy: "author" }),
+      at("ts-b", "landing", { step: { _tag: "moves" }, handedBy: "review" }),
     ]);
     expect(stalls.proof).toEqual({ _tag: "working" });
     expect(stalls.landing).toEqual({ _tag: "working" });
@@ -92,7 +83,7 @@ describe("stageStalls", () => {
     const stalls = stageStalls([
       at("ts-a", "landing", {
         step: { _tag: "held", why: "the checkout has uncommitted changes" },
-        runs: [closed("author"), closed("review")],
+        handedBy: "review",
       }),
     ]);
     expect(stalls.landing).toEqual({
@@ -105,16 +96,21 @@ describe("stageStalls", () => {
     expect(stalls.author).toEqual(IDLE);
   });
 
-  test("work sent back to the author fills no stage: neither the review that returned it nor the check that failed it", () => {
+  test("a stage is output-full on whichever stage it handed work to, whatever the display order", () => {
+    const held = { _tag: "held", why: "no free slot" } as const;
     const stalls = stageStalls([
-      at("ts-a", "author", {
-        step: { _tag: "held", why: "no free slot" },
-        runs: [closed("author"), closed("review")],
-      }),
-      at("ts-b", "author", {
-        step: { _tag: "held", why: "no free slot" },
-        runs: [closed("author"), closed("check")],
-      }),
+      at("ts-a", "review", { step: held, handedBy: "proof" }),
+      at("ts-b", "proof", { step: held, handedBy: "landing" }),
+    ]);
+    expect(stalls.proof).toEqual({ _tag: "output-full", waitsOn: "review" });
+    expect(stalls.landing).toEqual({ _tag: "output-full", waitsOn: "proof" });
+  });
+
+  test("a task held at a block no stage handed it to, or one of the handing stage, fills no stage", () => {
+    const held = { _tag: "held", why: "no free slot" } as const;
+    const stalls = stageStalls([
+      at("ts-a", "author", { step: held }),
+      at("ts-b", "author", { step: held, handedBy: "author" }),
     ]);
     expect(stalls.review).toEqual(IDLE);
     expect(stalls.proof).toEqual(IDLE);
@@ -125,23 +121,29 @@ describe("stageStalls", () => {
     const stalls = stageStalls([
       at("ts-a", "review", {
         step: { _tag: "held", why: "no free slot" },
-        runs: [closed("author")],
+        handedBy: "author",
       }),
     ]);
     expect(stalls.author).toEqual({ _tag: "output-full", waitsOn: "review" });
     expect(stalls.review).toEqual({ _tag: "no-input", waiting: 1, why: "no free slot" });
   });
 
-  test("the queue works when the plan starts a task that never ran, and is output-full when none starts", () => {
-    expect(stageStalls([at("ts-a", "author", { step: { _tag: "moves" } })]).queue).toEqual({
+  test("the queue works when the plan starts a task it handed on, and is output-full when none starts", () => {
+    expect(
+      stageStalls([at("ts-a", "author", { step: { _tag: "moves" }, handedBy: "queue" })]).queue,
+    ).toEqual({
       _tag: "working",
     });
     expect(
-      stageStalls([at("ts-a", "author", { step: { _tag: "held", why: "the fleet is paused" } })])
-        .queue,
+      stageStalls([
+        at("ts-a", "author", {
+          step: { _tag: "held", why: "the fleet is paused" },
+          handedBy: "queue",
+        }),
+      ]).queue,
     ).toEqual({ _tag: "output-full", waitsOn: "author" });
     // A ready task the plan was not offered (no work-queue entry) is no input.
-    expect(stageStalls([at("ts-a", "author")]).queue).toEqual(IDLE);
+    expect(stageStalls([at("ts-a", "author", { handedBy: "queue" })]).queue).toEqual(IDLE);
   });
 
   test("a stage on break says no power before it says its output is full", () => {
@@ -149,7 +151,7 @@ describe("stageStalls", () => {
       at("ts-a", "author", { step: NO_POWER as PublishedPlacement["step"] }),
       at("ts-b", "review", {
         step: { _tag: "held", why: "no free slot" },
-        runs: [closed("author")],
+        handedBy: "author",
       }),
     ]);
     expect(stalls.author).toEqual(NO_POWER);
