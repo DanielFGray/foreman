@@ -225,6 +225,8 @@ class World {
   peakLive = 0;
   /** A tracker log containing this text fails, as a tracker that will not take the write. */
   logRefusing: string | undefined = undefined;
+  /** The round count fails, as a store that will not take the write. */
+  countRoundFails = false;
   /** The session each spawn resumed or was given, in spawn order. */
   readonly spawnSessions: Array<{ resume: string | undefined; session: string | undefined }> = [];
   /** The harness session id a worker's live author reports (`Fleet.sessionOf`). */
@@ -698,7 +700,12 @@ class World {
           ),
         })),
       ),
-    countRound: () => this.write("records.countRound", () => 1),
+    countRound: (id: string) =>
+      this.countRoundFails
+        ? Effect.fail(
+            new TrackerError({ command: `count round ${id}`, detail: "the store refused" }),
+          )
+        : this.write("records.countRound", () => 1),
     // A wall comes from the harness's `foreman wall`, never from the dispatcher.
     recordWall: () => Effect.die("the dispatcher does not record walls"),
     recordUsage: () => Effect.die("the dispatcher does not record usage"),
@@ -5905,26 +5912,32 @@ describe("a route's workspace blocks", () => {
     }),
   );
 
-  it.live(
-    "a log that fails after the round took the reviewer's slot still stops the reviewer: the fleet is back at its slots",
-    () =>
-      Effect.gen(function* () {
-        const id = "ts-round-full";
-        const world = yield* underReview(id);
-        busyElsewhere(world, "ts-other");
-        world.logRefusing = "correction round 1 sent";
+  for (const [step, refuse] of [
+    ["round count", (world: World) => void (world.countRoundFails = true)],
+    ["log", (world: World) => void (world.logRefusing = "correction round 1 sent")],
+  ] as const) {
+    it.live(
+      `a ${step} that fails after the round took the reviewer's slot still stops the reviewer: the fleet is back at its slots`,
+      () =>
+        Effect.gen(function* () {
+          const id = "ts-round-full";
+          const world = yield* underReview(id);
+          busyElsewhere(world, "ts-other");
+          refuse(world);
 
-        yield* Effect.flip(correct(world, id, "rename the helper"));
+          yield* Effect.flip(correct(world, id, "rename the helper"));
 
-        const runs = world.tasks.get(id)!.runs;
-        expect(runs.filter((run) => run.role === "review")).toMatchObject([
-          { open: false, ending: Option.some("released") },
-        ]);
-        expect(runs.filter((run) => run.work === "correction")).toMatchObject([{ open: true }]);
-        expect(world.stopped).toContainEqual([id, "review"]);
-        expect(liveRoles(world, id).map(([role]) => role)).toEqual(["author"]);
-      }),
-  );
+          const runs = world.tasks.get(id)!.runs;
+          expect(runs.filter((run) => run.role === "review")).toMatchObject([
+            { open: false, ending: Option.some("released") },
+          ]);
+          expect(runs.filter((run) => run.work === "correction")).toMatchObject([{ open: true }]);
+          expect(world.stopped).toContainEqual([id, "review"]);
+          expect(liveRoles(world, id).map(([role]) => role)).toEqual(["author"]);
+          expect(liveRoles(world, "ts-other").map(([role]) => role)).toEqual(["author"]);
+        }),
+    );
+  }
 
   it.live("a round's author whose pane vanished ends the round", () =>
     Effect.gen(function* () {

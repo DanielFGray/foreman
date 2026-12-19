@@ -239,7 +239,7 @@ export const makeCommands = Effect.gen(function* () {
                 `foreman: correction round ${roundsOf(task) + 1} sent to ${rung.name} (${agent.model ?? rung.model ?? rung.harness}), ${resume === undefined ? "a fresh session: no session to resume" : "resuming its session"}.`,
               ),
             ),
-            Effect.tapError(() => Effect.ignore(stopReviewer)),
+            Effect.onError(() => Effect.ignore(stopReviewer)),
           );
           yield* stopReviewer;
           return { _tag: "Started", fresh: resume === undefined } as const;
