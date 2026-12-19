@@ -119,6 +119,20 @@ there, the script fails on it: move it away, then re-run. Panel toggles, fleet
 state, plan usage and window buttons stay in the `factory-bar` (`part: "bar"`)
 block. The "+" button opens herdr-app's `new-menu` chooser.
 
+## Pane header (`part: "pane"`)
+
+The `factory` mod draws the header of each pane when the layout gives the pane
+`"header": { "content": { "mod": "factory", "props": { "part": "pane" } } }`,
+as `layouts/foreman-left.json` does. The header shows the pane's name, its
+folder and branch, and its status, and on hover the split right, split down,
+zoom and close buttons. A right-click opens the pane's menu through the
+factory's menu part: rename, the two splits, zoom, "Move to space…", the
+right-click routing, "Send back" for a sub-agent, and close.
+
+"Move to space…" opens the `move-pane` part, a popup over the spaces on the
+pane's machine. Moving parks the terminal, labels it into the target space's
+tab, waits until the pane shows there, then selects that space, tab and pane.
+
 ## Props
 
 Both are optional:
