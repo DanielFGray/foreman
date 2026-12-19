@@ -7,16 +7,20 @@ import {
   moveIndex,
   overflowMenu,
   tabLabel,
+  newSwipe,
   tabLead,
   tabMenu,
-  wheelAction,
+  tabShape,
+  wheelStep,
 } from "./tabs.js";
 
 const ICONS = "mods/factory/icons";
 const MEASURE_MS = 30;
 const TAB_GAP = 3;
 
-export const initTabs = (view) => {
+// `cx` is init's context: it outlives the call, and render has none of its own.
+export const initTabs = (view, cx) => {
+  view.cx = cx;
   view.pressed = null;
   view.scroll = ScrollHandle.new();
   view.shown = [];
@@ -24,6 +28,8 @@ export const initTabs = (view) => {
   view.edges = { left: [], right: [] };
   view.measuring = null;
   view.selected = null;
+  view.shape = null;
+  view.swipe = newSwipe();
 };
 
 // Scroll position settles after layout: re-check overflow shortly after a
@@ -63,6 +69,19 @@ export const tabsView = (t, view) => {
   const stop = (_event, cx) => cx.stop_propagation();
 
   const ids = new Set(shown.map((tab) => tab.id));
+  // Widths of closed tabs go; a changed tab set, order or selection re-measures
+  // even when no element changed size.
+  for (const id of view.widths.keys()) if (!ids.has(id)) view.widths.delete(id);
+  if (!shown.length) {
+    view.measuring?.cancel();
+    view.measuring = null;
+    view.edges = { left: [], right: [] };
+  }
+  const shape = tabShape(shown);
+  if (shape !== view.shape) {
+    view.shape = shape;
+    measure(view, view.cx);
+  }
   const hiddenLeft = view.edges.left.filter((id) => ids.has(id));
   const hiddenRight = view.edges.right.filter((id) => ids.has(id));
 
@@ -124,8 +143,9 @@ export const tabsView = (t, view) => {
       .text_color(tab.active ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover))
       .on_size_change(({ width }, cx) => {
-        if (view.widths.get(tab.id) === width) return;
-        view.widths.set(tab.id, width / settings().zoom);
+        const scaled = width / settings().zoom;
+        if (view.widths.get(tab.id) === scaled) return;
+        view.widths.set(tab.id, scaled);
         measure(view, cx);
       })
       .on_mouse_down("left", (event, cx) => {
@@ -196,7 +216,7 @@ export const tabsView = (t, view) => {
       view.pressed = null;
     })
     .on_scroll_wheel((event, cx) => {
-      const action = wheelAction(event.delta.y);
+      const action = wheelStep(view.swipe, event, Date.now());
       if (action !== null) run(action);
       measure(view, cx);
     })

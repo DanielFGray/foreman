@@ -101,3 +101,32 @@ export const wheelAction = (deltaY) => {
   if (deltaY <= -1) return "tab.next";
   return null;
 };
+
+export const newSwipe = () => ({ acc: 0, steps: 0, at: -Infinity, last: -Infinity });
+
+// One tab per wheel notch (`event.delta_lines`). A touchpad or smooth-scrolling
+// mouse sends many small pixel events per gesture: the first tab takes 20 px,
+// each next 60 px, at most one switch per 100 ms so each shows. A pause over
+// 250 ms, a `started` phase or a turn starts a new gesture. Returns the
+// command to run or null; `swipe` (from `newSwipe`) is updated in place.
+export const wheelStep = (swipe, event, now) => {
+  if (event.delta_lines?.y) return wheelAction(Math.sign(event.delta_lines.y));
+  const dy = event.delta.y;
+  if (event.touch_phase === "started" || now - swipe.at > 250 || dy * swipe.acc < 0) {
+    swipe.acc = 0;
+    swipe.steps = 0;
+  }
+  swipe.at = now;
+  swipe.acc += dy;
+  const need = swipe.steps ? 60 : 20;
+  if (Math.abs(swipe.acc) < need || now - swipe.last < 100) return null;
+  swipe.acc -= Math.sign(swipe.acc) * need;
+  swipe.steps++;
+  swipe.last = now;
+  return wheelAction(Math.sign(dy));
+};
+
+// Changes when tabs come, go, reorder or the selection moves: the cue to
+// re-measure overflow even when no element changed size.
+export const tabShape = (tabs) =>
+  `${tabs.map((tab) => tab.id)}|${tabs.find((tab) => tab.active)?.id ?? ""}`;

@@ -145,7 +145,7 @@ export default class Factory extends View {
     // (`chrome-bar.js`) are this mod too.
     this.part = props()?.part ?? "floor";
     if (this.part === "bar") return initBar(this, cx);
-    if (this.part === "tabs") return initTabs(this);
+    if (this.part === "tabs") return initTabs(this, cx);
     if (this.part === "window") return;
     if (this.part === "menu") return initMenu(this, cx);
     if (this.part === "say") return initSay(this, cx);

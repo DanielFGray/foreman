@@ -6,7 +6,10 @@ import {
   tabLabel,
   tabLead,
   tabMenu,
+  newSwipe,
+  tabShape,
   wheelAction,
+  wheelStep,
 } from "./tabs.js";
 
 const claudePane = (over = {}) => ({
@@ -157,5 +160,55 @@ describe("wheelAction", () => {
     expect(wheelAction(-1)).toBe("tab.next");
     expect(wheelAction(0.5)).toBeNull();
     expect(wheelAction(-0.5)).toBeNull();
+  });
+});
+
+describe("wheelStep", () => {
+  const px = (y, extra = {}) => ({ delta: { y }, ...extra });
+
+  test("a notch switches one tab", () => {
+    expect(wheelStep(newSwipe(), { delta_lines: { y: 1 }, delta: { y: 0 } }, 0)).toBe("tab.prev");
+    expect(wheelStep(newSwipe(), { delta_lines: { y: -1 }, delta: { y: 0 } }, 0)).toBe("tab.next");
+  });
+
+  test("a short swipe switches one tab, not one per event", () => {
+    const swipe = newSwipe();
+    const out = [8, 8, 8, 8, 8].map((y, i) => wheelStep(swipe, px(y), 1000 + i * 16));
+    expect(out.filter(Boolean)).toEqual(["tab.prev"]);
+  });
+
+  test("a long swipe keeps going a tab per 60 px, at most one per 100 ms", () => {
+    const swipe = newSwipe();
+    const out = [];
+    for (let i = 0; i < 30; i++) out.push(wheelStep(swipe, px(-10), 1000 + i * 16));
+    // 480 ms and 300 px: 20 + 60 * 4 reached, but 100 ms apart limits it.
+    const steps = out.filter(Boolean);
+    expect(steps.length).toBeGreaterThan(1);
+    expect(steps.length).toBeLessThanOrEqual(5);
+    expect(new Set(steps)).toEqual(new Set(["tab.next"]));
+  });
+
+  test("a change of direction starts a new gesture", () => {
+    const swipe = newSwipe();
+    expect(wheelStep(swipe, px(12), 1000)).toBeNull();
+    expect(wheelStep(swipe, px(-25), 1016)).toBe("tab.next");
+  });
+
+  test("a pause starts a new gesture", () => {
+    const swipe = newSwipe();
+    wheelStep(swipe, px(15), 1000);
+    expect(wheelStep(swipe, px(15), 1400)).toBeNull();
+  });
+});
+
+describe("tabShape", () => {
+  const row = (ids, active) => ids.map((id) => ({ id, active: id === active }));
+
+  test("changes with the tab set, the order and the selection", () => {
+    const base = tabShape(row(["a", "b", "c"], "a"));
+    expect(tabShape(row(["a", "b", "c"], "a"))).toBe(base);
+    expect(tabShape(row(["a", "b"], "a"))).not.toBe(base);
+    expect(tabShape(row(["b", "a", "c"], "a"))).not.toBe(base);
+    expect(tabShape(row(["a", "b", "c"], "b"))).not.toBe(base);
   });
 });

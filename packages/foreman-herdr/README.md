@@ -94,9 +94,9 @@ together.
 
 ## Install
 
-1. Link the mods into the app's home (`$HERDR_APP_HOME/mods`, default
-   `~/.config/herdr-app/mods`), so they stay versioned with the schema. Safe to
-   re-run:
+1. Link the mods and the layouts into the app's home (`$HERDR_APP_HOME/mods` and
+   `/layouts`, default `~/.config/herdr-app`), so they stay versioned with the
+   schema. Safe to re-run:
 
    ```sh
    packages/foreman-herdr/scripts/install-mods
