@@ -152,7 +152,10 @@ terminals, strips? }` sets a place or a strip or, given null, forgets it,
 `Production` answers what the fleet turned out over a range (1h to 30d, or
 `all`): per step, how many authored, reviewed, checked and landed, with a
 series of 60 buckets and the time runs took; what each model spent; the agent
-runs that were wasted; and each block's passed runs per hour.
+runs that were wasted; each block's passed runs per hour; and the
+throughput the web floor draws: landings, every closed author run, and the
+reviews that returned a task, each as a total, a rate per hour and a series of
+per-hour rates.
 
 `src/production.ts` folds the numbers and does no I/O; `src/production-command.ts`
 reads them. Every count comes from the runs table (`Records.closedSince`),

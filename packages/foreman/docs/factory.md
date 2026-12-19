@@ -51,17 +51,44 @@ git reads (`scripts/first-reading.ts` measures the wait).
   key, so the floor offers what the CLI offers.
 - **Order.** `placeGraph` puts the boxes in columns and rows by the links
   between projects, so a project stands after the projects it waits for.
-- **Stalls** say why a stage of a project's line is or is not moving, one
-  reason per stage (`FactoryBox.stalls`: `queue`, `author`, `review`; the
-  review stage covers the board's review lane, which holds reviews, checks and
-  landings). `no-power`: every seat the stage's block may use is on an account
-  that is spent or on break (`starvedBlocks`); it names the accounts and when
-  the earliest can pay again (`freeAt`, null when unknown). `output-full`: the
-  queue holds tasks while the author stage has no power. `no-input`: no task
-  stands at the stage. `working`: otherwise. The web floor and the herdr card
-  draw the same reasons; the card lists only the stages that hold work back.
-  The production tab's landings, authored and reviewed rows per hour are the
-  throughput strip.
+- **Stalls** say why each stage of a project's line, and each fleet slot, is
+  or is not moving: one reason each (`src/stalls.ts`). The stages are `queue`,
+  `author`, `review`, `proof` and `landing`; a placement's stage is its
+  block's kind and role (an agent block is `author` or `review`, a command
+  block `proof`, a land or done block `landing`), and a task the plan has not
+  placed on a block yet is in the `queue`. The reasons come from the
+  dispatcher's own plan, not a second judgement: each tick `planFrom` records
+  why it takes no step for each candidate it skips (`Plan.waits`), and
+  `stepsOf` (`src/dispatcher/steps.ts`) turns that into one step per offered
+  task, which the reading publishes on its placement. A step moves; or it
+  waits for power, naming the spent or paused accounts of the block's seats
+  and the first instant the dispatcher's own seat choice could start it
+  (`quotaFreesAt`); or another rule holds it, in the plan's words. A stage is
+  the first of these that holds:
+  - `working`: a task at the stage runs, has ended and waits to settle, or
+    moves this tick (the queue works when a task that never ran moves).
+  - `no-power`: a task at the stage waits for power; the accounts of all such
+    tasks, and the earliest return.
+  - `output-full`: a task this stage handed on (the role of its last closed
+    run, or the queue for a task that never ran) is held at a later stage;
+    `waitsOn` names that stage.
+  - `no-input`: otherwise; with the count of tasks held at the stage and the
+    first reason, or none.
+
+  A single paced reviewer therefore shows `working` when the plan dispatches
+  it as the only seat that can read, because the plan did. Slots are the
+  policy's fleet slots (`slotStalls`): each live agent holds one, then each
+  agent the plan starts this tick; every free slot shares one reason, no power
+  when an agent step waits for power, else no input. The web floor draws every
+  stage and every slot (`stallText` in `src/floor-view.ts`); the herdr card
+  says every stage in the same words (`packages/foreman-herdr/factory/stalls.js`)
+  and colours the ones that hold work back, and the herdr floor's top bar says
+  how many slots are free and why.
+- **Throughput** is the web floor's production strip: landings, author runs
+  and review returns per hour over the last day, each with its series
+  (`ProductionView.throughput`, from the `Production` call). Author runs count
+  every closed author run, whatever its ending; review returns count the
+  reviews that sent a task back.
 - **Alerts** are what needs the operator: a failed dispatcher, a policy file
   error, stopped pipelines, unreachable trackers, and the attention rows.
 - **Meters** are each account's usage windows.
