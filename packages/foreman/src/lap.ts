@@ -93,22 +93,13 @@ export const reviewFailedBy = (task: Runs): ReadonlyArray<string> =>
   );
 
 /**
- * Whether a correction round's exit places its task. It does when the lap's
- * latest review ended `released`: a round that took that reviewer's slot, so
- * the round's exit is the only one at the tip and a fresh review follows it. A
- * reviewer that named an exit, or one still open, keeps its verdict, and the
- * round's exit changes nothing.
+ * The lap's last run that named an exit: the one that placed the task where it
+ * is. A correction round's exit places nothing: the task stays at the review
+ * its author's exit placed it at, the open one or, when the round took the
+ * reviewer's slot, the one that follows the round.
  */
-export const roundPlaces = (task: Runs): boolean => {
-  const review = lapOf(task).findLast((run) => run.role === "review");
-  return review !== undefined && !review.open && Option.contains(review.ending, "released");
-};
-
-/** The lap's last run that named an exit: the one that placed the task where it is. */
 export const lastExit = (task: Runs): Run | undefined =>
-  lapOf(task).findLast(
-    (run) => (!isRound(run) || roundPlaces(task)) && Option.exists(run.ending, isExit),
-  );
+  lapOf(task).findLast((run) => !isRound(run) && Option.exists(run.ending, isExit));
 
 /**
  * Whether the lap's last exit is a review verdict named on `tip`: a verdict

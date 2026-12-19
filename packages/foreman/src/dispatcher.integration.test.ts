@@ -5782,12 +5782,15 @@ describe("a route's workspace blocks", () => {
     [...(world.workers.get(id)?.roles ?? [])].filter(([, role]) => role.state !== "gone");
 
   it.live(
-    "with no free slot a correction round takes the reviewer's slot: the author keeps its rung, nothing is charged, and a review reads the round's tip",
+    "with no free slot a correction round takes the reviewer's slot: the author keeps its rung, nothing is charged, ready work waits, and a review reads the round's tip",
     () =>
       Effect.gen(function* () {
         const id = "ts-round-full";
         const world = yield* underReview(id);
         busyElsewhere(world, "ts-other");
+        const ready = "ts-ready";
+        world.tasks.set(ready, item(ready, "open", []));
+        const dispatchedReady = () => world.spawned.some(([task]) => task === ready);
         const rung = authorRuns(world, id)[0]?.rung;
 
         expect(yield* correct(world, id, "rename the helper")).toEqual({
@@ -5808,15 +5811,24 @@ describe("a route's workspace blocks", () => {
         expect(round[0]?.rung).toEqual(rung);
         expect(after.charges).toEqual([]);
         expect(world.logs.some(([, line]) => line.includes("rename the helper"))).toBe(true);
+        yield* tick(world);
+        expect(dispatchedReady()).toBe(false);
 
         yield* finishRound(world, id, "c2");
         yield* tick(world);
         yield* tick(world);
         yield* tick(world);
+        // The slot the round frees goes to the review that follows it, not to the ready task.
         expect(world.spawned.at(-1)).toEqual([id, "review"]);
+        expect(dispatchedReady()).toBe(false);
         const review = world.tasks.get(id)!.runs.findLast((run) => run.role === "review");
         expect(review?.open).toBe(true);
         expect(review?.commit).toEqual(Option.some("c2"));
+
+        // The ready task is dispatchable: it takes the first slot nothing else holds.
+        world.workers.delete("ts-other");
+        yield* tick(world);
+        expect(dispatchedReady()).toBe(true);
       }),
   );
 

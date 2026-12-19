@@ -212,7 +212,7 @@ export const makeCommands = Effect.gen(function* () {
           if (fullFleet) {
             yield* tracker.log(
               id,
-              `foreman: the reviewer ends to free its slot for correction round ${roundsOf(task) + 1}. Its findings:\n${findings}`,
+              `foreman: no free slot, so correction round ${roundsOf(task) + 1} asks for the reviewer's slot. The reviewer's findings:\n${findings}`,
             );
           }
           const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });

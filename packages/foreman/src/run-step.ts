@@ -34,8 +34,9 @@ export type RunEvent =
    * The lap's author starts a correction round: a run of its own. The task
    * keeps its status. The reviewer that sent the findings stays open, unless
    * the round takes its slot (`takesReviewSlot`): then that reviewer's run
-   * closes `released` in the same write, with no verdict and no charge, and a
-   * fresh review follows the round.
+   * closes `released` in the same write, with no verdict and no charge. The
+   * author's exit still stands the task at its review, so a fresh review
+   * follows the round.
    */
   | {
       readonly _tag: "RoundStarted";
