@@ -104,7 +104,7 @@ describe("moveTarget", () => {
     expect(moveTarget({ pane: "p1" }, panes)).toEqual({ terminal: "t1", pane: "p1" });
   });
 
-  test("a mod pane (no terminal) is never moved as the focused terminal", () => {
+  test("a mod pane (no terminal) has nothing to move", () => {
     expect(moveTarget({ pane: "p2" }, panes)).toEqual({ error: "That pane has no terminal to move." });
   });
 });
