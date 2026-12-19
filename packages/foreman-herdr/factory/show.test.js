@@ -116,6 +116,38 @@ describe("openTerminalMenu and openMenu", () => {
     expect(overlays[0].props.items).toEqual(chipMenu(chip, null));
   });
 
+  // A remote agent's read can take long enough for a second right-click.
+  test("a read that ends after a later right-click opens nothing", async () => {
+    const other = { ...chip, terminal: "t8", name: "Other" };
+    agentList = [waiting, { ...waiting, address: "t8" }];
+    const replies = new Map();
+    hcReply = (args) => new Promise((resolve) => replies.set(args[1], resolve));
+    const first = openTerminalMenu(chip);
+    const second = openTerminalMenu(other);
+    replies.get("t8")(await asked());
+    await second;
+    replies.get("t7")(await asked());
+    await first;
+    expect(overlays.map((spec) => spec.props.title)).toEqual(["Other"]);
+  });
+
+  // The answer items stay safe to show: `sendAnswer` reads the screen and
+  // refuses an ask the terminal no longer shows.
+  test("shows the question read even if the agent moves on while it reads", async () => {
+    agentList = [waiting];
+    let reply;
+    hcReply = () => new Promise((resolve) => (reply = resolve));
+    const opening = openTerminalMenu(chip);
+    agentList = [{ ...waiting, status: "working" }];
+    reply(await asked());
+    await opening;
+    expect(overlays[0].props.items.map((item) => item.id).slice(0, 3)).toEqual([
+      "question",
+      "answer:0",
+      "answer:1",
+    ]);
+  });
+
   test("sizes and passes url when an item makes a project call", () => {
     const items = [
       { id: "register", label: "Register", act: { do: "project", tag: "ProjectAdd", payload: {} } },

@@ -86,14 +86,21 @@ export const openMenu = (title, items, url) => {
   });
 };
 
+// Counts terminal menus asked for. Module scope is shared by every copy of
+// this mod, so a right-click in the rail also outdates one in the floor. A
+// count cannot be left set by a read herdr cancels, as a busy flag could.
+let menusAsked = 0;
+
 // Opens the right-click menu of a terminal ({ terminal, name, ... }). An agent
 // that waits on a person (`asksQuestions`) gets its question first, read from
 // hc as the menu opens: the floor, the top bar and the rail all open it this
-// way, so no copy of the mod keeps question state for another to trust.
-// Resolves once the popup is open.
+// way, so no copy of the mod keeps question state for another to trust. A read
+// that ends after a later right-click opens nothing, so a slow read (a remote
+// agent's) cannot open its menu over the newer one. Resolves when done.
 export const openTerminalMenu = async (chip) => {
+  const asked = ++menusAsked;
   const agent = agents().find((one) => one.address === chip.terminal);
   const ask =
     agent !== undefined && asksQuestions(agent) ? await readAsk(chip.terminal).catch(() => null) : null;
-  openMenu(chip.name, chipMenu(chip, ask));
+  if (asked === menusAsked) openMenu(chip.name, chipMenu(chip, ask));
 };
