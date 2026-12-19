@@ -24,6 +24,8 @@ import {
 } from "./agent-strip.js";
 import { agentIcon } from "./agent-strip-view.js";
 import { ageText } from "./menu.js";
+import { ASK_REFRESH_MS } from "./question.js";
+import { sharedAsks } from "./question-send.js";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
 import { focusAgent, openTerminalMenu } from "./show.js";
 
@@ -118,8 +120,6 @@ const statusMark = (t, status, compact = false) => {
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 };
 
-const ASK_REFRESH_MS = 3000;
-
 const railMenu = (view, agent) =>
   openTerminalMenu(agent, view.askOf?.(agent.terminal)?.ask ?? null);
 
@@ -129,9 +129,7 @@ export const initRail = (view, cx) => {
   view.railIdleOpen = localStorage.getItem(IDLE_OPEN_KEY) === "true";
   view.railFolded = new Set();
   view.railHovered = null;
-  view.asks = new Map();
-  view.asking = false;
-  view.checking = false;
+  view.askSource = sharedAsks("rail");
   if (checking()) return;
   view.redraw = () => cx.notify();
   view.later = (fn) => cx.spawn(async (cx) => fn(cx));
@@ -361,7 +359,7 @@ const renderGroup = (t, view, { id, label, members, state }, { byPriority, choic
       const folded = (choices[agent.terminal] ?? layoutOptions().helpers === "folded") && !forced;
       return [
         agentRow(t, view, agent, helpers, { now, shown, byPriority, folded, forced }),
-        ...(folded ? [] : helpers.map((kid) => helperRow(t, view, agent.terminal, kid, shown, byPriority))),
+        ...(folded ? [] : helpers.map((kid) => helperRow(t, view, agent.terminal, kid, { now, shown, byPriority }))),
       ];
     }),
   ];
@@ -504,46 +502,76 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
     );
 };
 
-const helperRow = (t, view, parent, { agent: kid, status, lines }, shown, byPriority) => {
+const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown, byPriority }) => {
   const pic = appIcon(kid.program, 13, t);
-  return h_flex()
+  const duration = ageText(kid.since, now);
+  const work = agentWorkLabel(kid);
+  const meta = [work, kid.model].filter(Boolean).join(" · ") || null;
+  const tip = agentTooltip(kid, now);
+  const indent = lines.length * 13 + (pic ? 19 : 0);
+  return v_flex()
     .id(`rail-helper-${parent}-${kid.terminal}`)
-    .h(24)
     .pl(24)
     .pr(6)
+    .py(3)
+    .gap(2)
     .rounded(6)
     .flex_none()
-    .items_center()
-    .when(kid.terminal === shown, (el) => el.bg(t.selected ?? t.raised))
+    .when(kid.terminal === shown || kid.focused, (el) => el.bg(t.selected ?? t.raised))
     .hover((el) => el.bg(t.hover))
     .cursor_pointer()
+    .tooltip(tip)
     .on_click(() => focusAgent(kid))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
       railMenu(view, kid);
     })
-    .children(
-      lines.map((line) =>
-        div()
-          .self_start()
-          .mt(-3)
-          .w(9)
-          .h(16)
-          .mr(4)
-          .flex_none()
-          .when(Boolean(line), (el) => el.border_l(1.5).border_color(t.border))
-          .when(line === "└" || line === "├", (el) => el.border_b(1.5).rounded_bl(6)),
-      ),
-    )
-    .when(Boolean(pic), (el) => el.child(div().mr(6).child(pic)))
     .child(
-      div()
-        .flex_1()
+      h_flex()
+        .w_full()
         .min_w(0)
-        .truncate()
-        .text_size(11.5)
-        .text_color(kid.terminal === shown ? t.foreground : t.muted)
-        .child(kid.name || kid.program?.name || kid.terminal),
+        .h(18)
+        .items_center()
+        .gap(4)
+        .children(
+          lines.map((line) =>
+            div()
+              .self_start()
+              .mt(-3)
+              .w(9)
+              .h(16)
+              .flex_none()
+              .when(Boolean(line), (el) => el.border_l(1.5).border_color(t.border))
+              .when(line === "└" || line === "├", (el) => el.border_b(1.5).rounded_bl(6)),
+          ),
+        )
+        .when(Boolean(pic), (el) => el.child(div().mr(2).child(pic)))
+        .child(
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .text_size(11.5)
+            .text_color(kid.terminal === shown || kid.focused ? t.foreground : t.muted)
+            .child(kid.name || kid.program?.name || kid.terminal),
+        )
+        .when(Boolean(kid.machine), (el) =>
+          el.child(div().flex_none().text_size(10).text_color(t.muted).child(kid.machine)),
+        )
+        .when(Boolean(duration), (el) =>
+          el.child(div().flex_none().text_size(11).text_color(t.muted).child(duration)),
+        )
+        .child(statusMark(t, status, byPriority)),
     )
-    .child(statusMark(t, status, byPriority));
+    .when(Boolean(meta), (el) =>
+      el.child(
+        div()
+          .pl(indent)
+          .min_w(0)
+          .truncate()
+          .text_size(10.5)
+          .text_color(t.muted)
+          .child(meta),
+      ),
+    );
 };

@@ -94,8 +94,8 @@ import {
   windowSpec,
   WINDOWS_KEY,
 } from "./windows.js";
-import { asksQuestions, DELIVERY_WAIT_MS, deliveryOf, staleAsks } from "./question.js";
-import { readAsk, sendAnswer, stillShown } from "./question-send.js";
+import { ASK_REFRESH_MS } from "./question.js";
+import { sendAnswer, sharedAsks } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
@@ -127,7 +127,6 @@ const GLANCE_LINES = 8;
 const PEEK_LINES = 16;
 const PEEK_REFRESH_MS = 2000;
 const TASK_DETAIL_REFRESH_MS = 10000;
-const ASK_REFRESH_MS = 3000;
 const TABS = ["floor", "production"];
 const SIDE_TABS = ["info", "power"];
 // The opacity of what a floor filter does not light.
@@ -255,10 +254,8 @@ export default class Factory extends View {
     // Each task's window this floor opened: its overlay id, the terminal it
     // shows and its spec, so a tidy can open it again.
     this.windows = new Map();
-    // The questions blocked agents wait on, by terminal (`pollAsks`).
-    this.asks = new Map();
-    this.asking = false;
-    this.checking = false;
+    // Shared question source for blocked agents (`question.js`).
+    this.askSource = sharedAsks("floor");
     // The open start menu, { key, target }, and the agents it offers (read once).
     this.menu = null;
     this.agents = null;
@@ -323,60 +320,15 @@ export default class Factory extends View {
     });
   }
 
-  // Reads the question of each blocked Claude Code agent from hc (`staleAsks`
-  // picks them); `asks` holds them by terminal, `{ since, ask, sent?, delivery?,
-  // lost? }`. Each round also checks the answers sent (`checkDeliveries`).
+  // Reads the question of each blocked Claude Code agent through the shared
+  // question source (`question.js`) so mounted densities do not poll twice.
   pollAsks() {
-    const { drop, ask } = staleAsks(this.asks, agents());
-    for (const terminal of drop) this.asks.delete(terminal);
-    this.checkDeliveries();
-    if (ask.length === 0 || this.asking) return;
-    this.asking = true;
-    this.later(async () => {
-      for (const terminal of ask) {
-        const since = agents().find((agent) => agent.address === terminal)?.since ?? null;
-        this.asks.set(terminal, { since, ask: await readAsk(terminal).catch(() => null) });
-      }
-      this.asking = false;
-      this.redraw();
-    });
-  }
-
-  // For each answer sent and not yet seen to arrive: asks `deliveryOf` once
-  // it is old enough to judge, and records the verdict on the entry. An agent
-  // that still waits behind a screen that moved on is asked again.
-  checkDeliveries() {
-    if (this.checking) return;
-    const now = Date.now();
-    const due = [...this.asks].filter(
-      ([, entry]) => entry.sent !== undefined && now - entry.sent.at >= DELIVERY_WAIT_MS,
-    );
-    if (due.length === 0) return;
-    this.checking = true;
-    this.later(async () => {
-      try {
-      for (const [terminal, entry] of due) {
-        const agent = agents().find((one) => one.address === terminal);
-        const waiting = agent !== undefined && asksQuestions(agent) && agent.since === entry.since;
-        const onScreen = waiting && (await stillShown(terminal, entry.ask).catch(() => false));
-        const verdict = deliveryOf({ sentAt: entry.sent.at, now, waiting, onScreen });
-        if (this.asks.get(terminal) !== entry) continue;
-        if (verdict === "undelivered") this.asks.set(terminal, { ...entry, delivery: verdict });
-        else if (verdict === "expired")
-          this.asks.set(terminal, { since: entry.since, ask: entry.ask, lost: entry.sent.label });
-        else if (verdict === "delivered") this.asks.delete(terminal);
-      }
-      } finally {
-        this.checking = false;
-      }
-      this.redraw();
-    });
+    this.askSource?.poll(this.later, this.redraw);
   }
 
   // The asked question of a terminal as the cards draw it, or undefined.
   askOf(terminal) {
-    const entry = terminal == null ? undefined : this.asks.get(terminal);
-    return entry?.ask == null ? undefined : entry;
+    return this.askSource?.askOf(terminal);
   }
 
   // The card of a terminal's question, or nothing when it asks none.
@@ -400,11 +352,7 @@ export default class Factory extends View {
         why: reasonOf(error),
       }));
       if (result.ok)
-        this.asks.set(terminal, {
-          since: entry.since,
-          ask: entry.ask,
-          sent: { label, index, at: Date.now() },
-        });
+        this.askSource?.recordSent(terminal, entry, { label, index, at: Date.now() });
       else this.flash = { text: `could not answer: ${result.why}`, failed: true };
       cx.notify();
     });
@@ -902,6 +850,7 @@ export default class Factory extends View {
   }
 
   async close() {
+    this.askSource?.release();
     await this.client?.close();
   }
 
