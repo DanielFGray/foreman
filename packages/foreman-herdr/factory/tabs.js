@@ -1,5 +1,3 @@
-// Pure rules for the tab row (`part: "tabs"`, `tabs-view.js`).
-//
 // `tabLabel` and `hiddenTabs` are adapted from herdr-app's `sheet-tabs` mod
 // (Apache License 2.0: http://www.apache.org/licenses/LICENSE-2.0).
 
@@ -55,8 +53,7 @@ export const tabMenu = (tab, spaceId, name) => [
 ];
 
 // Tabs at least partly scrolled out of view on each side, nearest first.
-// Returns empty lists when the viewport has no width yet or any tab has not
-// been measured.
+// A missing measurement means the caller must keep the previous result until layout finishes.
 export const hiddenTabs = (tabs, widths, offsetX, viewWidth) => {
   const left = [];
   const right = [];

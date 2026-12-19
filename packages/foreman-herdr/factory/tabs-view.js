@@ -1,9 +1,3 @@
-// The tab row (`part: "tabs"`): draws the active space's `SpaceInfo.tabs`
-// with click-to-select, drag-to-reorder, double-click rename, right-click menu
-// (`menu-view.js`), active close button, overflow pills and a new-tab button.
-//
-// Panel toggles, fleet state, plan usage and window buttons live in `chrome-bar.js`
-// (`part: "bar"`), so this block only owns the tabs themselves.
 // Adapted from herdr-app's `tabs-dfg` / `sheet-tabs` mods (Apache-2.0).
 import { div, image, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
