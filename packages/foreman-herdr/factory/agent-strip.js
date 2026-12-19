@@ -110,7 +110,10 @@ const modelFlag = (argv) => {
 };
 
 // Shared list model for the side rail and top-bar strip.
-export const agentRailModel = (entries, { sort = "status" } = {}) => {
+export const agentRailModel = (entries, { sort = "status", tied = new Map() } = {}) => {
+  entries = entries.map((agent) =>
+    tied.has(agent.terminal) ? { ...agent, status: "blocked" } : agent);
+
   const families = new Map();
   const byTerminal = new Map(entries.map((entry) => [entry.terminal, entry]));
   for (const entry of entries) {
@@ -222,4 +225,26 @@ export const followAgent = (state, agent) => {
   if (observed?.terminal === state.observed?.terminal && observed?.project === state.observed?.project)
     return state;
   return { observed, target: observed === null ? state.target : agent.project === null ? null : agent.terminal };
+};
+
+
+// Match alerts to the live agent of their task. Every remaining alert owns
+// an independent row, including tasks whose terminal is absent from the rail.
+export const attentionOf = (boxes, alerts, entries) => {
+  const tokens = new Map(boxes.flatMap((box) => box.tokens.map((token) => [token.key, token])));
+  const terminals = new Set(entries.map((agent) => agent.terminal));
+  const tied = new Map();
+  const other = [];
+  for (const [index, alert] of alerts.entries()) {
+    const token = tokens.get(alert.key);
+    const item = { alert, token, id: `rail-alert-${index}` };
+    if (!terminals.has(token?.terminal)) {
+      other.push(item);
+      continue;
+    }
+    const list = tied.get(token.terminal) ?? [];
+    list.push(item);
+    tied.set(token.terminal, list);
+  }
+  return { tied, other };
 };

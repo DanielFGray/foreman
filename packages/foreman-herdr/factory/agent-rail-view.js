@@ -17,6 +17,7 @@ import {
 } from "herdr";
 import {
   agentRailModel,
+  attentionOf,
   agentTooltip,
   agentWorkLabel,
   stripAgents,
@@ -25,7 +26,11 @@ import {
 import { agentIcon } from "./agent-strip-view.js";
 import { ageText } from "./menu.js";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
-import { focusAgent, openTerminalMenu } from "./show.js";
+import { focusAgent, openTerminalMenu, showTaskAgent } from "./show.js";
+import { button, card } from "./parts.js";
+import { findingText } from "./findings.js";
+import { panelOf } from "./power.js";
+import { powerPanel } from "./power-panel.js";
 
 const SORT_KEY = "agents.sort";
 const COLLAPSED_KEY = "agent-rail.collapsed";
@@ -119,12 +124,23 @@ const statusMark = (t, status, compact = false) => {
 };
 
 export const initRail = (view, cx) => {
-  view.railFactory = null;
+  view.factory = null;
+  view.asks = new Map();
+  view.asking = false;
+  view.checking = false;
+  view.armed = null;
+  view.flash = null;
+  view.powerLevel = 0;
+  view.powerOpen = false;
+  view.needsOpen = new Set();
   view.railCollapsed = localStorage.getItem(COLLAPSED_KEY) === "true";
   view.railIdleOpen = localStorage.getItem(IDLE_OPEN_KEY) === "true";
   view.railFolded = new Set();
   view.railHovered = null;
   if (checking()) return;
+  view.redraw = () => cx.notify();
+  view.later = (fn) => cx.spawn(async (cx) => fn(cx));
+  cx.timer.every(3000, () => view.pollAsks());
   cx.timer.every(30_000, () => {
     if (agents().length > 0) cx.notify();
   });
@@ -133,11 +149,11 @@ export const initRail = (view, cx) => {
     "Factory",
     null,
     (factory) => {
-      view.railFactory = factory;
+      view.factory = factory;
       cx.notify();
     },
     () => {
-      view.railFactory = null;
+      view.factory = null;
       cx.notify();
     },
   );
@@ -145,18 +161,20 @@ export const initRail = (view, cx) => {
 };
 
 export const agentRailView = (t, view) => {
-  const boxes = view.railFactory?.boxes ?? [];
+  const boxes = view.factory?.boxes ?? [];
   const entries = stripAgents(boxes, agents(), terminals(), panes());
   const sort = agentSort();
-  const model = agentRailModel(entries, { sort });
+  const { tied, other } = attentionOf(boxes, view.factory?.alerts ?? [], entries);
+  const model = agentRailModel(entries, { sort, tied });
   setAgentOrder(model.order);
   const now = Date.now();
   const shown = focused()?.terminal ?? null;
 
-  if (isRailCollapsed(view)) return collapsedRail(t, view, model, now, shown);
+  if (isRailCollapsed(view)) return collapsedRail(t, view, model, now, shown, other.length);
 
   const byPriority = model.sort === "status";
   const choices = helperChoices();
+  const hasNeedsGroup = model.groups.some((group) => group.state === "blocked");
   return v_flex()
     .id("agent-rail")
     .size_full()
@@ -177,11 +195,13 @@ export const agentRailView = (t, view) => {
         .px(6)
         .pb(8)
         .gap(2)
+        .children(attentionRows(t, view, hasNeedsGroup ? [] : other))
         .children(
           model.groups.flatMap((group) =>
-            renderGroup(t, view, group, { byPriority, choices, now, shown }),
+            renderGroup(t, view, group, { byPriority, choices, now, shown, tied, other }),
           ),
-        ),
+        )
+        .children(findingRows(t, view)),
     );
 };
 
@@ -245,7 +265,7 @@ const railHeader = (t, view, model, byPriority) =>
         .child(svg("mods/workspace-chrome/chevron-left.svg").size(13)),
     );
 
-const collapsedRail = (t, view, model, now, shown) =>
+const collapsedRail = (t, view, model, now, shown, otherCount) =>
   v_flex()
     .id("agent-rail-collapsed")
     .size_full()
@@ -271,6 +291,9 @@ const collapsedRail = (t, view, model, now, shown) =>
         .on_click((_event, cx) => expandRail(view, cx))
         .child(svg("mods/workspace-chrome/chevron-right.svg").size(13)),
     )
+    .when(otherCount > 0, (el) => el.child(
+      button(t, "rail-other-needs", `!${otherCount}`, (cx) => expandRail(view, cx)),
+    ))
     .child(
       v_flex()
         .flex_1()
@@ -303,8 +326,9 @@ const collapsedRail = (t, view, model, now, shown) =>
         ),
     );
 
-const renderGroup = (t, view, { id, label, members, state }, { byPriority, choices, now, shown }) => {
+const renderGroup = (t, view, { id, label, members, state }, { byPriority, choices, now, shown, tied, other }) => {
   const idle = state === "idle";
+  const extra = state === "blocked" ? other : [];
   const open = idle ? view.railIdleOpen : !view.railFolded.has(id);
   const top = members.reduce(
     (best, { agent }) => (urgencyOf(agent.status) > urgencyOf(best) ? agent.status : best),
@@ -335,7 +359,7 @@ const renderGroup = (t, view, { id, label, members, state }, { byPriority, choic
       cx.notify();
     })
     .child(div().font_medium().truncate().child(label))
-    .when(byPriority || !open, (el) => el.child(div().text_color(t.muted).child(String(members.length))))
+    .when(byPriority || !open, (el) => el.child(div().text_color(t.muted).child(String(members.length + extra.length))))
     .child(div().flex_1())
     .when(!open && !byPriority && top && top !== "idle", (el) => el.child(statusMark(t, top, true)))
     .when(!open || idle, (el) =>
@@ -345,12 +369,13 @@ const renderGroup = (t, view, { id, label, members, state }, { byPriority, choic
   if (!open) return [header];
   return [
     header,
+    ...extra.map((item) => alertRow(t, view, item)),
     ...members.flatMap(({ agent, helpers }) => {
       const forced = helpers.some((kid) => kid.status === "blocked");
       const folded = (choices[agent.terminal] ?? layoutOptions().helpers === "folded") && !forced;
       return [
-        agentRow(t, view, agent, helpers, { now, shown, byPriority, folded, forced }),
-        ...(folded ? [] : helpers.map((kid) => helperRow(t, view, agent.terminal, kid, { now, shown, byPriority }))),
+        withNeeds(t, view, agent, agentRow(t, view, agent, helpers, { now, shown, byPriority, folded, forced }), tied.get(agent.terminal) ?? []),
+        ...(folded ? [] : helpers.map((kid) => withNeeds(t, view, kid.agent, helperRow(t, view, agent.terminal, kid, { now, shown, byPriority }), tied.get(kid.agent.terminal) ?? []))),
       ];
     }),
   ];
@@ -392,7 +417,7 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
       else if (view.railHovered === agent.terminal) view.railHovered = null;
       cx.notify();
     })
-    .on_click(() => focusAgent(agent))
+    .on_click((_event, cx) => clickAgent(view, agent, cx))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
       openTerminalMenu(agent);
@@ -512,7 +537,7 @@ const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown,
     .hover((el) => el.bg(t.hover))
     .cursor_pointer()
     .tooltip(tip)
-    .on_click(() => focusAgent(kid))
+    .on_click((_event, cx) => clickAgent(view, kid, cx))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
       openTerminalMenu(kid);
@@ -565,4 +590,91 @@ const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown,
           .child(meta),
       ),
     );
+};
+
+
+// Attention details sit directly below the agent's normal navigation row.
+const clickAgent = (view, agent, cx) => {
+  if (agent.status !== "blocked") return focusAgent(agent);
+  toggleNeed(view, `rail-need-${agent.terminal}`, cx);
+};
+
+const toggleNeed = (view, id, cx) => {
+  if (view.needsOpen.has(id)) view.needsOpen.delete(id);
+  else view.needsOpen.add(id);
+  cx.notify();
+};
+
+const withNeeds = (t, view, agent, row, alerts) => {
+  if (agent.status !== "blocked") return row;
+  const id = `rail-need-${agent.terminal}`;
+  const ask = view.askOf(agent.terminal);
+  return v_flex().gap(2).flex_none()
+    .child(row)
+    .child(expandable(t, view, id, ask?.ask.question ?? alerts[0]?.alert.text ?? "Waiting for you",
+      () => focusAgent(agent),
+      () => v_flex().gap(4)
+        .children(view.askCard(t, agent.terminal, agent.title))
+        .children(alerts.map((item) => alertCard(t, view, item)))));
+};
+
+const expandable = (t, view, id, summary, openTerminal, details) => {
+  const expanded = view.needsOpen.has(id);
+  return v_flex().gap(3).flex_none()
+    .child(h_flex().gap(4).items_center()
+      .child(div().id(id).flex_1().min_w(0).truncate().cursor_pointer()
+        .text_color(t.blocked).hover((el) => el.bg(t.hover))
+        .on_click((_event, cx) => {
+          toggleNeed(view, id, cx);
+        })
+        .child(`${expanded ? "▾" : "▸"} ${summary}`))
+      .when(openTerminal !== null, (el) =>
+        el.child(button(t, `${id}-terminal`, "Open", openTerminal))))
+    .when(expanded, (el) => el.child(details()));
+};
+
+const alertCard = (t, view, { alert, id }) =>
+  card(t, id).flex().flex_col().gap(4).p(6)
+    .child(div().child(alert.text))
+    .when(alert.detail !== null, (el) => el.child(div().text_color(t.muted).child(alert.detail)))
+    .when(alert.key !== null && alert.actions.length > 0, (el) =>
+      el.child(view.actions(t, id, alert.key, alert.actions, alert.protectedHold)));
+
+const alertRow = (t, view, item) =>
+  expandable(t, view, item.id + "-row", item.alert.text,
+    item.token?.terminal != null ? () => showTaskAgent(item.token) : null,
+    () => alertCard(t, view, item));
+
+const attentionRows = (t, view, other) => {
+  return [
+    ...(view.flash === null ? [] : [div().text_color(view.flash.failed ? t.blocked : t.done).child(view.flash.text)]),
+    ...(other.length === 0 ? [] : [
+      div().font_medium().text_color(t.blocked).child("Needs you"),
+      ...other.map((item) => alertRow(t, view, item)),
+    ]),
+  ];
+};
+
+const findingRows = (t, view) => {
+  const findings = shared("factory.findings") ?? [];
+  const power = view.factory?.power ?? null;
+  return [
+    ...findings.map((finding, index) => card(t, `rail-finding-${index}`).p(6).text_size(11)
+      .child(findingText(finding))
+      .when(finding.kind === "hog" || finding.kind === "leftover", (el) =>
+        el.cursor_pointer().on_click((_event, cx) => { view.powerOpen = true; cx.notify(); }))
+      .when(finding.block !== undefined, (el) =>
+        el.cursor_pointer().on_click(() => view.editProject(finding.project)))),
+    ...(power === null ? [] : [
+      button(t, "rail-power", view.powerOpen ? "Hide power" : "Power", (cx) => {
+        view.powerOpen = !view.powerOpen;
+        cx.notify();
+      }),
+      ...(view.powerOpen ? [powerPanel(t, panelOf(power, Date.now()), power,
+        { level: view.powerLevel, armed: view.armed, width: Math.max(80, (findNode(layout(), RAIL_BLOCK_ID)?.size?.px ?? RAIL_EXPANDED_WIDTH) - 20) }, {
+          level: (index, cx) => { view.powerLevel = index; cx.notify(); },
+          end: (leftover, cx) => view.endLeftover(leftover, cx),
+        })] : []),
+    ]),
+  ];
 };
