@@ -4027,20 +4027,22 @@ describe("a spent account and the reviewers", () => {
       );
     };
 
-    /** The example drawing with its author block pinned to the rung `model`. */
-    const pinAuthor = (model: string) =>
+    /** The example drawing with its block of `role` pinned to the seat `model`. */
+    const pin = (role: "author" | "review", model: string) =>
       writeFileSync(
         join(policies, "pipelines.json"),
         JSON.stringify({
           pipelines: {
             test: {
               nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
-                node.kind === "agent" && node.role === "author" ? { ...node, model } : node,
+                node.kind === "agent" && node.role === role ? { ...node, model } : node,
               ),
             },
           },
         }),
       );
+
+    const pinAuthor = (model: string) => pin("author", model);
 
     const fresh = () => new World(item("ts-fresh", "open", []));
 
@@ -4113,6 +4115,39 @@ describe("a spent account and the reviewers", () => {
       }),
     );
 
+    it.live("fallback work whose own rung could run waits on every spent account", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(BOTH), [
+          { ...CHEAP, unmetered: true },
+        ]);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({ _tag: "no-power", accounts: BOTH, freeAt: null });
+      }),
+    );
+
+    it.live("a review pinned to one reviewer has no power on that reviewer's account alone", () =>
+      Effect.gen(function* () {
+        pin("review", "dear");
+        const spent = yield* floorWith(
+          awaiting("ts-reads"),
+          quotaSpending(["anthropic subscription"]),
+        );
+        expect(spent.stalls?.review).toEqual({
+          _tag: "no-power",
+          accounts: ["anthropic subscription"],
+          freeAt: null,
+        });
+
+        const world = awaiting("ts-read");
+        world.workers.delete("ts-read");
+        const other = yield* floorWith(world, quotaSpending(["openai subscription"]));
+        expect(world.spawned).toEqual([["ts-read", "review"]]);
+        expect(other.stalls?.review).toEqual({ _tag: "working" });
+      }),
+    );
+
     it.live("a retired rung's account is not one the author stage waits on", () =>
       Effect.gen(function* () {
         const world = fresh();
@@ -4134,7 +4169,7 @@ describe("a spent account and the reviewers", () => {
       Effect.gen(function* () {
         pinAuthor("dear");
         const world = fresh();
-        const { stalls } = yield* floorWith(world, quotaSpending([]), [
+        const { stalls } = yield* floorWith(world, quotaSpending(["openai subscription"]), [
           CHEAP,
           { ...DEAR, enabled: false },
         ]);
@@ -7567,10 +7602,15 @@ describe("a drawn pipeline", () => {
       ]);
 
     /** The stalls after one tick over `id` with these runs, while another task's author holds the one slot. */
-    const stallsWith = (id: string, runs: ReadonlyArray<Run>, tip = "c1") =>
+    const stallsWith = (
+      id: string,
+      runs: ReadonlyArray<Run>,
+      tip = "c1",
+      status: Item["status"] = "in_progress",
+    ) =>
       Effect.gen(function* () {
         const world = new World(
-          item(id, "in_progress", [], "test", runs),
+          item(id, status, [], "test", runs),
           item("ts-busy", "in_progress", [], "test", [authorRun("cheap")]),
         );
         world.workers.set("ts-busy", worker("ts-busy", "author", "working"));
@@ -7599,6 +7639,22 @@ describe("a drawn pipeline", () => {
         expect(stalls?.proof).toEqual({ _tag: "output-full", waitsOn: "review" });
         expect(stalls?.review).toMatchObject({ _tag: "no-input", waiting: 1 });
         expect(stalls?.author).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("a check that fails work back to the queue fills the queue, not proof", () =>
+      Effect.gen(function* () {
+        draw(lint({ id: "failed", name: "failed", to: "queue", fails: "author" }));
+        // Settling the failed check reopened the task: it is queued again.
+        const stalls = yield* stallsWith(
+          "ts-requeued",
+          [authorDone("cheap", "c1"), checkRun("lint", "c1", "failed")],
+          "c1",
+          "open",
+        );
+
+        expect(stalls?.proof).toEqual(IDLE);
+        expect(stalls?.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
       }),
     );
 

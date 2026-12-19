@@ -48,28 +48,23 @@ export const stepsOf = (
       continue;
     }
     const { task, block, fallback } = wait;
-    const own =
-      block === undefined
-        ? []
-        : stoppedAccounts(
+    const accounts =
+      block !== undefined && wait.seats
+        ? stoppedAccounts(
             seatsOf(seats, block),
             taskWalls(seats, task, walled)[block.role],
             paced[block.role],
-          );
-    // Fallback work whose own seats could run waits on the fleet: no account has room to spare.
-    const accounts =
-      own.length === 0 && fallback
-        ? providers.filter(stopped).map((provider) => provider.account)
-        : own;
+          )
+        : providers.filter(stopped).map((provider) => provider.account);
     steps.set(
       id,
       accounts.length === 0
         ? {
             _tag: "Held",
             why:
-              block === undefined
-                ? "no account has room for fallback work"
-                : `${block.id} has no seat it may draw`,
+              block !== undefined && wait.seats
+                ? `${block.id} has no seat it may draw`
+                : "no account has room for fallback work",
           }
         : {
             _tag: "NoPower",

@@ -62,7 +62,8 @@ git reads (`scripts/first-reading.ts` measures the wait).
   that took it. Which stage handed a task to the block it waits at comes from
   its placement (`handedBy`, set by `place`): the stage of the source that
   took it, or of the block whose exit moved it on. An exit that `fails` a
-  rung sends work back, so a task it placed was handed on by no stage. The
+  rung sends work back, so a task it placed at a block was handed on by no
+  stage; one it returned to the queue is the queue's to hand on again. The
   reasons come from the
   dispatcher's own plan, not a second judgement: each tick `planFrom` records
   why it takes no step for each candidate it skips (`Plan.waits`), and
@@ -72,10 +73,11 @@ git reads (`scripts/first-reading.ts` measures the wait).
   on break, or one the task's own agent stopped on a usage wall, which no
   reading shows) and the first instant the dispatcher's own seat choice
   could start it (`quotaFreesAt`; unknown for a usage wall); or another rule
-  holds it, in the plan's words. Fallback work whose own seats could run
-  waits for power on every stopped account, because fallback starts only
-  while some account has room. A block that waits with no seat stopped is
-  held: no seat it may draw. A stage is
+  holds it, in the plan's words. The plan records which quota rule made
+  the task wait: its block's own seat choice, or the fleet's gate that starts
+  fallback work only while some account has room, which names every stopped
+  account. A block whose seat choice waits with no seat stopped is held: no
+  seat it may draw. A stage is
   the first of these that holds:
   - `working`: a task at the stage runs, has ended and waits to settle, or
     moves this tick (the queue works when a task it handed on moves).
@@ -83,8 +85,8 @@ git reads (`scripts/first-reading.ts` measures the wait).
     tasks, and the earliest return.
   - `output-full`: a task this stage handed on waits at a block of another
     stage, held or without power; `waitsOn` names that stage. Work sent
-    back, such as a returned review or a check that fails its author, fills
-    no stage.
+    back to a block, such as a returned review or a check that fails its
+    author, fills no stage; work returned to the queue fills the queue.
   - `no-input`: otherwise; with the count of tasks held at the stage and the
     first reason, or none.
 

@@ -155,7 +155,13 @@ export const planFrom = (
     if (quotaHeld) {
       const block = node.kind === "agent" ? node : undefined;
       if (hasRoom) quotaHolds.push({ task, block, fallback });
-      waits.set(task.id, { _tag: "Quota", task, block, fallback });
+      waits.set(task.id, {
+        _tag: "Quota",
+        task,
+        block,
+        fallback,
+        seats: block !== undefined && current.outOfQuota.has(task.id),
+      });
       continue;
     }
     if (node.kind === "land" || node.kind === "done") {

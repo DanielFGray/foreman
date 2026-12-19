@@ -476,7 +476,8 @@ export const Placement = S.Union([
     /**
      * The block that handed the task on to this one: the source that took
      * it, or the block whose exit moved it on. Null when the exit that placed
-     * it sends work back (it `fails` a rung), and while the task runs.
+     * it sends work back to a block (it `fails` a rung), and while the task
+     * runs. A task an exit returned to the queue is its source's again.
      */
     handedBy: S.NullOr(S.String),
   }),
@@ -1957,8 +1958,9 @@ interface Hop {
 }
 
 /**
- * Whether the exit `id` of `node` sends work back. The property makes the
- * return, not the exit's name or where it is wired (`sendBackOf`).
+ * Whether the exit `id` of `node` sends work back to a block. The property
+ * makes the return, not the exit's name (`sendBackOf`). An exit wired to
+ * the queue is not asked: its task is the source's to hand on again.
  */
 const returns = (node: PipelineNode | undefined, id: string): boolean =>
   node !== undefined && exitsOf(node).find((exit) => exit.id === id)?.fails !== undefined;

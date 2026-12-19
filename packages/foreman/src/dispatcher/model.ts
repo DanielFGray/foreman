@@ -528,8 +528,10 @@ export interface Plan {
 }
 
 /**
- * Why a candidate takes no step: every seat its block may draw is on a spent
- * account or one on break (`Quota`), or another rule holds it (`Held`).
+ * Why a candidate takes no step: it waits on quota (`Quota`), or another rule
+ * holds it (`Held`). `seats` says which quota rule: its block's own seat
+ * choice waits, or, when false, only the fleet has no account with room to
+ * spare for fallback work.
  */
 export type Wait =
   | {
@@ -537,6 +539,7 @@ export type Wait =
       readonly task: Item;
       readonly block: AgentNode | undefined;
       readonly fallback: boolean;
+      readonly seats: boolean;
     }
   | { readonly _tag: "Held"; readonly why: string };
 
