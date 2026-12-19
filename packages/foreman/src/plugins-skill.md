@@ -1,13 +1,15 @@
 ---
 name: foreman-plugins
-description: Write a foreman plugin and its view, drop it in the development folder, and read why it did not load. Use when asked to add or change something on the foreman canvas.
+description: Write a foreman plugin and its view, drop it in the development folder, and read why it did not load. Use when asked to add or change a plugin view in foreman's web Factory page or herdr-app front end.
 ---
 
 # Writing a foreman plugin
 
 A plugin is a TypeScript module. The plugin host (`foreman-plugins`) loads it
-and shows its views on the canvas. You write the file, and the operator sees
-the view within a second or two. You do not restart anything.
+and streams its views to connected front-end clients (currently the Factory web
+page's `#floor` HUD in `packages/foreman-ui`; `packages/foreman-herdr` does not
+connect to the plugin host yet). You write the file, and the operator sees the
+view within a second or two. You do not restart anything.
 
 ## The loop
 
@@ -60,7 +62,7 @@ export default definePlugin({
   `foreman-client` provides it, and the operator's `plugins.json` must list that.
 - `context.command({ id, title, run })` offers an action by name to the command
   palette (Ctrl+K); `run` is an Effect that answers `Option<CanvasCommand>`, a
-  Command for the client that ran it (`Attach` to fly to a terminal it opened).
+  protocol Command for the client that ran it (for example `Attach`).
   It reverts when the plugin stops. `plugins/open-terminal/index.ts` offers some.
 - `provide: [Key]` declares services the plugin offers to others; make a key
   with `pluginService<T>("<plugin>/<Name>")` and call `context.provide`.
@@ -94,7 +96,7 @@ const Hello = component({
     `click`; prop `disabled`.
   - `input`: one line of text. Props: `.value(s)`, `.placeholder(s)`,
     `.disabled(b)`. Events: `change` and `submit`, each with `{ value }`. Keep
-    the Model's text and `.value(...)` in step: the canvas leaves what the
+    the Model's text and `.value(...)` in step: the renderer leaves what the
     operator typed alone while the prop equals it.
   - `textarea`: several lines of text; the props of `input`. Event: `change`
     with `{ value }`; Enter adds a line.
@@ -102,29 +104,30 @@ const Hello = component({
     `.disabled(b)`. Event: `select` with `{ index }`.
   - `list`: rows of labels. Props: `.items(strings)`, `.selected(index | null)`.
     Event: `select` with `{ index }`.
-  - `terminal`: the card of an hc terminal. Prop: `.address(s)`. It shows the
-    terminal the canvas has under that address.
+  - `terminal`: the card of an hc terminal. Prop: `.address(s)`. On the Factory
+    web page it renders an xterm.js card fed by `/term` for that address.
   - `shapes`: a drawing. Props: `.size(width, height)` (its own units, which
     are also its size on screen) and `.shapes([...])`, each shape
     `{ _tag: "Rect", x, y, w, h, fill?, stroke? }`,
     `{ _tag: "Polyline", points: [[x, y], ...], stroke, width? }` or
     `{ _tag: "Text", x, y, text, fill, size?, align? }` (`x`, `y` are the top of
     the text's box; `align` is `left`, `center` or `right`). `fill` and `stroke`
-    are colour roles of the canvas theme (`plate`, `muted`, `text_bright`,
+    are colour roles of the client theme (`plate`, `muted`, `text_bright`,
     `red`, ...). Event: `press` with `{ x, y }`, the mouse position in the
     drawing's units.
-  - `badge`: a figure on a terminal's card, drawn as nothing in the view.
-    Props: `.address(s)`, `.text(s)`, `.role(colourRole)` and `.tip(lines)` (shown
-    while the pointer is over the card). Read `plugins/power/index.ts`.
+  - `badge`: a figure for a terminal's card, drawn as nothing in the view.
+    Props: `.address(s)`, `.text(s)`, `.role(colourRole)` and `.tip(lines)`.
+    The web renderer currently mounts a hidden element and does not place it on
+    the terminal card yet. Read `plugins/power/index.ts`.
   - The HUD's widgets. Use them for every meter, status mark, chip and list
-    row; never draw one with `shapes`. Name parts and colour roles; the canvas
+    row; never draw one with `shapes`. Name parts and colour roles; the client
     picks sizes, faces and colours.
     - `meter`: how full something is. Props: `.label(s)` (above the track),
       `.value(fraction | null)` (0 to 1; null when it cannot be read, and
       `.figure` says why), `.figure(s)` (beside the track, in the figures'
-      face), `.role(statusRole)` (the fill; leave it out and the canvas picks
-      calm, working or blocked from the fraction), `.wide(true)` (the larger
-      track, for the one meter a bar leads with), `.tip(lines)`.
+      face), `.role(statusRole)` (the fill; leave it out for the client's
+      default role), `.wide(true)` (the larger track, for the one meter a bar
+      leads with), `.tip(lines)`.
     - `chip`: holds a short word, framed; `.role(r)` colours its frame and
       text, `.tip(lines)`.
     - `dot`: a status as a coloured dot. Props: `.role(r)`, `.tip(lines)`.
@@ -137,48 +140,55 @@ const Hello = component({
   - `key`: a key binding, drawn as nothing. Prop: `.chord("ctrl+k")` (lower
     case; modifiers in the order `ctrl`, `alt`, `shift`, `meta`, then a letter,
     a digit, `f1`..`f12`, `escape`, `enter`, `tab`, `space`, `slash`, `up`,
-    `down`, `left` or `right`). Event: `press`. It shadows a canvas key and
-    does not fire while a terminal card has the keyboard.
-  - `input` and `textarea` also take `.autofocus(true)`: the canvas gives the
-    element the keyboard when it appears.
+    `down`, `left` or `right`). Event: `press`. On the Factory web page it
+    listens on `document` and does not fire while focus is inside a terminal
+    card.
+  - `input` and `textarea` also take `.autofocus(true)`: the renderer sets the
+    element's `autofocus` attribute when it appears.
     The input, textarea, select, list, terminal, shapes, key, badge, meter, dot and line elements have no children. A prop or an event
     the tag does not declare is refused, so a typo shows at once.
-- `viewOf(name, slot, title, component, close?)` shows it. The canvas draws `title` in
-  the frame's title bar of a view on a side list or a float. With `close` (an
-  `Effect<void>` that sets the plugin's own open state) the title bar also has a
-  × that runs it; a panel then has no Close button of its own, and `viewFor`
-  takes `close` the same way. Slots: `hud.left`,
-  `hud.right`, `hud.top`, `hud.bottom`, `hud.float`, `hud.overlay`. A view in
-  `hud.float` starts as a panel over the floor that the operator moves and
-  resizes; its content scrolls inside it. The left and right lists are a
-  fixed width, and their texts, buttons and selects wrap or cut to it; a view
-  in `hud.top` whose root is a `flow` wraps to a second line where the bar
-  runs out. The canvas mounts the view once per client; each client has its
-  own Model. State clients share belongs in a service.
+- `viewOf(name, slot, title, component, close?)` shows it. The client draws
+  `title` in the panel header. With `close` (an `Effect<void>` that sets the
+  plugin's own open state) the header also has a × that runs it; a panel then
+  has no Close button of its own, and `viewFor` takes `close` the same way.
+  Slots: `hud.left`, `hud.right`, `hud.top`, `hud.bottom`, `hud.float`,
+  `hud.overlay` (and `world.project:<name>` in the protocol). On the Factory
+  web page today, every view mounts as a panel in the `.hud` column with
+  `data-slot` set; docked edges, draggable floats and world-pinned placement are
+  not implemented in `packages/foreman-ui` yet. The host mounts the view once
+  per connected client; each client has its own Model. State clients share
+  belongs in a service.
 - A reload mounts the view again with a fresh Model.
-- The canvas Commands, each run from `update` as `$.run(Command.make({...}))`:
-  `PanTo({ project })` flies the camera to a project; `FocusTerminal({ address })`
-  flies to a terminal's card and gives it the keyboard; `Attach({ address })`
-  flies to a terminal's card, or waits for a terminal the canvas does not show
-  yet and flies there when it appears (no keyboard).
-- `PanToPoint({ x, y })` moves the camera over a world point (same zoom).
-- `Select({ selection })` makes `selection` the client's one selection, or clears it
-  when null. A selection is `{ _tag: "Card", address }`, `{ _tag: "Task", id, project }`
-  or `{ _tag: "Project", name }`. The canvas refuses a card or project it does not have.
-  `canvas.selection` is a `Stream<Option<Selectable>>` of what the client has selected
-  (the current value first): the operator's click on a pipeline dot or arrow key, or a
-  `Select`. Read `plugins/task-detail/index.ts` for a view that follows it.
-- `viewFor(name, slot, title, (canvas) => component)` makes the component for the client
-  that shows it. `canvas.focus` is a `Stream<Option<string>>` of the project the
-  client's camera rests on (the latest value first), for a view that follows the
-  camera. `canvas.floor` is a stream of `{ projects, cards }` in world units
-  (each project's `name` and `rect`; each card's `address`, `project`, `title`
-  and `rect`), and `canvas.camera` a stream of `Option<{ view, zoom }>`. `canvas.room` is a
-  stream of `Option<{ w, h }>`: the size of the room a panel's content has where
-  it stands, in canvas units, with no zoom in it, and none until the canvas says.
-  Lay a panel out to its room (the tasks panel's graph takes its width from it) and never
-  to the slot it started in, because the operator can move it. Read
-  `plugins/minimap/index.ts` for a view that draws them. `button` takes `.disabled(boolean)`, and `.keys("p")` makes it a command cell: framed, one width, its keys shown before its text ("" for none); a `flow` of cells is a grid.
+- Protocol Commands (retained in `PluginContract`, sent from `update` as
+  `$.run(Command.make({...}))`; neither remaining client implements `Command`
+  handling yet, and `packages/foreman-ui/src/plugin/hud.ts` ignores `Command`
+  frames):
+  - `PanTo({ project })`, `PanToTask({ project, id })`, `PanToPoint({ x, y })`:
+    intended to navigate a floor view to a project, task or world point.
+  - `FocusTerminal({ address })`, `Attach({ address })`: intended to navigate to
+    a terminal card (and, for `FocusTerminal`, give it keyboard focus).
+  - `Select({ selection })`: intended to set or clear the client's selection
+    (`{ _tag: "Card", address }`, `{ _tag: "Task", id, project }`,
+    `{ _tag: "Project", name }`, or `null`).
+  - `RunAction({ name, selection })`: intended to run a client keymap action by
+    name.
+- `viewFor(name, slot, title, (canvas) => component)` makes a per-client
+  component with access to the client's protocol state streams:
+  - `canvas.selection` (`Stream<Option<Selectable>>`),
+  - `canvas.focus` (`Stream<Option<string>>`),
+  - `canvas.floor` (`Stream<{ projects, cards }>`),
+  - `canvas.camera` (`Stream<Option<{ view, zoom }>>`),
+  - `canvas.room` (`Stream<Option<{ w, h }>>`),
+  - `canvas.actions` (`Stream<ReadonlyArray<CanvasAction>>`).
+    The host maintains these streams per connection, and tests exercise them, but
+    neither remaining client sends `Focus`, `Selection`, `Floor`, `Camera`,
+    `Room` or `Actions` RPCs yet; on the Factory web page they stay empty /
+    `Option.none()`. Do not rely on them for behaviour that must work in
+    `packages/foreman-ui` today without implementing the client side too.
+    Read `plugins/task-detail/index.ts` and `plugins/minimap/index.ts` for
+    examples using them. `button` takes `.disabled(boolean)`, and `.keys("p")`
+    marks it as a command cell (`data-keys` in the web renderer); a `flow` of
+    cells wraps as a grid.
 - `Tracker` (import it from the host; the plugin `foreman-tracker` provides it) is
   foreman's task board: tasks, `supports(project)` (the fields and moves the project's
   tracker can make), create, edit, status moves and dispatch. A dispatch is
@@ -187,12 +197,6 @@ const Hello = component({
   `plugins/tasks/index.ts` for a view over it.
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
-
-## Mods are not built yet
-
-A mod (a GDScript scene that draws a Mount natively) is in the design
-(`docs/design/plugins.md`), but the canvas has no mod loader and the vocabulary
-has no Mount element. Do not write one. Say so if asked.
 
 ## Keeping a plugin
 

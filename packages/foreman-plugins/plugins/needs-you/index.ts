@@ -53,7 +53,7 @@ export type Row = typeof Row.Type;
 /**
  * What needs the operator: foreman's alerts, then the waiting terminals. A
  * task alert whose agent's terminal already waits is that terminal's row, not
- * a second one, as in the canvas's queue (`attention.gd`).
+ * a second one.
  */
 export const needsYou = (
   view: FactoryView,

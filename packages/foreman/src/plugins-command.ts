@@ -66,7 +66,7 @@ export const pluginsCommand = Command.make("plugins", { skill }, ({ skill }) =>
     : Console.log("usage: foreman plugins status [--json] | foreman plugins --skill"),
 ).pipe(
   Command.withDescription(
-    "Author plugins for the canvas: status of the plugin host, and the skill",
+    "Author plugins for foreman's front ends: status of the plugin host, and the skill",
   ),
   Command.withSubcommands([status]),
 );
