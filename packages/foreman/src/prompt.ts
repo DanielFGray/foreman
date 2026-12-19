@@ -433,8 +433,26 @@ const exitsSection = (block: AgentNode, { task, workspace, pipeline }: AgentRun)
           "",
           `Name \`${claim.name}\` only when trunk already does everything the task asks: first prove it part by part in \`foreman log ${task.id} -\` (code, tests, commits). A reviewer reads the claim. Partly done is not done, and a claim you cannot point at line by line is rejected.`,
         ]),
+    "",
+    blockedSection(task),
   ].join("\n");
 };
+
+/**
+ * The blocked endings every agent block may name, which no drawing declares
+ * (`blockedOf` in `run-step.ts`): when to name each, and what to record first.
+ */
+const blockedSection = (task: { readonly id: string; readonly project: string }): string =>
+  [
+    "If the work cannot go on whatever model tries, name a blocked exit instead. It charges no failure and counts no attempt. The task parks with the reason and your notes, keeps its branch, and returns to the queue once the block clears. Your notes say what unblocks it.",
+    "",
+    `- \`foreman exit ${task.id} blocked-decision -\`: a decision only the operator can make. File it first: \`foreman add "<the question>" -p ${task.project} -l question\`, then \`foreman blocks <question id> ${task.id}\`. The park clears when the question closes.`,
+    `- \`foreman exit ${task.id} blocked-prerequisite -\`: another task must finish first. Run \`foreman blocks <that task> ${task.id}\` first. The park clears when that task closes.`,
+    `- \`foreman exit ${task.id} blocked-stale-brief -\`: the brief contradicts the code, and no reading of it is the work. Log each contradiction first with \`foreman log ${task.id} -\`. The operator clears the park.`,
+    `- \`foreman exit ${task.id} blocked-environment -\`: the machine or its tools block the work, and no change in the repository fixes it. Log what you tried first. The operator clears the park.`,
+    "",
+    "Foreman refuses `blocked-decision` and `blocked-prerequisite` while no open task blocks this one.",
+  ].join("\n");
 
 const whereTo = (exit: Exit, pipeline: Pipeline | undefined, outside: boolean): string => {
   if (outside && returnsToAuthor(pipeline, exit)) {

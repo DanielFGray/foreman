@@ -19,6 +19,10 @@ gives what each block does for each ending.
 - **process ending**: how a run stopped when no exit was named: `stopped` (the
   agent ended without naming one), `vanished`, `walled`, `released` or
   `canceled`. Foreman observes these. The operator does not declare them.
+- **blocked ending**: `blocked-decision`, `blocked-prerequisite`,
+  `blocked-stale-brief` or `blocked-environment`. The agent names it, as it
+  names an exit, to say the work cannot go on whatever model tries. Every agent
+  block has the four, and no drawing declares them (see "Blocked").
 - **return**: an exit wired to `queue`. The task goes back to `open`, gives up
   its claim, and waits in queue order.
 - **cycle**: a route that reaches a block it has already passed, such as review,
@@ -95,6 +99,46 @@ task stays at its review, and the reviewer names its own exit on the tip the
 round left (a released reviewer's place goes to the fresh review). The limit is
 `MAX_ROUNDS` in `src/lap.ts`, which is two, and it is the count of the lap's
 correction runs.
+
+## Blocked
+
+Without a blocked ending, an agent that meets a wall no model can pass (a
+missing operator decision, an unfinished prerequisite, a brief that contradicts
+the code, an environment that cannot run the work) stops with no exit. The stop
+counts as an attempt, and the next rung meets the same wall.
+
+The four blocked endings are fixed in code (`BLOCKED_ENDINGS` in
+`packages/tasks/src/endings.ts`), not drawn:
+
+- **Not a route.** A blocked run says nothing about where the task goes next,
+  so it has no wire, as a stop has none. It needs no change to a saved drawing,
+  and the drawing may not use the names for its own exits.
+- **The reason is the ending.** The run stores `blocked-<reason>` as its ending,
+  with the agent's notes. The record does not depend on the drawing, so the run
+  ledger counts parks by reason whatever the drawing becomes.
+- **Refused without a blocker.** `foreman exit` refuses `blocked-decision` and
+  `blocked-prerequisite` while no open task blocks the task, because the park
+  would clear at once. For a decision the agent files a `-l question` task
+  first, then `foreman blocks <question> <task>`; for a prerequisite it runs
+  `foreman blocks <prerequisite> <task>`. A correction round cannot name a
+  blocked ending: its reviewer decides.
+- **The task parks.** When the agent's pane is idle its run closes with the
+  blocked ending, the task is released and parked with the text `blocked
+  (<reason>) at <block>: <notes>`, and the pane is ended. No rung is charged,
+  and the run is no attempt (`attemptsOf` counts only `stopped` and
+  `vanished`). The task keeps its branch.
+- **The park clears with its blocker.** While the task store lists the task as
+  ready, which it does once every task blocking it is done or canceled, the tick
+  clears a `decision` or `prerequisite` park that still reads as its run wrote it
+  (`unblockedOf` in `src/run-step.ts`). A park the operator rewrote stays. The
+  `stale-brief` and `environment` parks name no task, so the operator clears
+  them.
+- **It moves from its source.** A released task walks from its pipeline's
+  source when it moves again, as any released task does: a reviewer's blocked
+  ending sends the task back to its author's branch, which also sees any change
+  the decision or the prerequisite made.
+
+The prompt's Exits section lists the four, with what to record before each.
 
 ## Rules
 

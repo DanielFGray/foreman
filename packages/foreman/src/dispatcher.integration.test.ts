@@ -215,6 +215,8 @@ class World {
   branchCommits: Array<{ commit: string; patchId: string | undefined }> = [];
 
   readonly tasks = new Map<string, Item>();
+  /** The tracker's dependency edges: `item` waits for `dependsOn`. */
+  readonly edges: Array<{ readonly item: string; readonly dependsOn: string }> = [];
   readonly hiddenFromList = new Set<string>();
   readonly workers = new Map<string, Worker>();
   readonly branches = new Map<string, Branch>();
@@ -491,7 +493,7 @@ class World {
             new TrackerError({ command: `read ${project}`, detail: "tracker unreachable" }),
           )
         : Effect.void,
-    lookup: () => Effect.die("unused"),
+    lookup: (id) => Effect.sync(() => Option.fromNullishOr(this.tasks.get(id))),
     list: (filter) =>
       Effect.sync(() =>
         [...this.tasks.values()].filter(
@@ -506,7 +508,10 @@ class World {
           (task) => task.project === project && task.labels.includes(label),
         ),
       ),
-    dependencies: () => Effect.die("unused"),
+    dependencies: (project) =>
+      Effect.sync(() =>
+        this.edges.filter((edge) => this.tasks.get(edge.item)?.project === project),
+      ),
     blocks: () => Effect.die("unused"),
     ready: () => Effect.die("unused"),
     url: () => Effect.succeedNone,
@@ -578,9 +583,17 @@ class World {
         : Effect.succeed(Option.fromNullishOr(this.tasks.get(id))),
     ready: () =>
       Effect.succeed(
-        // As the store does: an epic is never ready work, only a task is.
+        // As the store does: an epic is never ready work, only a task is, and
+        // a task waits while any task it depends on is neither done nor canceled.
         [...this.tasks.values()].filter(
-          (task) => task.status === "open" && task.type === "task",
+          (task) =>
+            task.status === "open" &&
+            task.type === "task" &&
+            this.edges.every(
+              (edge) =>
+                edge.item !== task.id ||
+                ["done", "canceled"].includes(this.tasks.get(edge.dependsOn)?.status ?? "done"),
+            ),
         ) as ReadonlyArray<Item>,
       ),
     detail: () => Effect.succeedNone,
@@ -3160,6 +3173,119 @@ describe("naming an exit", () => {
       expect(world.tasks.get(task.id)?.status).toBe("in_progress");
     }),
   );
+
+  describe("a blocked exit", () => {
+    const named = (world: World, id: string, name: string, notes: string, role: AgentRole) =>
+      Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.some(notes), role)).pipe(
+        Effect.provide(layerFor(world)),
+      );
+
+    it.live(
+      "a reviewer's blocked-prerequisite parks the task until its blocker closes, then its author's branch is queued work again, with no charge or attempt",
+      () =>
+        Effect.gen(function* () {
+          const { task, world } = afterRound();
+          // Proposed, so the fleet does not start it: only its status counts here.
+          const blocker = item("ts-blocker", "proposed", []);
+          world.tasks.set(blocker.id, blocker);
+          const before = world.tasks.get(task.id);
+
+          // No edge yet: the task would be ready at once, so nothing is written.
+          expect(
+            yield* named(world, task.id, "blocked-prerequisite", "needs ts-blocker", "review"),
+          ).toEqual({ _tag: "NoBlocker", block: "review", reason: "prerequisite" });
+          expect(world.tasks.get(task.id)).toEqual(before);
+
+          world.edges.push({ item: task.id, dependsOn: blocker.id });
+          expect(
+            yield* named(world, task.id, "blocked-prerequisite", "needs ts-blocker", "review"),
+          ).toMatchObject({ _tag: "Named", block: "review" });
+          yield* tick(world);
+
+          const held = world.tasks.get(task.id)!;
+          expect(held.status).toBe("open");
+          expect(held.parked).toBe("blocked (prerequisite) at review: needs ts-blocker");
+          expect(held.charges).toEqual([]);
+          expect(attemptsOf(held, ["cheap", "dear"])).toBe(0);
+          expect(held.runs.at(-1)).toMatchObject({
+            role: "review",
+            open: false,
+            ending: Option.some("blocked-prerequisite"),
+            notes: Option.some("needs ts-blocker"),
+          });
+          expect(world.stopped).toContainEqual([task.id, "review"]);
+
+          // The blocker is open: the park stands and no agent starts.
+          world.workers.delete(task.id);
+          yield* tick(world);
+          expect(world.spawned).toEqual([]);
+          expect(world.tasks.get(task.id)?.parked).toBe(held.parked);
+
+          // It closes: one tick clears the park, the next queues the task. A
+          // released task walks from its source, so its author takes the branch.
+          world.tasks.set(blocker.id, { ...blocker, status: "done" });
+          yield* tick(world);
+          expect(world.tasks.get(task.id)?.parked).toBeUndefined();
+          yield* tick(world);
+          expect(world.spawned).toEqual([[task.id, "author"]]);
+          const resumed = world.tasks.get(task.id)!;
+          expect(resumed.charges).toEqual([]);
+          expect(attemptsOf(resumed, ["cheap", "dear"])).toBe(0);
+        }),
+    );
+
+    it.live(
+      "an author's blocked-stale-brief parks the task with its reason and notes, and charges nothing",
+      () =>
+        Effect.gen(function* () {
+          const task = item("ts-brief", "in_progress", [], "test", [authorRun("cheap")]);
+          const world = new World(task);
+          world.workers.set(task.id, worker(task.id, "author", "settled"));
+
+          expect(
+            yield* named(
+              world,
+              task.id,
+              "blocked-stale-brief",
+              "the brief names a check block the pipeline lacks",
+              "author",
+            ),
+          ).toMatchObject({ _tag: "Named", block: "author" });
+          yield* tick(world);
+
+          const parked = world.tasks.get(task.id)!;
+          expect(parked.parked).toBe(
+            "blocked (stale-brief) at author: the brief names a check block the pipeline lacks",
+          );
+          expect(parked.status).toBe("open");
+          expect(parked.charges).toEqual([]);
+          expect(attemptsOf(parked, ["cheap"])).toBe(0);
+          expect(parked.runs.at(-1)?.ending).toEqual(Option.some("blocked-stale-brief"));
+          expect(world.stopped).toContainEqual([task.id, "author"]);
+
+          world.workers.delete(task.id);
+          yield* tick(world);
+          expect(world.spawned).toEqual([]);
+        }),
+    );
+
+    it.live("a correction round may not name one: its reviewer decides", () =>
+      Effect.gen(function* () {
+        const task = item("ts-round", "in_progress", [], "test", [
+          authorDone("cheap"),
+          reviewRun("dear", { commit: "c1" }),
+          roundRun("cheap"),
+        ]);
+        const world = new World(task);
+
+        expect(yield* exit(world, task.id, "blocked-environment", "author")).toEqual({
+          _tag: "Undeclared",
+          block: "author",
+          declared: ["done", "already-done"],
+        });
+      }),
+    );
+  });
 
   it.live("reads the checkouts directory from the Paths service it is given", () =>
     Effect.gen(function* () {

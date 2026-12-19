@@ -6,12 +6,12 @@ import { Effect, Layer, Option } from "effect";
 import type { CommandNode } from "./pipeline.ts";
 import { place, QUEUE } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
-import { type Item, Records } from "./records.ts";
+import { attemptsOf, type Item, Records } from "./records.ts";
 import { sendBackOf } from "./lap.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import { newRunFor } from "./run-record.ts";
 import { notesLines } from "./run-summary.ts";
-import { applyRow, ranAt, type RunEvent, stepOf, type StepRules } from "./run-step.ts";
+import { applyRow, ranAt, type RunEvent, stepOf, type StepRules, unblockedOf } from "./run-step.ts";
 import type { Ladder } from "./ladder.ts";
 import { Tracker } from "./tracker.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
@@ -210,6 +210,24 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "Broke" }),
     fixed({ _tag: "Climbed" }),
   ],
+  "a blocked author parks with its reason and notes": [
+    authorOn("cheap"),
+    fixed({
+      _tag: "ExitNamed",
+      exit: "blocked-stale-brief",
+      commit: "c1",
+      notes: Option.some("the brief names a block the drawing lacks"),
+    }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
+  ],
+  "a blocked reviewer parks the task to wait on its blocker": [
+    authorOn("cheap"),
+    fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
+    reviewOn("dear", "c1"),
+    fixed({ _tag: "ExitNamed", exit: "blocked-prerequisite", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
+  ],
   "a round takes its reviewer's slot in one write": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
@@ -279,6 +297,14 @@ const feeds: Record<keyof typeof scenarios, ReadonlyArray<EventKind>> = {
     "decided",
     "dispatched",
     "dispatched",
+  ],
+  "a blocked author parks with its reason and notes": ["dispatched", "decided", "parked"],
+  "a blocked reviewer parks the task to wait on its blocker": [
+    "dispatched",
+    "decided",
+    "dispatched",
+    "decided",
+    "parked",
   ],
   "a requeued task closes its open run, and its exit stands": ["dispatched", "decided", "returned"],
   "a landing that conflicts, breaks, and is climbed by hand": [
@@ -397,6 +423,105 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
         }),
     );
   }
+
+  it.effect(
+    "a blocked run keeps its ending, releases the task, charges nothing and counts no attempt",
+    () =>
+      Effect.gen(function* () {
+        const ended = [];
+        for (const name of [
+          "a blocked author parks with its reason and notes",
+          "a blocked reviewer parks the task to wait on its blocker",
+        ]) {
+          const id = yield* run((_, tracker) =>
+            tracker.add({ project: "foreman", title: name, description: "", labels: [] }),
+          );
+          for (const eventOf of scenarios[name]!) {
+            const stored = yield* run((records) => records.show(id));
+            yield* run((records) =>
+              records.write({ id, project: "foreman" }, stepOf(stored, eventOf(id), rules).row),
+            );
+          }
+          const stored = yield* run((records) => records.show(id));
+          ended.push({
+            status: stored.status,
+            parked: stored.parked,
+            charges: stored.charges,
+            attempts: attemptsOf(stored, ["cheap", "dear"]),
+            last: Option.getOrUndefined(stored.runs.at(-1)!.ending),
+            open: stored.runs.some((entry) => entry.open),
+          });
+        }
+        expect(ended).toEqual([
+          {
+            status: "open",
+            parked: "blocked (stale-brief) at author: the brief names a block the drawing lacks",
+            charges: [],
+            attempts: 0,
+            last: "blocked-stale-brief",
+            open: false,
+          },
+          {
+            status: "open",
+            parked: "blocked (prerequisite) at review",
+            charges: [],
+            attempts: 0,
+            last: "blocked-prerequisite",
+            open: false,
+          },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "a blocked-decision park clears once the store lists the task ready again, and only as written",
+    () =>
+      Effect.gen(function* () {
+        const add = (title: string) =>
+          run((_, tracker) =>
+            tracker.add({ project: "foreman", title, description: "", labels: [] }),
+          );
+        const id = yield* add("blocked on a question");
+        const question = yield* add("which store wins?");
+        yield* run((_, tracker) => tracker.blocks(question, id));
+        for (const eventOf of [
+          authorOn("cheap"),
+          fixed({
+            _tag: "ExitNamed",
+            exit: "blocked-decision",
+            commit: undefined,
+            notes: Option.some("filed the question"),
+          }),
+          fixed({ _tag: "HandedOff", role: "author", tip: undefined }),
+        ]) {
+          const stored = yield* run((records) => records.show(id));
+          yield* run((records) =>
+            records.write({ id, project: "foreman" }, stepOf(stored, eventOf(id), rules).row),
+          );
+        }
+        const readyIds = run((records) => records.ready(Option.none())).pipe(
+          Effect.map((tasks) => tasks.map((task) => task.id)),
+        );
+        const parked = yield* run((records) => records.show(id));
+        expect(parked.parked).toBe("blocked (decision) at author: filed the question");
+        expect(yield* readyIds).not.toContain(id);
+
+        yield* run((_, tracker) => tracker.claim(question));
+        yield* run((_, tracker) => tracker.complete(question));
+        expect(yield* readyIds).toContain(id);
+        // A park the operator or a later step rewrote is not this run's to clear.
+        expect(unblockedOf({ ...parked, parked: "the operator's own park" })).toBeUndefined();
+
+        const park = unblockedOf(parked)!;
+        yield* run((records) =>
+          records.write(
+            { id, project: "foreman" },
+            stepOf(parked, { _tag: "Unblocked", park }, rules).row,
+          ),
+        );
+        expect((yield* run((records) => records.show(id))).parked).toBeUndefined();
+      }),
+  );
 
   it.effect("a submitted patch waits at landing or review and parks when returned", () =>
     Effect.gen(function* () {

@@ -105,6 +105,11 @@ while its branch conflicts with its target parks whatever `stopped` says, and
 agent and a dirty checkout are not endings: the task stays at the block. When
 every rung has failed, or no reviewer is left, the task parks.
 
+Any agent but a correction round may instead name a blocked ending,
+`blocked-<reason>`, which no drawing declares: the task parks with the reason
+and the agent's notes, and nothing is charged or counted (`docs/agent-exits.md`,
+"Blocked").
+
 The run that named the exit is the record: its `node`, its exit and the commit
 it was named on.
 

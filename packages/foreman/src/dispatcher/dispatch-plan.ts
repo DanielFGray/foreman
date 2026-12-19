@@ -1,3 +1,4 @@
+import { unblockedOf } from "../run-step.ts";
 import { Option } from "effect";
 import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
@@ -370,6 +371,11 @@ export const dispatchFrom = (
     ),
     checks: plan.checks,
     parks,
+    // A blocked park whose blocker closed: the store lists the task as ready.
+    unblocks: yours.flatMap((task) => {
+      const park = unblockedOf(task);
+      return park === undefined ? [] : [{ task, park }];
+    }),
     pipelines,
     placed,
     epics,

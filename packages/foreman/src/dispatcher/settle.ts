@@ -35,7 +35,7 @@ import {
   roleAtWork,
   submissionOf,
 } from "../lap.ts";
-import { openAgentOf, stoppedAt } from "../run-step.ts";
+import { blockedOf, openAgentOf, stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
 import { awaitingLanding, endedAt, isBusy, isLive, runningPipeline } from "./placement.ts";
@@ -326,7 +326,27 @@ export const makeSettle = Effect.gen(function* () {
           // The author's terminal ends with its run, so a round resumes its
           // harness session: the id is read while the terminal is alive.
           if (role === "author" && worker !== undefined) yield* keepSession(task, worker);
-          yield* record(task, { _tag: "HandedOff", role, tip: task.tip, range }, pipelineOf(task));
+          const blocked = blockedOf(task, role);
+          const { row } = yield* record(
+            task,
+            { _tag: "HandedOff", role, tip: task.tip, range },
+            pipelineOf(task),
+          );
+          // A blocked run released and parked the task (`held` in
+          // `run-step.ts`): its pane has nothing left to do, and nothing else
+          // will end it.
+          if (blocked === undefined || row.park === undefined) return;
+          if (blocked.reason === "stale-brief" || blocked.reason === "environment") {
+            return yield* parkStopped(task, worker, row.park);
+          }
+          yield* tracker.log(
+            task.id,
+            `foreman: ${row.park}. No attempt was counted. The park clears when the task that blocks ${task.id} closes, and the task is queued again.`,
+          );
+          if (blocked.reason === "decision") {
+            yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${row.park}`);
+          }
+          yield* stopAgents(worker);
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning(`closing the handoff of ${task.id} failed: ${String(error)}`),
