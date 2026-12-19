@@ -32,19 +32,18 @@ export const stallText = (stall) => {
 const clockOf = (iso) =>
   new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-// The floor's slots in one line, `{ text, tip, stopped }`, or null when no
-// slot is free: how many slots are free and the one reason they share
-// (`slotStalls` gives every free slot the same stall), and in the tip each
-// slot's task or reason.
+// The floor's slots in one line, `{ text, tip, stopped }`: how many slots are
+// free and the one reason they share (`slotStalls` gives every free slot the
+// same stall), or that all of them work. The tip says each slot's task or
+// reason, as the web floor's slot strip does.
 export const slotsLine = (slots) => {
   const free = slots.filter((slot) => slot.task === null);
-  if (free.length === 0) return null;
-  const stall = free[0].stall;
+  const stall = free[0]?.stall;
   return {
-    text: `${free.length} free: ${stallText(stall)}`,
+    text: stall === undefined ? "all working" : `${free.length} free: ${stallText(stall)}`,
     tip: slots
       .map((slot, index) => `slot ${index + 1}: ${slot.task ?? stallText(slot.stall)}`)
       .join("\n"),
-    stopped: stall._tag === "no-power",
+    stopped: stall?._tag === "no-power",
   };
 };

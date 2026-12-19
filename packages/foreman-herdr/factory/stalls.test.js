@@ -66,7 +66,12 @@ describe("slotsLine", () => {
     );
   });
 
-  test("says nothing when every slot holds a task", () => {
-    expect(slotsLine([{ task: "ts-a", stall: working }])).toBeNull();
+  test("a full fleet says every slot works, and keeps each slot's task in the tip", () => {
+    expect(
+      slotsLine([
+        { task: "ts-a", stall: working },
+        { task: "ts-b", stall: working },
+      ]),
+    ).toEqual({ text: "all working", tip: "slot 1: ts-a\nslot 2: ts-b", stopped: false });
   });
 });

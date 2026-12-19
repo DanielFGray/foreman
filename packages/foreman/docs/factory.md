@@ -96,7 +96,8 @@ git reads (`scripts/first-reading.ts` measures the wait).
   stage and every slot (`stallText` in `src/floor-view.ts`); the herdr card
   says every stage in the same words (`packages/foreman-herdr/factory/stalls.js`)
   and colours the ones that hold work back, and the herdr floor's top bar says
-  how many slots are free and why.
+  how many slots are free and why, or that all work, and each slot's task or
+  reason in its tooltip.
 - **Throughput** is the web floor's production strip: landings, author runs
   and review returns per hour over the last day, each with its series
   (`ProductionView.throughput`, from the `Production` call). Author runs count

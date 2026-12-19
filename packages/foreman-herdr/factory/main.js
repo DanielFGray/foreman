@@ -1498,6 +1498,7 @@ export default class Factory extends View {
           .child(live ? "waiting for the first reading" : this.connection),
       );
     const triage = this.triage();
+    const slots = slotsLine(f.slotStalls);
     return bar
       .child(
         h_flex()
@@ -1522,15 +1523,12 @@ export default class Factory extends View {
           .gap(4)
           .items_center()
           .child(fixed(`${f.slots} slots`, 52))
-          .when(slotsLine(f.slotStalls) !== null, (el) => {
-            const line = slotsLine(f.slotStalls);
-            return el.child(
-              div()
-                .text_color(line.stopped ? t.blocked : t.muted)
-                .tooltip(line.tip)
-                .child(line.text),
-            );
-          })
+          .child(
+            div()
+              .text_color(slots.stopped ? t.blocked : t.muted)
+              .tooltip(slots.tip)
+              .child(slots.text),
+          )
           .child(
             chip(
               t,
