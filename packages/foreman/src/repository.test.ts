@@ -61,16 +61,19 @@ const landOne = (
   inspected?: { readonly target: string; readonly base: string },
   verifying?: Verifying,
 ) =>
-  repository
-    .mergeBatch(
-      directory,
-      [{ task: branch, branch, commit, message, how }],
-      verify,
-      proving,
-      reuse,
-      red,
-      inspected,
-      verifying,
+  commitGate(directory, branch, verify)
+    .pipe(
+      Effect.andThen(
+        repository.mergeBatch(
+          directory,
+          [{ task: branch, branch, commit, message, how }],
+          proving,
+          reuse,
+          red,
+          inspected,
+          verifying,
+        ),
+      ),
     )
     .pipe(
       Effect.flatMap((landings) => {
@@ -134,7 +137,58 @@ const batchRepo = (prefix: string, specs: ReadonlyArray<readonly [string, string
   });
 
 const mergeBatch = (here: string, branches: ReadonlyArray<LandingBranch>, verify: string) =>
-  Repository.use((repository) => repository.mergeBatch(here, branches, verify, groundFor(here)));
+  commitGate(here, branches[0]!.branch, verify).pipe(
+    Effect.andThen(
+      Repository.use((repository) => repository.mergeBatch(here, branches, groundFor(here))),
+    ),
+  );
+
+/**
+ * Gives the branch `branch` lands on a `scripts/verify` that runs `command`,
+ * the way a project keeps its gate: committed on the target, so the target and
+ * the merged commit both own it. A test that compares tips calls it first, so
+ * the gate commit is part of the state it captures.
+ */
+const commitGate = (directory: string, branch: string, command: string | undefined) =>
+  Effect.gen(function* () {
+    if (command === undefined) return;
+    const target = yield* git(directory, "rev-parse", "--abbrev-ref", `${branch}@{upstream}`).pipe(
+      Effect.catch(() => git(directory, "symbolic-ref", "--short", "HEAD")),
+    );
+    const body = `#!/bin/sh\n${command}\n`;
+    const have = yield* gitAnswer(directory, ["show", `${target}:scripts/verify`]);
+    if (have.exitCode === 0 && have.stdout === body) return;
+    const here = yield* git(directory, "symbolic-ref", "--short", "-q", "HEAD").pipe(
+      Effect.orElseSucceed(() => ""),
+    );
+    if (here === target) {
+      mkdirSync(join(directory, "scripts"), { recursive: true });
+      writeFileSync(join(directory, "scripts", "verify"), body, { mode: 0o755 });
+      yield* git(directory, "add", "scripts/verify");
+      yield* git(directory, "commit", "-qm", "gate", "--", "scripts/verify");
+      return;
+    }
+    // The target is not checked out here: commit on it without touching the tree.
+    const index = join(directory, "..", "gate-index");
+    const env = { GIT_INDEX_FILE: index };
+    const file = join(directory, "..", "gate-body");
+    writeFileSync(file, body);
+    const blob = yield* git(directory, "hash-object", "-w", file);
+    rmSync(file, { force: true });
+    yield* gitWith(directory, env, "read-tree", target);
+    yield* gitWith(
+      directory,
+      env,
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `100755,${blob},scripts/verify`,
+    );
+    const tree = yield* gitWith(directory, env, "write-tree");
+    const commit = yield* git(directory, "commit-tree", tree, "-p", target, "-m", "gate");
+    yield* git(directory, "update-ref", `refs/heads/${target}`, commit);
+    rmSync(index, { force: true });
+  });
 
 const setup = (directory: string) => Repository.use((repository) => repository.setup(directory));
 
@@ -356,6 +410,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
         ["ts-two", "two.txt"],
       ]);
       yield* git(here, "checkout", "-q", "--detach");
+      yield* commitGate(here, branches[0]!.branch, "true");
       const before = yield* git(here, "rev-parse", "main");
 
       const result = yield* mergeBatch(here, branches, "true");
@@ -620,6 +675,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
   it.effect("never touches the checkout for a merge that turns the project red", () =>
     Effect.gen(function* () {
       const base = yield* git(directory, "branch", "--show-current");
+      yield* commitGate(directory, "breaks", "test ! -f broken.txt");
       const before = yield* git(directory, "rev-parse", "HEAD");
 
       yield* git(directory, "checkout", "-qb", "breaks");
@@ -727,6 +783,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
         yield* git(directory, "add", "innocent.txt");
         yield* git(directory, "commit", "-qm", "innocent work");
         yield* git(directory, "checkout", "-q", base);
+        yield* commitGate(directory, "innocent", "false");
         const before = yield* git(directory, "rev-parse", "HEAD");
 
         // A branch cannot be blamed for damage that predates it, but a red target
@@ -803,13 +860,14 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "add", "unanswered.txt");
       yield* git(directory, "commit", "-qm", "no verdict");
       yield* git(directory, "checkout", "-q", base);
-      const before = yield* git(directory, "rev-parse", "HEAD");
 
       for (const command of ["exit 124", "exit 127", "kill -9 $$"]) {
+        yield* commitGate(directory, "unanswered", command);
+        const before = yield* git(directory, "rev-parse", "HEAD");
         const landed = yield* merge(directory, "unanswered", command);
         expect(landed).toMatchObject({ _tag: "Held" });
+        expect(yield* git(directory, "rev-parse", "HEAD")).toBe(before);
       }
-      expect(yield* git(directory, "rev-parse", "HEAD")).toBe(before);
     }),
   );
 
@@ -860,6 +918,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "add", "rests.txt");
       yield* git(directory, "commit", "-qm", "rests on the red");
       yield* git(directory, "checkout", "-q", base);
+      yield* commitGate(directory, "rests-on-red", red("target"));
       const redTip = yield* git(directory, "rev-parse", "HEAD");
       expect(yield* merge(directory, "rests-on-red", red("target"))).toEqual({
         _tag: "Red",
@@ -875,10 +934,11 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "add", "branch");
       yield* git(directory, "commit", "-qm", "adds its own failure");
       yield* git(directory, "checkout", "-q", base);
+      yield* commitGate(directory, "red-on-red", red("target", "branch"));
       const before = yield* git(directory, "rev-parse", "HEAD");
       expect(yield* merge(directory, "red-on-red", red("target", "branch"))).toEqual({
         _tag: "Red",
-        base: redTip,
+        base: before,
         target: "broken: target",
         merged: "broken: target\nbroken: branch",
       });
@@ -912,6 +972,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "add", "breaks");
       yield* git(directory, "commit", "-qm", "breaks the suite");
       yield* git(directory, "checkout", "-q", base);
+      yield* commitGate(directory, "breaks-it", verify);
       const before = yield* git(directory, "rev-parse", "HEAD");
 
       expect(yield* merge(directory, "breaks-it", verify)).toMatchObject({ _tag: "Broke" });
@@ -941,6 +1002,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "commit", "-qm", "waits on the red");
       yield* git(directory, "checkout", "-q", base);
       yield* git(directory, "branch", "contained-red", base);
+      yield* commitGate(directory, "waits-red", verify);
       const redTip = yield* tip();
 
       expect(yield* merge(directory, "waits-red", verify)).toMatchObject({
@@ -1031,6 +1093,7 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "add", "flaky.txt");
       yield* git(directory, "commit", "-qm", "flaky work");
       yield* git(directory, "checkout", "-q", base);
+      yield* commitGate(directory, "flaky", flaky);
       const before = yield* git(directory, "rev-parse", "HEAD");
 
       expect(yield* merge(directory, "flaky", flaky)).toMatchObject({ _tag: "Held" });
@@ -1083,9 +1146,10 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
         _tag: "Merged",
         verified: true,
       });
+      const sentinel = join(tmpdir(), `foreman-present-${process.pid}`);
+      yield* commitGate(directory, "twice", `touch ${sentinel}`);
       const landed = yield* git(directory, "rev-parse", "HEAD");
 
-      const sentinel = join(tmpdir(), `foreman-present-${process.pid}`);
       expect(yield* merge(directory, "twice", `touch ${sentinel}`)).toEqual({ _tag: "Present" });
       expect(existsSync(sentinel)).toBe(false);
       expect(yield* git(directory, "rev-parse", "HEAD")).toBe(landed);
@@ -1110,10 +1174,11 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "add", "cut-off.txt");
       yield* git(directory, "commit", "-qm", "cut-off work");
       yield* git(directory, "checkout", "-q", base);
+      const verifying = join(tmpdir(), `foreman-verifying-${process.pid}`);
+      yield* commitGate(directory, "cut-off", `touch ${verifying} && sleep 30`);
       const before = yield* git(directory, "rev-parse", "HEAD");
 
       // The landing is cut off once its verify command is running.
-      const verifying = join(tmpdir(), `foreman-verifying-${process.pid}`);
       const landing = yield* Effect.forkChild(
         Repository.use((repository) =>
           landOne(
@@ -1260,10 +1325,11 @@ layer(sharedCheckout, { excludeTestServices: true })("Repository", (it) => {
       yield* git(directory, "add", "subject.txt");
       yield* git(directory, "commit", "-qm", "work for the subject");
       yield* git(directory, "checkout", "-q", base);
+      yield* commitGate(directory, "foreman/ts-subject", "true");
       const before = yield* git(directory, "rev-parse", "HEAD");
       const message = "Merge foreman/ts-subject: name the landing merge commit";
-      const landed = yield* merge(directory, "foreman/ts-subject", undefined, message);
-      expect(landed).toMatchObject({ _tag: "Merged", verified: false });
+      const landed = yield* merge(directory, "foreman/ts-subject", "true", message);
+      expect(landed).toMatchObject({ _tag: "Merged", verified: true });
       expect(yield* git(directory, "log", "-1", "--format=%s")).toBe(message);
       // The landing names the commit the target now stands at, the merge commit,
       // and the commit it stood at before, which a check after the land diffs from.
@@ -2919,9 +2985,9 @@ layer(services, { excludeTestServices: true })("Repository's target gate", (it) 
     });
 
   const land = (here: string, branch: LandingBranch) =>
-    Repository.use((repository) =>
-      repository.mergeBatch(here, [branch], "./scripts/verify", groundFor(here)),
-    ).pipe(Effect.map((landings) => landings.get(branch.task)));
+    Repository.use((repository) => repository.mergeBatch(here, [branch], groundFor(here))).pipe(
+      Effect.map((landings) => landings.get(branch.task)),
+    );
 
   it.effect("a branch that replaces the gate with exit 0 does not land", () =>
     Effect.gen(function* () {
@@ -2979,17 +3045,80 @@ layer(services, { excludeTestServices: true })("Repository's target gate", (it) 
     }),
   );
 
-  it.effect("the target's gate decides, not the gate in the operator's checkout", () =>
+  // A target with no gate: its commit drops the script `repo` made.
+  const withoutGate = (here: string) =>
+    Effect.gen(function* () {
+      yield* git(here, "rm", "-q", "scripts/verify");
+      yield* git(here, "commit", "-qm", "drop the gate");
+    });
+  const addGate = (here: string, body: string) => () => {
+    mkdirSync(join(here, "scripts"), { recursive: true });
+    writeFileSync(join(here, "scripts", "verify"), gate(body), { mode: 0o755 });
+  };
+
+  it.effect("a gate the batch introduces on a target with none lands when it passes", () =>
     Effect.gen(function* () {
       const here = yield* repo();
-      const branch = yield* branchWith(here, "adds-breaks", () => {
+      yield* withoutGate(here);
+      const branch = yield* branchWith(here, "new-gate", addGate(here, "exit 0"));
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Merged", verified: true });
+    }),
+  );
+
+  it.effect("a gate the batch introduces on a target with none does not land when it fails", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      yield* withoutGate(here);
+      const branch = yield* branchWith(here, "new-bad-gate", addGate(here, "exit 1"));
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Broke" });
+    }),
+  );
+
+  it.effect("a project with no gate lands unverified, and its setup does not run", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      yield* withoutGate(here);
+      // Nothing is verified, so nothing needs setting up: a setup that cannot
+      // succeed must not hold the landing.
+      const branch = yield* branchWith(here, "adds-setup", () => {
+        mkdirSync(join(here, "scripts"), { recursive: true });
+        writeFileSync(join(here, "scripts", "worktree-setup"), gate("exit 1"), { mode: 0o755 });
+      });
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Merged", verified: false });
+    }),
+  );
+
+  it.effect("both copies of a changed gate run on a freshly set up tree", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      // The gate wants what setup makes, and the merged copy removes it: the
+      // target's copy sees it only if setup ran again.
+      writeFileSync(join(here, "scripts", "worktree-setup"), gate("touch prepared"), {
+        mode: 0o755,
+      });
+      writeFileSync(join(here, "scripts", "verify"), gate("test -f prepared"), { mode: 0o755 });
+      yield* git(here, "add", "scripts");
+      yield* git(here, "commit", "-qm", "gate needs setup");
+      const branch = yield* branchWith(here, "changed", () => {
+        writeFileSync(join(here, "scripts", "verify"), gate("test -f prepared && rm prepared"), {
+          mode: 0o755,
+        });
+      });
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Merged", verified: true });
+    }),
+  );
+
+  it.effect("a batch that deletes the gate does not land when the target's gate rejects it", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      const branch = yield* branchWith(here, "deletes-gate", () => {
+        rmSync(join(here, "scripts", "verify"));
         writeFileSync(join(here, "breaks"), "boom\n");
       });
-      // The operator's checkout sits on a branch that has no gate at all.
-      yield* git(here, "checkout", "-qb", "operator");
-      yield* git(here, "rm", "-q", "scripts/verify");
-      yield* git(here, "commit", "-qm", "no gate here");
-      yield* git(here, "branch", "--set-upstream-to=main");
       const before = yield* git(here, "rev-parse", "main");
 
       expect(yield* land(here, branch)).toMatchObject({ _tag: "Broke" });
@@ -2997,22 +3126,14 @@ layer(services, { excludeTestServices: true })("Repository's target gate", (it) 
     }),
   );
 
-  it.effect("a gate the batch introduces on a target with none must pass", () =>
+  it.effect("a batch that deletes the gate lands when the target's gate passes", () =>
     Effect.gen(function* () {
       const here = yield* repo();
-      yield* git(here, "rm", "-q", "scripts/verify");
-      yield* git(here, "commit", "-qm", "drop the gate");
-      const passes = yield* branchWith(here, "new-gate", () => {
-        mkdirSync(join(here, "scripts"), { recursive: true });
-        writeFileSync(join(here, "scripts", "verify"), gate("exit 0"), { mode: 0o755 });
-      });
-      const fails = yield* branchWith(here, "new-bad-gate", () => {
-        mkdirSync(join(here, "scripts"), { recursive: true });
-        writeFileSync(join(here, "scripts", "verify"), gate("exit 1"), { mode: 0o755 });
+      const branch = yield* branchWith(here, "deletes-gate", () => {
+        rmSync(join(here, "scripts", "verify"));
       });
 
-      expect(yield* land(here, fails)).toMatchObject({ _tag: "Broke" });
-      expect(yield* land(here, passes)).toMatchObject({ _tag: "Merged", verified: true });
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Merged", verified: true });
     }),
   );
 

@@ -778,7 +778,6 @@ export const makeLanding = Effect.gen(function* () {
           prove: repository.mergeBatch(
             project.directory,
             branches,
-            VERIFY_COMMAND,
             proving,
             reuse,
             knownRed,
