@@ -84,6 +84,7 @@ describe("starvedBlocks", () => {
       {
         project: "app",
         node: "author",
+        role: "author",
         accounts: ["acct-a key", "acct-b key"],
         freeAt: new Date("2026-12-19T01:30:00Z"),
       },
@@ -97,7 +98,13 @@ describe("starvedBlocks", () => {
         [account("acct-a", 100), account("acct-b", 100)],
       ),
     ).toEqual([
-      { project: "app", node: "author", accounts: ["acct-a key", "acct-b key"], freeAt: null },
+      {
+        project: "app",
+        node: "author",
+        role: "author",
+        accounts: ["acct-a key", "acct-b key"],
+        freeAt: null,
+      },
     ]);
   });
 
@@ -116,7 +123,9 @@ describe("starvedBlocks", () => {
         [block("author", "author", "a1"), block("review", "review", "rb")],
         [account("acct-a", 100), account("acct-b", 10)],
       ),
-    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a key"], freeAt: null }]);
+    ).toEqual([
+      { project: "app", node: "author", role: "author", accounts: ["acct-a key"], freeAt: null },
+    ]);
   });
 
   test("an unreadable account is never spent", () => {
@@ -138,7 +147,7 @@ describe("starvedBlocks", () => {
     };
     const providers = [account("acct-a", 100), account("acct-b", 0)];
     expect(starved([block("author", "author", "ladder")], providers, seats)).toEqual([
-      { project: "app", node: "author", accounts: ["acct-a key"], freeAt: null },
+      { project: "app", node: "author", role: "author", accounts: ["acct-a key"], freeAt: null },
     ]);
   });
 

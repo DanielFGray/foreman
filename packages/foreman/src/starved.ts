@@ -9,6 +9,8 @@ import { drawnBy, type Seats } from "./reviewers.ts";
 export interface StarvedBlock {
   readonly project: string;
   readonly node: string;
+  /** The role the block runs: `author` for an author block, `review` for a reviewer block. */
+  readonly role: AgentNode["role"];
   /** The spent accounts that stop its seats, in the order its seats name them. */
   readonly accounts: ReadonlyArray<string>;
   /**
@@ -42,7 +44,15 @@ export const starvedBlocks = (
           const spent = node.role === "author" ? walled.author : walled.review;
           if (drawn.length === 0 || !drawn.every((seat) => spent.has(seat.name))) return [];
           const accounts = [...new Set(drawn.map(accountOf))];
-          return [{ project, node: node.id, accounts, freeAt: earliestFree(accounts, providers) }];
+          return [
+            {
+              project,
+              node: node.id,
+              role: node.role,
+              accounts,
+              freeAt: earliestFree(accounts, providers),
+            },
+          ];
         }),
   );
 };

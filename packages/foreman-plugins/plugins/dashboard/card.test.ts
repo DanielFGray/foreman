@@ -28,7 +28,7 @@ const box = (over: Partial<FactoryBox> = {}): FactoryBox => ({
   stopped: [],
   unreachable: null,
   tokens: [],
-  starved: [],
+  stalls: { author: { _tag: "no-input" } },
   ...over,
 });
 

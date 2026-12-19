@@ -123,7 +123,7 @@ const box = (project: string, column: number) => ({
   stopped: [],
   unreachable: null,
   tokens: TOKENS.filter((one) => one.project === project),
-  starved: [],
+  stalls: { author: { _tag: "no-input" } },
 });
 
 /** The factory reading every plugin that injects `Factory` reads. */

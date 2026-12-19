@@ -64,6 +64,7 @@ describe("factoryOf", () => {
           {
             project: "app",
             node: "author",
+            role: "author",
             accounts: ["acct-a", "acct-b"],
             freeAt: "2026-12-19T01:00:00.000Z",
           },
@@ -71,10 +72,45 @@ describe("factoryOf", () => {
       }),
       [],
     );
-    expect(boxOf(factory, "app").starved).toEqual([
-      { node: "author", accounts: ["acct-a", "acct-b"], freeAt: "2026-12-19T01:00:00.000Z" },
-    ]);
-    expect(boxOf(factory, "lib").starved).toEqual([]);
+    expect(boxOf(factory, "app").stalls.author).toEqual({
+      _tag: "no-power",
+      accounts: ["acct-a", "acct-b"],
+      freeAt: "2026-12-19T01:00:00.000Z",
+    });
+    expect(boxOf(factory, "lib").stalls.author).toEqual({ _tag: "no-input" });
+  });
+
+  test("the author stage says why it stands still, in order: no power, working, no input", () => {
+    const author = (readingOf: Parameters<typeof reading>[0], blocked: BlockedTask[] = []) =>
+      boxOf(factoryOf(reading(readingOf), blocked), "app").stalls.author;
+    const starvedAuthor = {
+      project: "app",
+      node: "author",
+      role: "author" as const,
+      accounts: ["acct-a"],
+      freeAt: null,
+    };
+    // A starved author block stops the stage whether or not a task waits at it.
+    expect(
+      author({
+        placements: [placement("ts-q", "app", { column: "queue", state: "waiting" })],
+        starved: [starvedAuthor],
+      }),
+    ).toEqual({ _tag: "no-power", accounts: ["acct-a"], freeAt: null });
+    // A starved review block says nothing about the author stage.
+    expect(author({ starved: [{ ...starvedAuthor, node: "review", role: "review" }] })).toEqual({
+      _tag: "no-input",
+    });
+    expect(
+      author({ placements: [placement("ts-r", "app", { column: "authoring", state: "running" })] }),
+    ).toEqual({ _tag: "working" });
+    expect(
+      author({ placements: [placement("ts-q", "app", { column: "queue", state: "waiting" })] }),
+    ).toEqual({ _tag: "working" });
+    // A review task does not feed the author stage.
+    expect(
+      author({ placements: [placement("ts-v", "app", { column: "review", state: "running" })] }),
+    ).toEqual({ _tag: "no-input" });
   });
 
   test("a blocked task the reading also places stands where it is placed", () => {

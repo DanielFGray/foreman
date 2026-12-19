@@ -803,27 +803,81 @@
         "additionalProperties": true
        }
       },
-      "starved": {
-       "type": "array",
-       "items": {
-        "type": "object",
-        "properties": {
-         "node": {
-          "type": "string"
-         },
-         "accounts": {
-          "type": "array",
-          "items": {
-           "type": "string"
+      "stalls": {
+       "type": "object",
+       "properties": {
+        "author": {
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "working"
+             ]
+            }
+           },
+           "required": [
+            "_tag"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "no-power"
+             ]
+            },
+            "accounts": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "freeAt": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "accounts",
+            "freeAt"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "no-input"
+             ]
+            }
+           },
+           "required": [
+            "_tag"
+           ],
+           "additionalProperties": true
           }
-         }
-        },
-        "required": [
-         "node",
-         "accounts"
-        ],
-        "additionalProperties": true
-       }
+         ]
+        }
+       },
+       "required": [
+        "author"
+       ],
+       "additionalProperties": true
       }
      },
      "required": [
@@ -834,7 +888,7 @@
       "stopped",
       "unreachable",
       "tokens",
-      "starved"
+      "stalls"
      ],
      "additionalProperties": true
     }

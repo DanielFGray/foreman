@@ -30,7 +30,7 @@ export const boxOf = (project: string, tokens: ReadonlyArray<FactoryToken>) => (
   stopped: [],
   unreachable: null,
   tokens: [...tokens],
-  starved: [],
+  stalls: { author: { _tag: "no-input" } },
 });
 
 export const reading = (boxes: ReadonlyArray<ReturnType<typeof boxOf>>): FactoryView => ({

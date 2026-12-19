@@ -90,9 +90,10 @@ export const publishedOf = (
       rungs: account.rungs,
       reviewers: account.reviewers,
     })),
-    starved: state.starved.map(({ project, node, accounts, freeAt }) => ({
+    starved: state.starved.map(({ project, node, role, accounts, freeAt }) => ({
       project,
       node,
+      role,
       accounts: [...accounts],
       freeAt: freeAt?.toISOString() ?? null,
     })),

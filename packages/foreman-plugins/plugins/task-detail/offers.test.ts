@@ -81,7 +81,7 @@ const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
       stopped: [],
       unreachable: null,
       tokens: [...tokens],
-      starved: [],
+      stalls: { author: { _tag: "no-input" } },
     },
   ],
   links: [],

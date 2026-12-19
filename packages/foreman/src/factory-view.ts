@@ -70,6 +70,23 @@ export const FactoryToken = S.Struct({
 export type FactoryToken = typeof FactoryToken.Type;
 
 /**
+ * Why a pipeline stage is not moving, as the floor draws it. `no-power`: every
+ * seat the stage's block may use is on a spent account, which `accounts` names
+ * and `freeAt` (ISO, or null when unknown) says when it can run again. `no-input`:
+ * no task stands at the stage. `working`: a task stands at the stage and it has power.
+ */
+export const Stall = S.Union([
+  S.Struct({ _tag: S.Literal("working") }),
+  S.Struct({
+    _tag: S.Literal("no-power"),
+    accounts: S.Array(S.String),
+    freeAt: S.NullOr(S.String),
+  }),
+  S.Struct({ _tag: S.Literal("no-input") }),
+]);
+export type Stall = typeof Stall.Type;
+
+/**
  * One project. `column` and `row` place it on the floor: a box sits one
  * column right of every box it waits for. Only registered projects have a box.
  */
@@ -84,14 +101,8 @@ export const FactoryBox = S.Struct({
   /** Why the project's tracker did not answer, or null. */
   unreachable: S.NullOr(S.String),
   tokens: S.Array(FactoryToken),
-  /**
-   * The agent blocks of the project's pipeline that cannot run now because
-   * every seat they may use is on a spent account: the block id and those
-   * accounts.
-   */
-  starved: S.Array(
-    S.Struct({ node: S.String, accounts: S.Array(S.String), freeAt: S.NullOr(S.String) }),
-  ),
+  /** Why each stage of the project's line stands still (`Stall`). */
+  stalls: S.Struct({ author: Stall }),
 });
 export type FactoryBox = typeof FactoryBox.Type;
 

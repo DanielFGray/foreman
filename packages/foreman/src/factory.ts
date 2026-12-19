@@ -19,6 +19,8 @@ import {
   type FactoryAlert,
   type FactoryBlocker,
   type FactoryBox,
+  type FactoryLane,
+  type Stall,
   type FactoryLink,
   type FactoryToken,
   type FactoryView,
@@ -121,9 +123,12 @@ export const factoryOf = (
     stopped: [...(reading.stopped.find((stop) => stop.project === project)?.problems ?? [])],
     unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
     tokens: tokens.filter((token) => token.project === project),
-    starved: reading.starved
-      .filter((block) => block.project === project)
-      .map(({ node, accounts, freeAt }) => ({ node, accounts: [...accounts], freeAt })),
+    stalls: {
+      author: authorStall(
+        reading.starved.filter((block) => block.project === project),
+        tokens.filter((token) => token.project === project),
+      ),
+    },
   }));
   return {
     observedAt: reading.observedAt,
@@ -146,6 +151,25 @@ export const factoryOf = (
     heavy: { ...heavy, slots: reading.policy.heavy.slots },
   };
 };
+
+/**
+ * The author stage's stall, first rule that holds: a starved author block
+ * stops it; no task at an author block (queued, running or in its fixing
+ * lane) leaves it idle; otherwise it is working.
+ */
+const authorStall = (
+  starved: ReadonlyArray<Published["starved"][number]>,
+  tokens: ReadonlyArray<FactoryToken>,
+): Stall => {
+  const block = starved.find((found) => found.role === "author");
+  if (block !== undefined) {
+    return { _tag: "no-power", accounts: [...block.accounts], freeAt: block.freeAt };
+  }
+  const atAuthor = tokens.some((token) => AUTHOR_LANES.has(token.lane));
+  return atAuthor ? { _tag: "working" } : { _tag: "no-input" };
+};
+
+const AUTHOR_LANES: ReadonlySet<FactoryLane> = new Set(["queue", "authoring", "fixing"]);
 
 /**
  * The heads-up view of a reading: the fleet's state, its alerts, its running

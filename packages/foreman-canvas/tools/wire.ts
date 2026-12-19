@@ -54,7 +54,7 @@ const box = (project: string, row: number, tokens: number) => ({
   stopped: [],
   unreachable: null,
   tokens: Array.from({ length: tokens }, (_, i) => token(`${project}-${i}`, project)),
-  starved: [],
+  stalls: { author: { _tag: "no-input" } },
 });
 
 const factory = (projects: Array<string>) => ({

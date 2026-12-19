@@ -211,6 +211,7 @@ export const Published = S.Struct({
     S.Struct({
       project: S.String,
       node: S.String,
+      role: S.Literals(["author", "review"]),
       accounts: S.Array(S.String),
       /** ISO instant the block can run again, or null when a spent window has no known reset. */
       freeAt: S.NullOr(S.String),
