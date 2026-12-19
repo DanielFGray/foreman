@@ -91,6 +91,26 @@ describe("starvedBlocks", () => {
     ]);
   });
 
+  test("an account on break stops its seats until the break ends", () => {
+    const until = new Date("2026-12-19T04:00:00Z");
+    const paused = (provider: string): Provider => ({
+      ...account(provider, 10),
+      onBreak: { until, windows: [] },
+    });
+    expect(
+      starved([block("author", "author", "ladder")], [paused("acct-a"), paused("acct-b")]),
+    ).toEqual([
+      {
+        project: "app",
+        node: "author",
+        role: "author",
+        accounts: ["acct-a key", "acct-b key"],
+        freeAt: until,
+      },
+    ]);
+    expect(starved([block("author", "author", "ladder")], [paused("acct-a"), account("acct-b", 10)])).toEqual([]);
+  });
+
   test("lists a ladder block when every author rung is on a spent account", () => {
     expect(
       starved(
