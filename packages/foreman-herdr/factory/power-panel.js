@@ -46,10 +46,6 @@ export const meterView = (t, meter) =>
     )
     .when(meter.load !== null, (el) => el.child(div().ml(4).text_color(t.muted).child(meter.load)));
 
-/**
- * The power tab. `panel` is `panelOf`, `power` the reading, `state` is
- * `{ level, armed }` and `on` has `level(index, cx)` and `end(leftover, cx)`.
- */
 export const powerPanel = (t, panel, power, state, on) => {
   const levels = power.history.map((one) => levelName(one.stepMs));
   return v_flex()

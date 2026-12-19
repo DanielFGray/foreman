@@ -74,8 +74,6 @@ describe("openTerminalMenu and openMenu", () => {
     stderr: "",
   });
 
-  // The menu reads the question as it opens, so the rail, which keeps no
-  // question state, offers the same answers as the floor.
   test("reads a waiting agent's question and sizes the popup from the item count", async () => {
     agentList = [waiting];
     hcReply = asked;

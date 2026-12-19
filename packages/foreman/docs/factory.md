@@ -213,21 +213,21 @@ git reads (`scripts/first-reading.ts` measures the wait).
     memory pressure: `brownout` when `some` reaches 10%, `blackout` when
     `full` reaches 5% (both show the "no power" icon). The tooltip says each
     in words (`meterOf` in `power.js`). It reads the `Hud` stream, which
-    carries no history, so the meter has no sparkline; the power tab has the
+    carries no history, so the meter has no sparkline; the Power section has the
     graph. Without a power reading or a free-memory figure there is no meter.
   - _The Power section_ of the agent rail
     has the history graph (used memory against the machine, and `some`
     pressure; a toggle picks the 5 s, 1 min, 10 min or 1 h level), the
     leftovers, the consumers (projects, tasks, terminals with their top
     processes) and the kernel's recent OOM kills. A leftover is a process in no
-    terminal's tree; the tab lists those of 256 MiB or more with the "no input"
+    terminal's tree. The rail lists those of 256 MiB or more with the "no input"
     icon (`LEFTOVER_MIN_BYTES`: a smaller one is not worth a click). Its `end`
     button arms on a right-click, the next click runs
     `kill` through the mod's `exec`, only while the pid still carries the name
     it was read with. Foreman never ends a leftover itself.
   - _Findings_ gain `hog` (a task or project holding 30% of the machine, or the
     top consumer while the grid is under pressure) and `leftover`; a click on
-    either opens the power tab. The icons are `packages/foreman-herdr/factory/icons/*.svg`.
+    either opens the Power section. The icons are `packages/foreman-herdr/factory/icons/*.svg`.
 - **Terminals start and end on the floor.** A plus icon ("Start a shell or
   agent in this project") follows the chips in each card's action row, and sits in the
   header of each tile with a folder. A click opens a row of choices: `shell` and
@@ -311,10 +311,9 @@ git reads (`scripts/first-reading.ts` measures the wait).
   when it opens, and only its title bar drags it: its body stops every press.
 - **A card answers what an agent waits on.** Claude Code reports its state to
   its terminal (OSC 7501, the Program Status Protocol), and `hc get` keeps the
-  report. For each blocked or errored Claude Code agent the floor reads that
-  status (`question.js`) into one ask, `{ kind, question, options }`, and shows
-  a card in "needs you", under the selected token, and at the top of the chip's
-  right-click menu. There are three kinds:
+  report. For each blocked or errored Claude Code agent the rail reads that
+  status and shows a card when you expand the agent. The right-click menu
+  reads the status again when it opens. There are three kinds of card.
   - `question`: `answer: <question> (<A> · <B>)`. A click on an option presses
     down once per option above it, then Enter, which submits a lone question.
     One of several questions, and multi-select, are answered in the terminal.
@@ -327,7 +326,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
     in the text). The card has one button, Continue, which sends the message
     `continue`. A login error has no Continue, only the terminal. The card only
     shows: foreman's own workers are stopped by the dispatcher after
-    `stallGraceMinutes`, and the floor never presses Continue itself.
+    `stallGraceMinutes`, and the rail never presses Continue itself.
 
   The keys go only while the terminal's screen shows the ask (`refusal`): the
   question and every option, or the permission's target and exactly its
@@ -336,7 +335,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
 
   A sent answer is checked (`deliveryOf`). Five seconds after it, if the agent
   still waits in the same wait and the screen still shows the ask, the card
-  turns red with Retry. If the screen moved on, the floor reads the ask again.
+  turns red with Retry. If the screen moved on, the rail reads the ask again.
   Ten minutes after the send an unarrived answer expires: the card says "not
   delivered" and shows its options again. The menu popup (a separate copy of
   the mod) sends without this check.
@@ -350,7 +349,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
   (`split`), in its own space and tab (`tab`), or in the layout's terminal block
   below the floor (`main`). `split` and `tab` run herdr-app's `agent.focus`; an
   agent block shows the agent it chose. `main` runs `pane.focus` on
-  the terminal's pane, which selects its space and tab. The side panel's
+  the terminal's pane, which selects its space and tab. The selected task inspector's
   `agent` button does the same for the selected token (the pipeline window's
   inspector has one for each task at the selected block); with any choice but `window`, a `window` button beside it
   opens the window instead.
