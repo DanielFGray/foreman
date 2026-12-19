@@ -758,7 +758,7 @@ Two clients use it:
 - **The factory floor**, a herdr-app mod in `packages/foreman-herdr/factory/`: every
   project as a summary card (its pipeline and editing open in a window), live,
   with the fleet controls, the quota meters
-  and what needs you. Ctrl+wheel zooms it. Install the mods into herdr-app's mods folder and put it in a layout:
+  and what needs you. Ctrl+wheel zooms it. Install the mods and the layouts into herdr-app's home and put it in a layout:
 
   ```bash
   packages/foreman-herdr/scripts/install-mods
