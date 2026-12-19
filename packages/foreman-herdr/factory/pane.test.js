@@ -21,13 +21,13 @@ describe("paneName", () => {
 
 describe("folderOf", () => {
   test("shortens the home folder to ~", () => {
-    expect(folderOf("/home/dan/build/foreman", "/home/dan")).toBe("~/build/foreman");
-    expect(folderOf("/home/dan", "/home/dan")).toBe("~");
+    expect(folderOf("/home/user/projects/example", "/home/user")).toBe("~/projects/example");
+    expect(folderOf("/home/user", "/home/user")).toBe("~");
   });
 
   test("leaves a folder outside home as it is, and an unknown folder empty", () => {
-    expect(folderOf("/srv/app", "/home/dan")).toBe("/srv/app");
-    expect(folderOf(undefined, "/home/dan")).toBe("");
+    expect(folderOf("/srv/app", "/home/user")).toBe("/srv/app");
+    expect(folderOf(undefined, "/home/user")).toBe("");
   });
 });
 
