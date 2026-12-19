@@ -1,4 +1,4 @@
-// The popup that a right-click on the floor opens (`menu.js` makes its items).
+// The popup that a right-click on the floor or a pane header opens (`menu.js` and `pane.js` make its items).
 // It is another copy of this mod (`part: "menu"`), so it holds its own state:
 // the item armed to confirm, and the text input of a rename. A mod's text input
 // must be made in `init` or a handler, never in `render`.
