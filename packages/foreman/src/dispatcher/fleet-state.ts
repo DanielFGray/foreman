@@ -3,7 +3,8 @@ import type { AgentRole, WaitStep, Worker } from "../fleet.ts";
 import { authoredBy, reviewerNamed, reviewedBy, roleAtWork, submissionOf } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import { isResearch, type Item } from "../records.ts";
-import { isExit, type Charge, type Run } from "tasks";
+import { blockedOf } from "../run-step.ts";
+import { isNamed, type Charge, type Run } from "tasks";
 import { aggregate } from "../hc.ts";
 import { claimsAlreadyDone } from "./placement.ts";
 import type { Active, Owned } from "./model.ts";
@@ -224,6 +225,9 @@ export const landedColumn = (
  * report in the task log rather than commits. Both are claims, not verdicts:
  * the reviewer confirms the already-done one against the trunk and the research
  * one against its evidence, and an ordinary rejection sends a false one back.
+ *
+ * An author that named a blocked ending hands nothing on, so its empty branch
+ * is no failure: its handoff parks the task (`held` in `run-step.ts`).
  */
 export const reviewable = (
   reviewing: ReadonlyArray<Active>,
@@ -235,7 +239,10 @@ export const reviewable = (
 } => {
   const authored = reviewing.filter(({ task }) => hasPipelineAuthor(task));
   const readable = ({ task }: Active) =>
-    committed.has(task.id) || claimsAlreadyDone(pipelines, task) || isResearch(task);
+    committed.has(task.id) ||
+    claimsAlreadyDone(pipelines, task) ||
+    isResearch(task) ||
+    blockedOf(task, "author") !== undefined;
   return {
     review: authored.filter(readable),
     unbacked: authored.filter((active) => !readable(active)),
@@ -377,7 +384,7 @@ export const waitStepOf = (
 const runOf = (task: Pick<Item, "runs">, role: AgentRole): "none" | "open" | "over" => {
   const run = task.runs.findLast((candidate) => candidate.role === role);
   if (run === undefined) return "none";
-  return !run.open || Option.exists(run.ending, isExit) ? "over" : "open";
+  return !run.open || Option.exists(run.ending, isNamed) ? "over" : "open";
 };
 
 /**

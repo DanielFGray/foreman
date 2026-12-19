@@ -252,9 +252,15 @@ export const makeWorld = Effect.gen(function* () {
       // allowlist is applied afterwards, to the tasks store's answer rather than to the
       // question, so a blocker outside the fleet still holds its dependents.
       const ready = yield* records.ready(Option.none());
+      const readyIds = new Set(ready.map((task) => task.id));
+      // A parked open task the store holds back for an open blocker: it waits
+      // in the operator's column, and only `ready` may say its blocker closed.
+      const onBlocker = (yield* records.parkedOpen).filter(
+        (task) => reachable.has(task.project) && !readyIds.has(task.id),
+      );
       // A remote tracker can move a claim before the records transaction commits.
       // The park owns placement until a decision clears it.
-      const queue = [...ready, ...claims.filter((task) => task.parked !== undefined)];
+      const queue = [...ready, ...claims.filter((task) => task.parked !== undefined), ...onBlocker];
       // The queue ranks by the epics over its own tasks; a board groups the
       // claimed tasks by theirs too.
       const epics = yield* records.epicsOver([...queue, ...inFlight]);
@@ -408,6 +414,7 @@ export const makeWorld = Effect.gen(function* () {
         reviewing,
         epics,
         queue: tippedQueue,
+        onBlocker: new Set(onBlocker.map((task) => task.id)) as ReadonlySet<string>,
         queueEntries,
         epicChains,
         policy,

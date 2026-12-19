@@ -50,9 +50,11 @@ or log the open decision and stop.
 3. Name your exit, then stop. A reviewer may send you one mechanical defect: fix
    exactly that, commit, stop again.
 
-If you are stuck (the same approach failed three times, the task describes code that
-does not exist, or "done" is unclear), log what you tried and stop without naming an
-exit.
+If the work cannot go on whatever model tries (a decision only the operator can make,
+an unfinished prerequisite, a brief that contradicts the code, an environment that
+blocks the run), name the blocked exit the Exits section gives for it. If you are stuck
+otherwise (the same approach failed three times), log what you tried and stop without
+naming an exit.
 
 Work on nothing other
 than {{ task }}.

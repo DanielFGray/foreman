@@ -20,8 +20,9 @@ export type ProcessEnding = typeof ProcessEnding.Type;
 export const EXIT_NAME = /^[a-z-]+$/;
 
 /**
- * How a run ended: an exit the agent named, or a process ending. Both share
- * the same spelling; `isExit` tells them apart. The store accepts any exit
+ * How a run ended: an exit the agent named, a blocked ending it named, or a
+ * process ending. All share the same spelling; `isExit`, `blockedReasonOf`
+ * and `isNamed` tell them apart. The store accepts any exit
  * name for an agent run, because only foreman knows the block the run was at
  * and which exits it declares.
  */
@@ -30,6 +31,34 @@ export const Ending = S.String.check(
 );
 export type Ending = typeof Ending.Type;
 
-/** Whether `ending` names an exit, rather than how a process stopped. */
-export const isExit = (ending: Ending): boolean =>
+/**
+ * Why an agent says its task cannot go on, whatever model tries:
+ * `decision` (only the operator can decide something it needs),
+ * `prerequisite` (another task must finish first), `stale-brief` (the brief
+ * contradicts the code) and `environment` (the machine or its tools block
+ * the run).
+ */
+export const BLOCKED_REASONS = ["decision", "prerequisite", "stale-brief", "environment"] as const;
+export type BlockedReason = (typeof BLOCKED_REASONS)[number];
+
+/**
+ * The endings an agent names to say its task is blocked, one per reason:
+ * `blocked-decision` and the rest. Every agent block has them, and no drawing
+ * declares them: a blocked run routes nowhere, it holds the task at its block.
+ * The reason is the ending itself, so the run keeps it whatever the drawing
+ * later becomes.
+ */
+export const BLOCKED_ENDINGS = BLOCKED_REASONS.map((reason) => `blocked-${reason}` as const);
+export type BlockedEnding = (typeof BLOCKED_ENDINGS)[number];
+
+/** The reason a blocked ending names, or nothing for any other ending. */
+export const blockedReasonOf = (ending: Ending): BlockedReason | undefined =>
+  BLOCKED_REASONS.find((reason) => ending === `blocked-${reason}`);
+
+/** Whether the agent named `ending` itself: an exit or a blocked ending, not a process ending. */
+export const isNamed = (ending: Ending): boolean =>
   !(PROCESS_ENDINGS as ReadonlyArray<string>).includes(ending);
+
+/** Whether `ending` names an exit the drawing routes: named by the agent, and not blocked. */
+export const isExit = (ending: Ending): boolean =>
+  isNamed(ending) && blockedReasonOf(ending) === undefined;

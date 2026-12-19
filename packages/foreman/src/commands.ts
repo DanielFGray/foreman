@@ -635,7 +635,9 @@ const correct = Command.make("correct", { id, text }, (args) =>
 );
 
 const exitName = Argument.String("exit").pipe(
-  Argument.withDescription("The exit to name, one the block of the task's open run declares"),
+  Argument.withDescription(
+    "The exit to name: one the block of the task's open run declares, or blocked-<reason> (decision, prerequisite, stale-brief, environment)",
+  ),
 );
 
 const exitNotes = Argument.String("notes").pipe(
@@ -668,6 +670,11 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
         detail: `${named.block} declares no exit ${args.name}; its exits are ${named.declared.join(", ")}`,
       });
     }
+    if (named._tag === "NoBlocker") {
+      return yield* new Refused({
+        detail: `no open task blocks ${args.id}, so ${args.name} would leave it ready at once. ${named.reason === "decision" ? `File the question first (foreman add "<question>" -p ${named.project} -l question), then run foreman blocks <question id> ${args.id}` : `Run foreman blocks <prerequisite id> ${args.id} first`}`,
+      });
+    }
     if (named._tag === "Conflicts") {
       return yield* new Refused({
         detail: `${args.id}'s branch no longer merges into its target: merging conflicts in ${named.paths.join(", ")}. Merge the target in, resolve those paths and commit before you name ${args.name}`,
@@ -679,7 +686,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
   }),
 ).pipe(
   Command.withDescription(
-    "End your run by naming one of the exits your block declares; a second exit in the same run replaces the first",
+    "End your run by naming one of the exits your block declares, or a blocked-<reason>; a second exit in the same run replaces the first",
   ),
 );
 

@@ -549,6 +549,35 @@ describe("the instructions foreman ships for agent blocks", () => {
     });
   }
 
+  it.live(
+    "every agent block's prompt offers the four blocked exits, which no drawing declares",
+    () =>
+      Effect.gen(function* () {
+        for (const role of ["author", "review"] as const) {
+          const prompt = yield* run((prompts) =>
+            prompts.agent(blockOf(role), {
+              task:
+                role === "author"
+                  ? ready
+                  : { ...item, runs: [authorRun("cheap", { open: false, ending: "done" })] },
+              worktree: "/tmp/worktree",
+              repository: "/tmp/repository",
+              workspace: "worktree",
+              base: "abc1234",
+              trunk: "develop",
+              pipeline: EXAMPLE_PIPELINES.worktree,
+            }),
+          );
+          const id = role === "author" ? ready.id : item.id;
+          for (const reason of ["decision", "prerequisite", "stale-brief", "environment"]) {
+            expect(prompt).toContain(`\`foreman exit ${id} blocked-${reason} -\``);
+          }
+          expect(prompt).toContain(`\`foreman blocks <question id> ${id}\``);
+          expect(prompt).toContain("It charges no failure and counts no attempt.");
+        }
+      }),
+  );
+
   it.live("the claim guidance follows the declared claim, under the name it is drawn with", () =>
     Effect.gen(function* () {
       const pipeline = pipelineOf(
