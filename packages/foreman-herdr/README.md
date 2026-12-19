@@ -108,6 +108,25 @@ together.
    herdr-app do pane.split '{"direction":"right","mod":"foreman"}'
    ```
 
+## Tab row (`part: "tabs"`)
+
+The `factory` mod renders a tab row for the active space's `SpaceInfo.tabs`
+when given `"props": { "part": "tabs" }`. Add it as a block in
+`~/.config/herdr-app/layouts/foreman-left.json` above `factory-split`:
+
+```json
+{
+  "id": "tabs",
+  "type": "block",
+  "size": { "px": 34 },
+  "window_drag": true,
+  "content": { "mod": "factory", "props": { "part": "tabs" } }
+}
+```
+
+Panel toggles, fleet state, plan usage and window buttons stay in the
+`factory-bar` (`part: "bar"`) block.
+
 ## Props
 
 Both are optional:

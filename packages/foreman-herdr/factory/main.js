@@ -97,6 +97,7 @@ import { readAsk, sendAnswer, stillShown } from "./question-send.js";
 import { questionCard } from "./question-view.js";
 import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
+import { initTabs, tabsView } from "./tabs-view.js";
 import { answersNeedsYou, NEEDS_YOU_ASKED } from "./chrome.js";
 import { usagePanel } from "./usage-bar.js";
 import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
@@ -144,6 +145,7 @@ export default class Factory extends View {
     // (`chrome-bar.js`) are this mod too.
     this.part = props()?.part ?? "floor";
     if (this.part === "bar") return initBar(this, cx);
+    if (this.part === "tabs") return initTabs(this);
     if (this.part === "window") return;
     if (this.part === "menu") return initMenu(this, cx);
     if (this.part === "say") return initSay(this, cx);
@@ -915,6 +917,7 @@ export default class Factory extends View {
     if (this.part === "say") return sayView(t, this);
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
+    if (this.part === "tabs") return tabsView(t, this);
     if (this.part === "pipeline") return resizable(t, this, "pipeline", pipelineView(t, this));
     if (this.part === "tasks") return resizable(t, this, "tasks", tasksView(t, this));
     if (this.part === "usage") return usagePanel(t);

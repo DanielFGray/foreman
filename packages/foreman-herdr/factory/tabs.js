@@ -1,0 +1,105 @@
+// Pure rules for the tab row (`part: "tabs"`, `tabs-view.js`).
+//
+// `tabLabel` and `hiddenTabs` are adapted from herdr-app's `sheet-tabs` mod
+// (Apache License 2.0: http://www.apache.org/licenses/LICENSE-2.0).
+
+// Drops a leading status glyph while keeping a leading bracket or quote, and
+// strips the `[ ! ] ` / `[ . ] ` prefix.
+const cleanTitle = (s) =>
+  (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+
+// The pane that speaks for `tab`: the first agent pane in it, else its first
+// pane, else null.
+export const tabLead = (tab, panes) =>
+  panes.find((pane) => pane.tab === tab.id && pane.program?.agent) ??
+  panes.find((pane) => pane.tab === tab.id) ??
+  null;
+
+// A tab herdr named (unnamed, or after its program) follows its agent's live
+// title; a name the operator gave stays.
+export const tabLabel = (tab, lead) => {
+  const prog = lead?.program?.name;
+  const base = tab.named ? tab.name : (prog ?? "Terminal");
+  if (!lead?.program?.agent) return base;
+  const live = cleanTitle(lead.title);
+  // cleanTitle would strip a path's leading ~ or /, so test with only the status glyph gone.
+  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  const telling =
+    live &&
+    live !== lead.terminal &&
+    live !== prog &&
+    !path &&
+    !live.includes("@") &&
+    live.toLowerCase() !== lead.program.key;
+  return (tab.name === prog || !tab.named) && telling ? live : base;
+};
+
+// The right-click menu of a tab, as items for `menu-view.js`.
+export const tabMenu = (tab, spaceId, name) => [
+  {
+    id: "rename",
+    label: "rename",
+    act: { do: "rename", command: "tab.rename", args: { id: tab.id }, current: name },
+  },
+  {
+    id: "new",
+    label: "new tab",
+    act: { do: "run", command: "tab.new", args: spaceId ? { space: spaceId } : {} },
+  },
+  {
+    id: "close",
+    label: "close",
+    confirm: `close ${name}?`,
+    act: { do: "run", command: "tab.close", args: { id: tab.id } },
+  },
+];
+
+// Tabs at least partly scrolled out of view on each side, nearest first.
+// Returns empty lists when the viewport has no width yet or any tab has not
+// been measured.
+export const hiddenTabs = (tabs, widths, offsetX, viewWidth) => {
+  const left = [];
+  const right = [];
+  if (viewWidth <= 0) return { left, right };
+  let x = 0;
+  for (const tab of tabs) {
+    const w = widths.get(tab.id);
+    if (w === undefined) return null;
+    if (x < offsetX - 1) left.unshift(tab.id);
+    else if (x + w > offsetX + viewWidth + 1) right.push(tab.id);
+    x += w;
+  }
+  return { left, right };
+};
+
+// Overflow popup items for `menu-view.js`, selecting the picked tab.
+export const overflowMenu = (ids, tabs, panes) =>
+  ids.flatMap((id) => {
+    const tab = tabs.find((one) => one.id === id);
+    if (!tab) return [];
+    const name = tabLabel(tab, tabLead(tab, panes));
+    return [
+      {
+        id: `select-${tab.id}`,
+        label: tab.zoomed ? `${name} Z` : name,
+        act: { do: "run", command: "tab.select", args: { id: tab.id } },
+      },
+    ];
+  });
+
+// The 1-based target index for `tab.move` when dragging `fromId` onto `toId`,
+// or null when there is nothing to move.
+export const moveIndex = (tabs, fromId, toId) => {
+  if (!fromId || !toId || fromId === toId) return null;
+  const from = tabs.findIndex((tab) => tab.id === fromId);
+  const to = tabs.findIndex((tab) => tab.id === toId);
+  if (from === -1 || to === -1) return null;
+  return to + 1;
+};
+
+// Mouse-wheel direction to tab navigation command.
+export const wheelAction = (deltaY) => {
+  if (deltaY >= 1) return "tab.prev";
+  if (deltaY <= -1) return "tab.next";
+  return null;
+};
