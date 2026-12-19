@@ -204,9 +204,11 @@ drops the held update, because the edit's own result carries every edit serve
 has applied, the other windows' included. On Escape the front end applies the
 held update. A release that changes nothing counts as Escape.
 
-Two pure functions hold the rules: one finds the target from the pointer, the
-edge rectangles and the layout; one applies an edit to a layout. Both take no
-nodes, so tests check every target and move without a window.
+In this design, two pure functions hold the rules: one finds the drop target
+from the pointer, the edge rectangles and the layout, and one applies an edit
+to a layout. Today only `applyPanelEdit` (`packages/foreman/src/panel-layout.ts`)
+is implemented and tested; the pointer-target function is proposed for the
+client drag implementation.
 
 ### Move to
 
@@ -309,16 +311,16 @@ operator's windows, not to a plugin.
 With no `foreman serve` running, a client applies each edit itself and keeps the
 result until foreman's layout arrives.
 
-### The fixture
+### Current coverage
 
-The canonical decode and the apply rule are checked by one file,
-`packages/foreman/tests/fixtures/panel-layout.json`, read by
-`panel-layout.test.ts`:
-
-- `decode`: a layout as written, and the canonical layout it must become
-  (duplicate keys, empty groups, a stale `home`).
-- `apply`: a layout, one edit, and the layout after it (each target kind, a
-  vanished neighbour, `reset`, `home` written and cleared).
+`packages/foreman/src/panel-layout.ts` currently implements `PanelLayout` and
+`applyPanelEdit` for `left`/`right` docked edges, edge `size`, `floating`
+rectangles and `Reset`, tested against
+`packages/foreman/tests/fixtures/panel-layout.json` in
+`packages/foreman/src/panel-layout.test.ts` (canonical decode of duplicate keys
+and empty groups/edges, plus `Dock`, `Float`, `EdgeSize` and `Reset` edits).
+`top`/`bottom` edges, `tab`, `share`, `shown`, `floor` and `home` are proposed
+additions in this record and are not in the schema or fixture yet.
 
 ## The free rect and camera focus
 
@@ -464,7 +466,10 @@ The rest:
    uses the new rect.
 7. **A closed floor panel releases its floor space**, and a reopened one stands
    at its saved point.
-8. **Layout edits are per key**, with the guard and the fixture above.
+8. **Layout edits are per key.** `PanelLayout` and `applyPanelEdit` cover
+   `left`/`right` docking, `floating`, edge `size` and `Reset` today; the
+   in-flight drag guard and the remaining edit kinds (`tab`, `share`, `shown`,
+   `floor`, `home`) are proposed for the client implementation.
 
 ## Sources
 
