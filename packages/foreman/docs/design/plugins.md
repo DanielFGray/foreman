@@ -2,20 +2,19 @@
 
 Status: decided with the operator on 2026-12-09. The plugin host
 (`packages/foreman-plugins`) runs the tracer: the host core, the WireHost, the
-server, `needs-you`, and the live authoring loop below. Mods, settings and
+server, `needs-you`, and the live authoring loop below. Settings and
 placement beyond the HUD are not built. The work is filed under the canvas
 epic.
 
 ## Goal
 
-foreman has three front ends: the Godot canvas
-(`packages/foreman-canvas`), a herdr-app layout (`packages/foreman-herdr`,
-which grows from the herdr mods), and the web Factory page
+foreman has two front ends: a herdr-app layout (`packages/foreman-herdr`,
+which grows from the herdr mods) and the web Factory page
 (`packages/foreman-ui`, served by the UI server). Each has a small core. Every
-other feature is a plugin, written once and drawn by all three. A user, or an agent in one of the
+other feature is a plugin, written once and drawn by both. A user, or an agent in one of the
 front end's own terminals, writes a plugin, and it appears while they work.
 
-- **One vocabulary, three renderers.** A tag lands in every renderer or in
+- **One vocabulary, two renderers.** A tag lands in every renderer or in
   none, and a test compares each renderer's tags with the vocabulary. The web
   renderer (`packages/foreman-ui/src/plugin/web-renderer.ts`) turns each tag
   into DOM. Its `terminal` is an xterm.js card fed by the UI server's `/term`
@@ -43,12 +42,11 @@ front end's own terminals, writes a plugin, and it appears while they work.
   `hud.bottom` dock on that edge of the herdr window; `hud.float` and `hud.overlay`
   are herdr overlays.
 - **The floor becomes a view.** Its tags name things (region, block, token,
-  belt, card), and the shared TypeScript view computes their positions. The
-  canvas draws them in perspective; herdr draws them flat, beside the
-  terminals, in place of its sidebar. The web page draws them flat too, from
+  belt, card), and the shared TypeScript view computes their positions. Herdr
+  draws them flat, beside the terminals, in place of its sidebar. The web page
+  draws them flat too, from
   `projectFloor` in `packages/foreman/src/floor-view.ts`. Until herdr takes the
-  shared view, herdr keeps its factory mod, and the canvas floor stays core
-  GDScript.
+  shared view, herdr keeps its factory mod.
 
 The design takes its plugin ideas from amux (a terminal multiplexer that
 foreman's author built before hc), and its rendering from `effect/ui`.
@@ -64,22 +62,18 @@ Terms, each defined once:
   (`provide`).
 - **Plugin host**: the Bun process that runs plugins. It is a client of
   `foreman serve` and a server for canvas clients.
-- **Mod**: a trusted GDScript scene or script that the canvas loads. A mod
-  draws one Mount natively (see below). Mods are the Godot half of a plugin.
 - **View**: an `effect/ui` component that a plugin shows on the canvas.
 - **Vocabulary**: the closed set of element tags and props that a view may
   use. The canvas draws every tag in it.
 - **WireHost**: the `effect/ui` `Host` that the plugin host gives to each view.
   It sends node operations to a canvas client in place of drawing them.
-- **Mount**: `effect/ui`'s name for work that an element starts with its
-  node. Here a Mount names native drawing that a mod may supply.
 - **Slot**: a place on the canvas where a view's root goes.
 - **Generation**: one loaded instance of a plugin. A reload makes a new one.
 
 ## Processes and wires
 
 ```
- canvas (Godot) ──ws 1: UI contract──▶ foreman serve (dispatcher, UI server)
+ front end ──ws 1: UI contract──▶ foreman serve (dispatcher, UI server)
       │                                     ▲
       └──ws 2: plugin contract──▶ plugin host ┘ (a client of serve's contract)
 ```
@@ -90,8 +84,8 @@ Terms, each defined once:
   every process in the unit's group when it does, so a child of serve cannot
   outlive the restart. Plugin state must not reset that often. The plugin
   host reconnects to serve when serve comes back.
-- The canvas opens a second Effect RPC WebSocket straight to the plugin host,
-  with the same JSON framing as `src/ui_client.gd`. serve does not forward
+- The front end opens a second Effect RPC WebSocket straight to the plugin host,
+  with the same JSON framing as the UI server (`src/ui-serialization.ts`). serve does not forward
   plugin traffic.
 - A plugin that hangs or crashes cannot stall the dispatcher, because they do
   not share a process.
@@ -204,8 +198,8 @@ own vocabulary, Host and Commands, under one component model with `Html`.
   `flow` (a row that wraps to the width the canvas gives it), `text`, `button`, `input`, `textarea`, `select`, `list`, `panel`, `terminal` (an hc terminal's
   card), `shapes` (a drawing of rectangles, lines and text), `key` (a key binding), `badge` (a figure on a terminal card), and the HUD's widgets: `meter` (a filled track with a label and a figure), `chip` (a framed word), `dot` (a status dot) and `line` (one list row: mark, lead, word, subject cut with an ellipsis, detail, figure). A widget's look is the canvas's: a plugin names its parts and colour roles, never sizes or colours, so no plugin draws one with `shapes`. It is declared with `View.Vocabulary` and `Component.withElements`,
   as `@effect/ui-opentui` declares OpenTUI's. Its layout rules are simple
-  enough for Godot Containers and for herdr's gpui elements. The tree holds
-  no Godot or herdr types, so both front ends draw the same vocabulary.
+  enough for herdr's gpui elements. The tree holds
+  no herdr types, so both front ends draw the same vocabulary.
   - **A `text` may name a colour role** (`role`), and the canvas colours it
     with it: the theme's roles, so a card's figure wears the colour of the
     state it stands for. A role the theme lacks leaves the text as it was, so
@@ -218,7 +212,7 @@ own vocabulary, Host and Commands, under one component model with `Html`.
   copy of the node tree, with an id for each node. It queues one operation per
   call (create, set text, set prop, insert before, remove) and sends the queue
   as one patch on `commit`. The `effect/ui` renderer computes the diff; the
-  canvas only applies patches to Godot nodes.
+  front end only applies patches to its own nodes.
 - **Props are data.** The vocabulary gives each prop a Schema, and the
   WireHost encodes props with it. A prop that cannot be encoded is a defect
   at the call site.
@@ -242,20 +236,6 @@ payload)`. The WireHost finds the handler and calls `dispatch`. An event for
 The patch, event and Command Schemas are part of the plugin contract.
 `tools/contract.ts` writes them to `contract/*.schema.json` beside the UI
 contract, and the canvas decodes against them.
-
-## Native drawing: a Mount and its fallback
-
-An element may carry a Mount, for example `foreman.Belt`, together with plain
-children as its fallback. The WireHost's `runsMounts` function sends the
-Mount's `name` and its `args` (encoded with the tag's `props` Schemas) to the
-client. A canvas with a mod for that name draws it natively and hides the
-fallback. A canvas without one, or the herdr renderer, draws the fallback.
-A native drawing reports back through the Mount's `send`, so a 3D object can
-emit events.
-
-A mod can replace only an element whose author put a Mount on it. On the TS
-side, an `effect/ui` Feature already lets a Layer swap a component. Mount
-names are namespaced by plugin (`plugin.Name`), so they do not collide.
 
 ## Placement
 
@@ -373,12 +353,11 @@ contract.
 The `key` element binds a chord (`ctrl+k`, `escape`; modifiers in the order
 `ctrl`, `alt`, `shift`, `meta`, then one key, matched exactly) and sends
 `press`. It draws nothing, and the binding lives as long as the element does.
-A view that shows only `key` elements leaves nothing on screen. The canvas
-adds each chord to its keymap (`packages/foreman-canvas/src/keymap.gd`) as an
-action named `plugin:<plugin/view>:<chord>`, so the operator rebinds it in
-`keys.json` like any canvas key, including to a prefixed key
-(`<prefix> k`). A plugin's action is tried before the canvas's own, so it
-shadows a canvas key of the same chord. A bare binding fires only while no card
+A view that shows only `key` elements leaves nothing on screen. The front end
+adds each chord to its keymap as an action named `plugin:<plugin/view>:<chord>`,
+so the operator can rebind it like any other key, including to a prefixed key
+(`<prefix> k`). A plugin's action is tried before the front end's own, so it
+shadows a key of the same chord. A bare binding fires only while no card
 types (a card that has the keyboard gets every bare key); a prefixed one fires
 while a card types too. While an input of the same view has the keyboard, the view's
 bindings still fire for a key that types no character (Escape), or that holds
@@ -409,11 +388,11 @@ grade it stay in TypeScript and the canvas only draws the answer.
 
 ### Rules shared with the herdr floor
 
-A mod cannot load TypeScript or foreman's modules, so a rule that both the
+A rule that both the
 herdr floor and a plugin need (`power.js`'s thresholds and sizes, `chart.js`'s
 scales and folds) stays in the floor's folder as plain JavaScript with its
 tests, and the plugin imports it through `foreman-herdr/power-rules` and
-`foreman-herdr/chart-rules`. The canvas holds no copy.
+`foreman-herdr/chart-rules`. No other front end holds a copy.
 
 ### Input focus
 
@@ -485,25 +464,13 @@ plugin's names start with its id.
   value. Plugins declare theirs as a revertible contribution, so unloading a
   plugin removes its rows. The host writes only changed values, to
   `$XDG_CONFIG_HOME/foreman/options.json`.
-- **The canvas's own settings** (terminal font face, reading size) must work
-  with no plugin host running. So the canvas keeps their values itself,
-  declares them to the host when it connects, and applies an edit that comes
-  back as a `SetOption` Command. While it is connected, they are rows like any
-  other.
 - **The settings panel** is a plugin, like weechat's fset: one filterable list
   of every setting, core and plugin, edited in place.
 
-## Mods
-
-Mods are trusted GDScript scenes and scripts in
-`$XDG_CONFIG_HOME/foreman/canvas-mods/`. Each mod claims one or more Mount
-names. The canvas loads mods at start and loads a mod again when its file
-changes.
-
 ## Live authoring
 
-An agent in a canvas terminal writes a plugin, and the operator sees it at
-once:
+An agent in a terminal of a front end writes a plugin, and the operator sees
+it at once:
 
 - The plugin host watches a development folder,
   `$XDG_CONFIG_HOME/foreman/plugins/`, and reloads a plugin when its files
@@ -514,10 +481,8 @@ once:
   load.
 - `foreman plugins --skill` prints a skill that tells agents how to write a
   plugin and a view (`src/plugins-skill.md`, shipped like `foreman --skill`).
-  It says plainly that mods are not built.
 - A plugin worth keeping lands through the normal foreman pipeline (review,
-  verify) into `packages/foreman-plugins/plugins/<name>/`, with its TS and
-  GDScript together. Configuration names the plugins to load; a host with no
+  verify) into `packages/foreman-plugins/plugins/<name>/`. Configuration names the plugins to load; a host with no
   configuration loads the default HUD set.
 
 ### The reload
@@ -606,17 +571,16 @@ and flies: `PanToTask` for a task alert, `PanTo` for a line alert,
 `FocusTerminal` for a terminal. The canvas keeps the marks on cards and projects, hiding a settled
 card and the J key, because the vocabulary has no element that draws on a card.
 Both sides read "needs the operator" from the same two hc fields; a
-change to that rule changes `attention.ts` and `attention.gd`.
+change to that rule changes `attention.ts`.
 
 ## What stays in the canvas core
 
-Camera, input routing, the patch applier, the slot containers, and the mod
-loader. The terminal cards and their level of detail, the production line,
+Camera, input routing, the patch applier, the slot containers. The terminal cards and their level of detail, the production line,
 CRT, the top bar, alerts, tooltips, the palette and minimap, the models board,
 doctor checks, the tasks window, the pipeline editor and the history glance
 are plugins. The palette (`plugins/palette`, Ctrl+K) and the minimap
 (`plugins/minimap`) are built, on the key, drawing, floor and camera pieces above. Features that the core has today move out one task at a time,
-the production line first: a plugin reads `Pipeline`, and a mod draws the
+the production line first: a plugin reads `Pipeline` and draws the
 line.
 
 The `power` plugin (`plugins/power`) is the floor's RAM view: a machine meter
@@ -641,7 +605,7 @@ amux's `ARCHITECTURE.md` planned three things this design does not use:
 - A hand-made plain-data widget tree with its own diff. `effect/ui` with a
   WireHost replaces it.
 - A component-kind broker, where clients report the kinds they draw and the
-  daemon expands the rest. A Mount with a fallback replaces it.
+  daemon expands the rest. 
 - Downloading a plugin's UI code into each client. Only patches cross the
   wire.
 

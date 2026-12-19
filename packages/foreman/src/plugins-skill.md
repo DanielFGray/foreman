@@ -188,12 +188,6 @@ const Hello = component({
 - Read `plugins/needs-you/index.ts` in the foreman-plugins package for a view
   fed by a service.
 
-## Mods are not built yet
-
-A mod (a GDScript scene that draws a Mount natively) is in the design
-(`docs/design/plugins.md`), but the canvas has no mod loader and the vocabulary
-has no Mount element. Do not write one. Say so if asked.
-
 ## Keeping a plugin
 
 A plugin worth keeping goes through the normal pipeline into

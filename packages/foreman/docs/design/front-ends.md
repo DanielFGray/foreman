@@ -9,9 +9,9 @@ server's WebSocket; the Foreman pane (`packages/foreman-herdr/foreman/`), descri
 status page (`packages/foreman-ui`) for a browser away from herdr-app. The UI
 server, the contract and the status page are in `docs/web-ui.md`.
 
-The canvas is moving to a tiny core with its features as plugins:
+The canvas keeps a tiny core, with its features as plugins:
 `packages/foreman/docs/design/plugins.md`. A new canvas feature is a plugin,
-not core GDScript.
+not core renderer code.
 HUD panels (docking, tabs, floats, floor panels, the free rect):
 `packages/foreman/docs/design/panels.md`.
 `foreman plugins --skill` prints `src/plugins-skill.md`, the plugin-authoring

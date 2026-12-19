@@ -36,11 +36,10 @@ pipelines through the CLI, as before.
 
 - **The status page is React 19.** It has one view and no router: the
   server sends it at every path that names no file.
-- **The factory floor speaks the wire format by hand.** A mod cannot load
+- **The factory floor speaks the wire format by hand.** A herdr mod cannot load
   foreman's modules, so `packages/foreman-herdr/factory/rpc.js` writes Effect RPC's JSON
   messages itself: `Request`, an `Ack` per `Chunk`, and the `Exit` that ends a
-  call or a stream. The Godot canvas (`packages/foreman-canvas`) sends the
-  same messages from `src/ui_client.gd`.
+  call or a stream.
 - **Every string the server sends is one any client can hold.** The JSON is
   I-JSON (RFC 7493) with no U+0000: a lone UTF-16 surrogate or a NUL goes out
   as U+FFFD (`src/ui-serialization.ts`). A strict parser refuses a whole
@@ -84,8 +83,8 @@ The procedures are of two kinds:
   - `FloorLayout`: where the operator placed each project's card on the floor
     (`src/floor-layout.ts`), read from `floor-layout.json` beside the config file
     (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorPlace { places }` call saves
-    the places one drop changed in one write. The same file holds the Godot
-    canvas's arrangement under `canvas`, apart from the floor's cards because the
+    the places one drop changed in one write. The same file holds the canvas's
+    arrangement under `canvas`, apart from the floor's cards because the
     two draw at other scales: a place per project (the origin of its box) and
     per terminal (its card's offset from its project's origin, keyed
     `address@created_ms`), and per project its strip: its terminals' columns,

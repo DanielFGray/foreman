@@ -9,9 +9,8 @@ built in.
 
 Every length in this record is one of three:
 
-- **Canvas unit**: the unit of a `Control`'s size and of `get_viewport_rect()`.
-  A device pixel is a canvas unit times `_screen_scale()` (`canvas.gd`), the
-  window's content scale. The record says "px" for a canvas unit; the HUD's
+- **Canvas unit**: the unit of a panel's size on the floor's window.
+  A device pixel is a canvas unit times the window's content scale. The record says "px" for a canvas unit; the HUD's
   numbers today (240, 400) are canvas units.
 - **Floor unit**: the unit of a position on the floor. A floor panel's control
   is built in floor units, so a floor panel's content is laid out in them, and
@@ -61,7 +60,7 @@ the operator says where it is.
 - **Panel key**: the name that identifies a panel across restarts:
   `<plugin id>/<view name>`. The view id (`<plugin>/<view>#<n>`) changes on
   every mount; the key does not. The keymap already names plugin actions this
-  way (`plugins.gd`, `key_actions`).
+  way.
 - **Free rect**: the screen rectangle that the top bar and the docked edges
   leave free. Floating panels do not reduce it.
 
@@ -88,8 +87,7 @@ default slot is `hud.right`, and the meter view stays in the bar. The two views
 share the plugin's one open state, as the tasks panel and its top-bar button do.
 
 A view that draws nothing (only `key` elements, or a closed panel's empty
-stack) shows no frame and takes no room. This is today's rule
-(`plugin_view.gd`, `_apply_ops`), and the layout keeps it: a group whose panels
+stack) shows no frame and takes no room. The layout keeps this rule: a group whose panels
 all draw nothing takes no room on its edge, and an edge with nothing shown
 takes no room in the window. The panel keeps its place in the layout, so it
 opens where it was.
@@ -150,8 +148,8 @@ two places of the same size would draw differently.
 An edge holds a stack of groups. Left and right stack top to bottom; top and
 bottom stack left to right. The top and bottom edges span the window's width,
 and the left and right edges stand between them, as the bottom strip and the
-side lists do today (`plugins.gd`, `slot_rects`). No two edges overlap, so the
-HUD test's overlap check (`tests/hud.gd`) stays true for docked panels.
+side lists do today. No two edges overlap, so the HUD test's overlap check
+stays true for docked panels.
 
 - **Edge size**: the edge's thickness, saved as a share of the window's width
   (a side) or height (top, bottom) and drawn in canvas units. The operator sets
@@ -193,18 +191,10 @@ The canvas computes every rectangle (each edge, each group in it, the free
 rect) in one pure function of the window, the top bar's height, the layout and
 which panels draw something. This grows today's `slot_rects`. Each group's
 rectangle holds the shown panel's frame; the other panels of the group are not
-in the tree. A group of two or more panels draws a Godot `TabBar` as its title
-bar. The dividers are grips like the edge grips (`plugins.gd`, `Grip`).
+in the tree. A group of two or more panels draws a tab bar as its title bar. The dividers
+are grips like the edge grips.
 
-Rejected: Godot's `SplitContainer` for a stack and `TabContainer` for a group.
-Both manage their children's visibility, and the canvas already sets a view's
-`visible` on every patch (a view that draws nothing hides). The prototype
-below shows the two fight: hiding a group in a `SplitContainer` resets the
-other dividers to an equal split, and showing a panel in a `TabContainer` makes
-it the shown tab. A closed panel is the common case (the ladder editor, the
-task graph, the task detail panel with no selection). A `SplitContainer` offset is also
-relative to a default split computed from minimum sizes and expand flags
-[Godot SplitContainer], so a share would need converting on each layout.
+
 
 ### Floating
 
@@ -216,7 +206,7 @@ in front, and that order is not saved: a restart shows the floats in layout
 order. A window resize clamps a float back inside the window, at a minimum size
 of 160 by 96 canvas units. Floats get a layer of their own; they no longer share the overlay
 slot's centring container with the modal overlays, as the task graph's float
-does today (`plugins.gd`, `_place_panel`).
+does today.
 
 A panel that floats takes, at first, the size it had where it was. The
 operator resizes it by its edges and corners. Content larger than the
@@ -266,24 +256,14 @@ for a divider drag, a grip drag and a float or floor resize; one flag covers
 them all (`_panel_drag`).
 
 One pure function finds the target from the pointer, the edge rectangles and
-the layout. One pure function applies an edit to a layout. Both are GDScript
-with no nodes, so the HUD tests check every target and move without a window.
+the layout. One pure function applies an edit to a layout. Both are pure
+functions with no nodes, so the tests check every target and move without a window.
 This is the deep part of the build: a small interface (`target at a point`,
 `apply an edit`, `rects for a window`) with the rules behind it.
 
-The apply rule exists twice, because two processes must apply an edit: the
-canvas applies it at once, so a release shows its result with no wait and
-offline, and serve applies it to the saved layout (see "Where the layout is
-saved"). Two languages cannot share one function, so they share one fixture
-file instead (see "One fixture for both languages").
 
-The drag uses pointer capture in the title bar, as the edge grips already do
-(`plugins.gd`, `Grip`). Rejected: Godot's control drag and drop
-(`_get_drag_data`, `_drop_data`). Two of the three targets (float and floor)
-are not controls, and the Control reference does not say what a release over
-no accepting control does [Godot Control]. The canvas would need an invisible
-drop control over the whole window during each drag, only to find the
-pointer's position.
+
+The drag uses pointer capture in the title bar, as the edge grips already do.
 
 ### Move to
 
@@ -301,7 +281,7 @@ The Move to button opens a menu on the panel:
 The menu offers the targets the build has so far; a slice that adds a target
 adds its entry.
 
-The menu is a Godot `PopupMenu`, which takes the arrow keys, Enter and Escape.
+The menu takes the arrow keys, Enter and Escape.
 For the keyboard, the **active panel** is the panel the operator last pressed,
 or the one whose control has keyboard focus; it shows a focus outline. Two
 canvas actions reach it: one opens the active panel's Move to menu, one makes
@@ -374,10 +354,7 @@ Rejected: sending the whole panel layout in each edit. It makes the last
 window to release win over every other window's edits since it last read the
 layout, and with the layout shared by every window, that loses edits.
 
-Rejected: serve as the only place that applies an edit, with the canvas waiting
-for the echo. A release would snap back for a round trip, and the canvas would
-have no layout offline. The cost accepted: the rule exists in TypeScript and in
-GDScript, and the fixture below keeps them equal.
+
 
 A key whose plugin is not loaded stays in the layout. A plugin that reloads,
 or a plugin host that restarts, then finds its panels where they were. The
@@ -407,27 +384,17 @@ With no foreman running, the canvas uses the defaults, applies each edit
 itself, and keeps the result until foreman's layout arrives, as for the floor
 places today.
 
-### One fixture for both languages
+### The fixture
 
-The apply rule and the canonical decode are written twice (TypeScript in
-serve, GDScript in the canvas), and the target rule once more in GDScript. One
-file, `packages/foreman-canvas/tests/fixtures/panel-layout.json`, holds the
-cases, and both suites read it, as `plugin-vocabulary.json` is read by both
-the HUD tests and `vocabulary-story.test.ts`:
+The canonical decode and the apply rule are checked by one file,
+`packages/foreman/tests/fixtures/panel-layout.json`, read by
+`panel-layout.test.ts`:
 
 - `decode`: a layout as written, and the canonical layout it must become
   (duplicate keys, empty groups, a stale `home`). Read by the TypeScript
-  suite on the Schema decode, and by the GDScript suite on the canvas's read
-  of the same value.
+  suite on the Schema decode.
 - `apply`: a layout, one edit, and the layout after it (each target kind, a
-  vanished neighbour, `reset`, `home` written and cleared). Read by both
-  suites.
-- `target`: a window, a layout, which panels draw something, a pointer and a
-  Shift state, and the target found, as the edit it would send. Only the
-  GDScript suite reads this part, because finding a target is geometry that
-  only the canvas does; the expected edit of each case is itself an `apply`
-  input, so a target and its effect stay tied to one file.
-
+  vanished neighbour, `reset`, `home` written and cleared).
 A rule changed in one language fails the other language's suite until the
 fixture is changed.
 
@@ -478,10 +445,8 @@ its frame and title bar, and it zooms with the camera.
   text is too small to read. It stands
   upright under the tilt, as project views do; only its position follows the
   tilted floor. Its control is built in floor units (see "Units").
-- **Input**: its controls take the mouse directly. Godot gives GUI input to
-  controls before the canvas's `_unhandled_input`, which pans and drags the
-  floor, and a control under a zoomed camera takes clicks at its drawn place
-  (prototype below).
+- **Input**: its controls take the mouse directly, before the floor's own pan
+  and drag.
 - **Pan and zoom**: it moves with the floor; nothing extra.
 - **Move**: drag its title bar. The pointer's motion is turned into floor units
   with `screen_to_world`. A drag that ends near a screen edge docks it, as
@@ -502,7 +467,7 @@ A floor panel takes floor space, and projects flow around it (the operator's
 answer). Two places in the floor code decide where a region may stand, and
 both count floor panels:
 
-- `FloorPlan.arrange` (`floor_plan.gd`) starts with its `taken` list empty,
+- `FloorPlan.arrange` starts with its `taken` list empty,
   then adds each pinned project, then each flowed one. It gets a new argument,
   the rectangles of the floor panels that draw something, and starts `taken`
   with them. A pinned project whose saved spot lies on a panel is moved off it
@@ -510,8 +475,8 @@ both count floor panels:
   flowed project skips it in `_first_free`. A panel is placed first, so it
   never moves for a project; the project's saved spot is not changed, only
   where it is drawn.
-- `_other_regions` (`canvas.gd`), the list a project drag or a card drag avoids
-  (`nearest_free`), adds the same rectangles, except the panel being dragged.
+- The list of regions that a project drag or a card drag avoids
+  (`nearest_free`) adds the same rectangles, except the panel being dragged.
   A panel's own drag and drop uses the same list with the project boxes, so
   a drag offers only free places.
 
@@ -672,30 +637,6 @@ the targets and moves it adds and extends the fixture. The before and after
 screenshots at 960x1080 and 1920x1080 that the panel-system task asks for are
 taken at its last slice.
 
-## Godot facts, proved
-
-A throwaway prototype on the installed Godot 4.7.2 (the canvas targets 4.7,
-`project.godot`) proved these facts. It is not kept.
-
-- One `VSplitContainer` with three children and `split_offsets = [200, 500]`
-  in a 900 px tall container gave the children 200, 288 and 388 px, with two
-  draggers (`get_drag_area_controls`). It splits any number of children.
-- Three expanding children split 292 px each at `split_offsets = [0, 0]`;
-  `[-100, 100]` gave 192, 492 and 192. So an offset is relative to the default
-  split, not a position.
-- Hiding the middle child left one dragger, gave the other two 444 px each and
-  read `split_offsets` as `[0]`: the operator's split was gone while the child
-  was hidden. Showing it again brought `[-100, 100]` back.
-- In a `TabContainer` of three, with the second tab shown, setting the first
-  child's `visible` from outside made the first tab the shown one. So a view
-  that hides and shows itself on each patch would switch the group's tab.
-- A child moved with `reparent` from one `TabContainer` to another becomes the
-  second container's tab, with its title.
-- A `Button` under a `Node2D` in a 800x600 viewport, seen through a
-  `Camera2D` at zoom 0.5, drew at half size (200x100 became 100x50) and took a
-  pushed click at its drawn place. So a floor panel zooms with the camera and
-  takes input with no routing by the canvas.
-
 ## Sources
 
 - [Tool windows] JetBrains, "Tool windows",
@@ -712,17 +653,6 @@ A throwaway prototype on the installed Godot 4.7.2 (the canvas targets 4.7,
   https://plugins.jetbrains.com/docs/intellij/tool-windows.html: `anchor`
   (left, right, bottom) and `secondary`; primary and secondary groups; content
   tabs.
-- [Godot SplitContainer] https://docs.godotengine.org/en/stable/classes/class_splitcontainer.html:
-  `split_offsets`, `drag_ended`, `clamp_split_offset`.
-- [Godot TabContainer] https://docs.godotengine.org/en/stable/classes/class_tabcontainer.html:
-  `drag_to_rearrange_enabled`, `tabs_rearrange_group`, `switch_on_drag_hover`.
-- [Godot Control] https://docs.godotengine.org/en/stable/classes/class_control.html:
-  `_get_drag_data`, `_can_drop_data`, `_drop_data`, `force_drag`.
-
-The Godot pages document 4.8; each fact this record uses from them was checked
-against 4.7.2 by the prototype or by the class list that 4.7.2 prints with
-`--doctool`.
-
 ## Decisions
 
 The operator answered two questions and asked for a council review. The
