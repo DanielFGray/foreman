@@ -63,6 +63,139 @@
     "minimum": -9007199254740991,
     "maximum": 9007199254740991
    },
+   "slotStalls": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "task": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "stall": {
+       "anyOf": [
+        {
+         "type": "object",
+         "properties": {
+          "_tag": {
+           "type": "string",
+           "enum": [
+            "working"
+           ]
+          }
+         },
+         "required": [
+          "_tag"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "_tag": {
+           "type": "string",
+           "enum": [
+            "no-power"
+           ]
+          },
+          "accounts": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "freeAt": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "_tag",
+          "accounts",
+          "freeAt"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "_tag": {
+           "type": "string",
+           "enum": [
+            "no-input"
+           ]
+          },
+          "waiting": {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          "why": {
+           "anyOf": [
+            {
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         },
+         "required": [
+          "_tag",
+          "waiting",
+          "why"
+         ],
+         "additionalProperties": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "_tag": {
+           "type": "string",
+           "enum": [
+            "output-full"
+           ]
+          },
+          "waitsOn": {
+           "type": "string",
+           "enum": [
+            "queue",
+            "author",
+            "review",
+            "proof",
+            "landing"
+           ]
+          }
+         },
+         "required": [
+          "_tag",
+          "waitsOn"
+         ],
+         "additionalProperties": true
+        }
+       ]
+      }
+     },
+     "required": [
+      "task",
+      "stall"
+     ],
+     "additionalProperties": true
+    }
+   },
    "running": {
     "type": "integer",
     "minimum": -9007199254740991,
@@ -864,10 +997,27 @@
              "enum": [
               "no-input"
              ]
+            },
+            "waiting": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            },
+            "why": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
             }
            },
            "required": [
-            "_tag"
+            "_tag",
+            "waiting",
+            "why"
            ],
            "additionalProperties": true
           },
@@ -883,8 +1033,11 @@
             "waitsOn": {
              "type": "string",
              "enum": [
+              "queue",
               "author",
-              "review"
+              "review",
+              "proof",
+              "landing"
              ]
             }
            },
@@ -954,10 +1107,27 @@
              "enum": [
               "no-input"
              ]
+            },
+            "waiting": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            },
+            "why": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
             }
            },
            "required": [
-            "_tag"
+            "_tag",
+            "waiting",
+            "why"
            ],
            "additionalProperties": true
           },
@@ -973,8 +1143,11 @@
             "waitsOn": {
              "type": "string",
              "enum": [
+              "queue",
               "author",
-              "review"
+              "review",
+              "proof",
+              "landing"
              ]
             }
            },
@@ -1044,10 +1217,27 @@
              "enum": [
               "no-input"
              ]
+            },
+            "waiting": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            },
+            "why": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
             }
            },
            "required": [
-            "_tag"
+            "_tag",
+            "waiting",
+            "why"
            ],
            "additionalProperties": true
           },
@@ -1063,8 +1253,231 @@
             "waitsOn": {
              "type": "string",
              "enum": [
+              "queue",
               "author",
-              "review"
+              "review",
+              "proof",
+              "landing"
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "waitsOn"
+           ],
+           "additionalProperties": true
+          }
+         ]
+        },
+        "proof": {
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "working"
+             ]
+            }
+           },
+           "required": [
+            "_tag"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "no-power"
+             ]
+            },
+            "accounts": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "freeAt": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "accounts",
+            "freeAt"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "no-input"
+             ]
+            },
+            "waiting": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            },
+            "why": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "waiting",
+            "why"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "output-full"
+             ]
+            },
+            "waitsOn": {
+             "type": "string",
+             "enum": [
+              "queue",
+              "author",
+              "review",
+              "proof",
+              "landing"
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "waitsOn"
+           ],
+           "additionalProperties": true
+          }
+         ]
+        },
+        "landing": {
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "working"
+             ]
+            }
+           },
+           "required": [
+            "_tag"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "no-power"
+             ]
+            },
+            "accounts": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "freeAt": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "accounts",
+            "freeAt"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "no-input"
+             ]
+            },
+            "waiting": {
+             "type": "integer",
+             "minimum": -9007199254740991,
+             "maximum": 9007199254740991
+            },
+            "why": {
+             "anyOf": [
+              {
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ]
+            }
+           },
+           "required": [
+            "_tag",
+            "waiting",
+            "why"
+           ],
+           "additionalProperties": true
+          },
+          {
+           "type": "object",
+           "properties": {
+            "_tag": {
+             "type": "string",
+             "enum": [
+              "output-full"
+             ]
+            },
+            "waitsOn": {
+             "type": "string",
+             "enum": [
+              "queue",
+              "author",
+              "review",
+              "proof",
+              "landing"
              ]
             }
            },
@@ -1080,7 +1493,9 @@
        "required": [
         "queue",
         "author",
-        "review"
+        "review",
+        "proof",
+        "landing"
        ],
        "additionalProperties": true
       }
@@ -1431,6 +1846,7 @@
    "dispatcher",
    "paused",
    "slots",
+   "slotStalls",
    "running",
    "availableMemory",
    "power",

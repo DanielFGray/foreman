@@ -10,6 +10,9 @@ import type { FactoryToken, FactoryView } from "foreman/factory-view";
 import drawing from "../tests/fixtures/floor-drawing.json" with { type: "json" };
 import { factory as hudFactory } from "./hud-fixture.ts";
 
+/** A stage with nothing to take, as a quiet floor shows every stage. */
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;
+
 export const FLOOR_PROJECTS = [
   "atlas",
   "beacon",
@@ -155,4 +158,3 @@ export const floorShotFixture = {
   hovered: "cartograph",
 };
 
-const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

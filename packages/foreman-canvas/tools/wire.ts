@@ -29,6 +29,9 @@ const rpcJs = new URL("../../foreman-herdr/factory/rpc.js", import.meta.url).pat
 
 // --- the values the server sends -------------------------------------------
 
+/** A stage with nothing to take, as a quiet floor shows every stage. */
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;
+
 const token = (key: string, project: string) => ({
   key,
   label: `task ${key}`,
@@ -236,4 +239,3 @@ try {
 }
 process.exit(failed ? 1 : 0);
 
-const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

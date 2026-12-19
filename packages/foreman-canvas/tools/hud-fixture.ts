@@ -14,6 +14,9 @@ import type { FleetEvent } from "foreman/fleet-events";
 import { DEFAULT_POLICY, type Policy } from "foreman/policy";
 import type { Item as WaitingTerminal } from "../../foreman-plugins/plugins/agent-attention/attention.ts";
 
+/** A stage with nothing to take, as a quiet floor shows every stage. */
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;
+
 const GB = 1024 ** 3;
 
 /** The projects on the floor, in the order the reading lists them. */
@@ -346,4 +349,3 @@ export const waiting = (now: number): ReadonlyArray<WaitingTerminal> => [
   },
 ];
 
-const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;
