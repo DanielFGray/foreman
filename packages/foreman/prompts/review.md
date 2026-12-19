@@ -62,9 +62,8 @@ saying what and where, not how:
 foreman correct {{ task }} "<findings>"
 ```
 
-If there is no free slot, return the task with the findings in your exit notes.
-Your review holds a slot, so waiting for capacity can leave you stuck.
-Only after the round starts, run:
+With no free slot, foreman ends your review: the round takes your slot, your findings go to the task log, and a fresh review follows the round. Your session ends then, and that is expected. Only if foreman refuses the round (it says your review holds no slot to give), return the task with the findings in your exit notes.
+With a free slot, once the round starts, run:
 
 ```
 foreman wait {{ task }} --role author

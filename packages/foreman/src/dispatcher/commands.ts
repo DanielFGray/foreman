@@ -205,24 +205,24 @@ export const makeCommands = Effect.gen(function* () {
             exit: exit?.name ?? "done",
             resumed: resume !== undefined,
           });
-          const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });
-          // The reviewer's run closes with no verdict and no charge, so the
-          // review that follows the round is a new run.
+          // With a full fleet the findings go to the log first: they are the
+          // only copy once the reviewer's pane stops, and a failed log write
+          // here changes nothing else.
           if (fullFleet) {
-            yield* record(task, { _tag: "ReviewReleased" }, pipeline);
             yield* tracker.log(
               id,
-              `foreman: the reviewer ended to free its slot for correction round ${roundsOf(task) + 1}. Its findings:\n${findings}`,
+              `foreman: the reviewer ends to free its slot for correction round ${roundsOf(task) + 1}. Its findings:\n${findings}`,
             );
           }
-          // A record writes from the task it is given, so the round is written
-          // from the row as it stands after the reviewer's run closed.
-          const reread = fullFleet ? yield* records.show(id) : task;
+          const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });
+          // One write opens the round and, on a full fleet, closes the reviewer
+          // as `released`, so no failure leaves a round without its record.
           yield* record(
-            reread,
+            task,
             {
               _tag: "RoundStarted",
-              run: runFor(reread, rung, block, undefined, undefined, resume, true),
+              run: runFor(task, rung, block, undefined, undefined, resume, true),
+              takesReviewSlot: fullFleet,
             },
             pipeline,
           ).pipe(Effect.tapError(() => fleet.stop(worker, "author").pipe(Effect.ignore)));
@@ -231,7 +231,10 @@ export const makeCommands = Effect.gen(function* () {
             id,
             `foreman: correction round ${roundsOf(task) + 1} sent to ${rung.name} (${agent.model ?? rung.model ?? rung.harness}), ${resume === undefined ? "a fresh session: no session to resume" : "resuming its session"}.`,
           );
-          // Last, because the reviewer's pane may be the caller's terminal.
+          // Last: the reviewer's pane is the caller's terminal, and this
+          // command runs in it. The round is recorded by now, so the pane
+          // stopping ends only the reply. The fleet holds one agent over its
+          // slots until this stop lands.
           if (fullFleet) yield* fleet.stop(worker, "review");
           return { _tag: "Started", fresh: resume === undefined } as const;
         }),

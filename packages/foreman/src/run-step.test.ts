@@ -209,13 +209,16 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "Broke" }),
     fixed({ _tag: "Climbed" }),
   ],
-  "a reviewer ends to free its slot, and a round's author starts beside nothing": [
+  "a round takes its reviewer's slot in one write": [
     authorOn("cheap"),
     fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
     fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
     reviewOn("dear", "c1"),
-    fixed({ _tag: "ReviewReleased" }),
-    authorOn("cheap"),
+    (id) => ({
+      _tag: "RoundStarted",
+      run: { ...started(id, "author", "cheap"), work: "correction" },
+      takesReviewSlot: true,
+    }),
   ],
 };
 
@@ -270,7 +273,7 @@ const feeds: Record<keyof typeof scenarios, ReadonlyArray<EventKind>> = {
     "decided",
     "returned",
   ],
-  "a reviewer ends to free its slot, and a round's author starts beside nothing": [
+  "a round takes its reviewer's slot in one write": [
     "dispatched",
     "decided",
     "dispatched",

@@ -221,6 +221,10 @@ class World {
   readonly closed: string[] = [];
   readonly stopped: Array<[string, string]> = [];
   readonly spawned: Array<[string, string]> = [];
+  /** The most agents the fleet held live at once, counted after each spawn. */
+  peakLive = 0;
+  /** A tracker log containing this text fails, as a tracker that will not take the write. */
+  logRefusing: string | undefined = undefined;
   /** The session each spawn resumed or was given, in spawn order. */
   readonly spawnSessions: Array<{ resume: string | undefined; session: string | undefined }> = [];
   /** The harness session id a worker's live author reports (`Fleet.sessionOf`). */
@@ -428,6 +432,14 @@ class World {
               since: undefined,
             });
             this.workers.set(target.task, { ...target, roles, state: "working" });
+            this.peakLive = Math.max(
+              this.peakLive,
+              [...this.workers.values()].reduce(
+                (live, worker) =>
+                  live + [...worker.roles.values()].filter((role) => role.state !== "gone").length,
+                0,
+              ),
+            );
             return { kind: options.kind, model: options.model };
           }),
     roster: Effect.sync(() => {
@@ -541,7 +553,10 @@ class World {
       this.write("tracker.claim", () =>
         this.update(id, (task) => ({ ...task, status: "in_progress" })),
       ),
-    log: (id, message) => this.write("tracker.log", () => void this.logs.push([id, message])),
+    log: (id, message) =>
+      this.logRefusing !== undefined && message.includes(this.logRefusing)
+        ? Effect.fail(new TrackerError({ command: `log ${id}`, detail: "the tracker refused" }))
+        : this.write("tracker.log", () => void this.logs.push([id, message])),
   };
 
   readonly records = {
@@ -5753,28 +5768,47 @@ describe("a route's workspace blocks", () => {
       }),
   );
 
+  /** Another task's live author, so the fleet's slots are taken by work that is not this task's. */
+  const busyElsewhere = (world: World, other: string) => {
+    world.tasks.set(other, item(other, "in_progress", []));
+    world.workers.set(other, {
+      ...world.workers.get("ts-round-full")!,
+      task: other,
+      roles: new Map([["author", { state: "working", since: undefined }]]),
+      state: "working",
+    });
+  };
+  const liveRoles = (world: World, id: string) =>
+    [...(world.workers.get(id)?.roles ?? [])].filter(([, role]) => role.state !== "gone");
+
   it.live(
-    "with no free slot a correction round takes the reviewer's slot: the reviewer ends uncharged and a review follows the round",
+    "with no free slot a correction round takes the reviewer's slot: the author keeps its rung, nothing is charged, and a review reads the round's tip",
     () =>
       Effect.gen(function* () {
         const id = "ts-round-full";
-        const world = yield* underReview(id, 1);
+        const world = yield* underReview(id);
+        busyElsewhere(world, "ts-other");
+        const rung = authorRuns(world, id)[0]?.rung;
 
         expect(yield* correct(world, id, "rename the helper")).toEqual({
           _tag: "Started",
           fresh: false,
         });
         expect(world.stopped).toContainEqual([id, "review"]);
+        // The reviewer's pane runs the command, so it stops after the round starts:
+        // one agent over the slots for that moment, and back at the slots after it.
+        expect(world.peakLive).toBe(3);
+        expect(liveRoles(world, id).map(([role]) => role)).toEqual(["author"]);
         const after = world.tasks.get(id)!;
         expect(after.runs.filter((run) => run.role === "review")).toMatchObject([
           { open: false, ending: Option.some("released") },
         ]);
-        expect(after.runs.filter((run) => run.work === "correction")).toMatchObject([
-          { role: "author", open: true },
-        ]);
+        const round = after.runs.filter((run) => run.work === "correction");
+        expect(round).toMatchObject([{ role: "author", open: true }]);
+        expect(round[0]?.rung).toEqual(rung);
         expect(after.charges).toEqual([]);
+        expect(world.logs.some(([, line]) => line.includes("rename the helper"))).toBe(true);
 
-        // The round's author commits and hands off; a fresh review then reads the tip the round left.
         yield* finishRound(world, id, "c2");
         yield* tick(world);
         yield* tick(world);
@@ -5784,6 +5818,52 @@ describe("a route's workspace blocks", () => {
         expect(review?.open).toBe(true);
         expect(review?.commit).toEqual(Option.some("c2"));
       }),
+  );
+
+  it.live(
+    "foreman correct refuses a full fleet when the reviewer holds no slot, and the reviewer can return the task",
+    () =>
+      Effect.gen(function* () {
+        const id = "ts-round-full";
+        const world = yield* underReview(id);
+        busyElsewhere(world, "ts-other");
+        busyElsewhere(world, "ts-another");
+        panes(world, id, { review: "gone" });
+        const spawned = world.spawned.length;
+        const cli = Command.make("foreman").pipe(
+          Command.withSubcommands(subcommands(layerFor(world))),
+        );
+        expect(
+          (yield* Effect.flip(
+            Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
+              Effect.provide(BunServices.layer),
+            ),
+          )).message,
+        ).toMatch(
+          `no free slot for a correction round, and the reviewer holds no slot to give; return the task with foreman exit ${id} returned`,
+        );
+        expect(world.spawned).toHaveLength(spawned);
+        expect(world.tasks.get(id)!.runs.some((run) => run.work === "correction")).toBe(false);
+        expect((yield* exit(world, id, "returned", "review"))._tag).toBe("Named");
+      }),
+  );
+
+  it.live("a findings log that fails changes nothing: the reviewer stays and no round starts", () =>
+    Effect.gen(function* () {
+      const id = "ts-round-full";
+      const world = yield* underReview(id);
+      busyElsewhere(world, "ts-other");
+      world.logRefusing = "rename the helper";
+      const before = world.tasks.get(id)!.runs;
+      const spawned = world.spawned.length;
+
+      yield* Effect.flip(correct(world, id, "rename the helper"));
+
+      expect(world.spawned).toHaveLength(spawned);
+      expect(world.stopped).not.toContainEqual([id, "review"]);
+      expect(world.tasks.get(id)!.runs).toEqual(before);
+      expect(liveRoles(world, id).map(([role]) => role)).toEqual(["review"]);
+    }),
   );
 
   it.live("a round's author whose pane vanished ends the round", () =>

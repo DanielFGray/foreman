@@ -31,10 +31,17 @@ export type RunEvent =
   /** An author starts at its block: the task is claimed and its run opens. */
   | { readonly _tag: "AuthorStarted"; readonly run: NewRunInput }
   /**
-   * The lap's author starts a correction round: a run of its own, opened while
-   * the reviewer that sent the findings stays open. The task keeps its status.
+   * The lap's author starts a correction round: a run of its own. The task
+   * keeps its status. The reviewer that sent the findings stays open, unless
+   * the round takes its slot (`takesReviewSlot`): then that reviewer's run
+   * closes `released` in the same write, with no verdict and no charge, and a
+   * fresh review follows the round.
    */
-  | { readonly _tag: "RoundStarted"; readonly run: NewRunInput }
+  | {
+      readonly _tag: "RoundStarted";
+      readonly run: NewRunInput;
+      readonly takesReviewSlot: boolean;
+    }
   /** A new author replaces one whose pane vanished, whose run ends `vanished`. */
   | { readonly _tag: "AuthorReplaced"; readonly run: NewRunInput }
   /**
@@ -76,12 +83,6 @@ export type RunEvent =
     }
   /** A reviewer's exit sent the task back to the queue. */
   | { readonly _tag: "ReviewReturned" }
-  /**
-   * A correction round takes the slot of the reviewer that sent it, so that
-   * reviewer ends with no verdict. Its run closes `released`, which is not a
-   * failed review, and no exit is charged.
-   */
-  | { readonly _tag: "ReviewReleased" }
   /**
    * The task is back in the queue, and an agent's run is still open: an
    * author's exit wired to the queue, or a task reopened by hand.
@@ -233,7 +234,10 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
     case "AuthorStarted":
       return step({ move: "claim", open: event.run });
     case "RoundStarted":
-      return step({ open: event.run });
+      return step({
+        open: event.run,
+        ...(event.takesReviewSlot ? { close: { review: "released" } } : {}),
+      });
     case "AuthorReplaced":
       return step({ move: "claim", close: { author: "vanished" }, open: event.run });
     case "ReviewStarted":
@@ -263,8 +267,6 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
               : { review: "stopped" },
         },
       );
-    case "ReviewReleased":
-      return step({ close: { review: "released" } });
     case "ReviewReturned":
       // A reviewer is no rung, so a review exit charges only the author
       // (`fails: author`); validation refuses `fails: self` on a review block.
@@ -891,8 +893,6 @@ const feedOf = (
       ];
     case "ReviewReturned":
       return back(`${who} sent it back`);
-    case "ReviewReleased":
-      return [];
     case "Requeued":
       return back(`${who}${at} handed it back`);
     case "Stopped":
