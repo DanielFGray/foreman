@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { labelArgs, localId, machineOf, movableSpaces, pickTab } from "./move-pane.js";
+import { colorsFor, labelArgs, localId, machineOf, movableSpaces, pickTab } from "./move-pane.js";
 
 const space = (over = {}) => ({
   id: "s1",
@@ -24,7 +24,7 @@ describe("machineOf and localId", () => {
 describe("labelArgs", () => {
   test("a local terminal is labelled by hc here", () => {
     expect(labelArgs(null, "t8", "s2", "t3")).toEqual({
-      on: undefined,
+      on: null,
       args: ["label", "t8", "herdr.space=s2", "herdr.tab=t3"],
     });
   });
@@ -75,5 +75,21 @@ describe("pickTab", () => {
 
   test("an unknown tab id gives null", () => {
     expect(pickTab(target, "t404")).toBeNull();
+  });
+});
+
+describe("colorsFor", () => {
+  const spaces = [space({ id: "s1" }), space({ id: "s2" }), space({ id: "~", name: "~" })];
+
+  test("a space without a color takes the theme color fewest spaces use, once", () => {
+    const { colors, changed } = colorsFor(spaces, { s1: "ansi6" });
+    expect(colors).toEqual({ s1: "ansi6", s2: "ansi3" });
+    expect(changed).toBe(true);
+    expect(colorsFor(spaces, colors)).toEqual({ colors, changed: false });
+  });
+
+  test("a saved color of a space that is gone is dropped", () => {
+    const { colors } = colorsFor([space({ id: "s2" })], { s1: "ansi6", s2: "#112233" });
+    expect(colors).toEqual({ s2: "#112233" });
   });
 });
