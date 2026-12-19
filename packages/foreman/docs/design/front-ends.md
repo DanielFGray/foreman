@@ -2,18 +2,22 @@
 
 ## Front ends
 
-The operator's screen is herdr-app. The factory floor (`packages/foreman-herdr/factory/`,
-`docs/factory.md`) is a mod that is a client of the UI contract over the UI
-server's WebSocket; the Foreman pane (`packages/foreman-herdr/foreman/`), described below, reads
-`state.json` and runs `foreman` commands. `foreman serve` also serves a small
-status page (`packages/foreman-ui`) for a browser away from herdr-app. The UI
-server, the contract and the status page are in `docs/web-ui.md`.
+The operator's screen has two front ends:
 
-The canvas keeps a tiny core, with its features as plugins:
-`packages/foreman/docs/design/plugins.md`. A new canvas feature is a plugin,
-not core renderer code.
-HUD panels (docking, tabs, floats, floor panels, the free rect):
-`packages/foreman/docs/design/panels.md`.
+- **herdr-app (`packages/foreman-herdr`)**: the factory floor mod
+  (`packages/foreman-herdr/factory/`, `docs/factory.md`) is a client of the UI
+  contract over the UI server's WebSocket; the Foreman pane
+  (`packages/foreman-herdr/foreman/`), described below, reads `state.json` and
+  runs `foreman` commands.
+- **Factory web app (`packages/foreman-ui`)**: served by `foreman serve` for a
+  browser (`docs/web-ui.md`). Its default view is the status page (dashboard);
+  `#floor` draws one project's floor from `projectFloor` beside the plugin HUD
+  served by `packages/foreman-plugins`.
+
+Both front ends share the plugin design (`packages/foreman/docs/design/plugins.md`,
+where a new floor feature is a plugin rather than core renderer code) and the
+panel layout rules (`packages/foreman/docs/design/panels.md`). Today only the
+Factory web app's `#floor` view connects to the plugin host.
 `foreman plugins --skill` prints `src/plugins-skill.md`, the plugin-authoring
 skill; `foreman plugins status` asks the plugin host's socket.
 

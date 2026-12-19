@@ -80,19 +80,20 @@ The procedures are of two kinds:
     (`src/fleet-events.ts`, `docs/design/events.md`).
   - `Doctor`: the checks `foreman doctor` prints (`src/doctor.ts`), from the
     same gather (`doctorNow`), sent again when they change.
-  - `FloorLayout`: where the operator placed each project's card on the floor
+  - `FloorLayout`: where the operator ordered each project's card on the floor
     (`src/floor-layout.ts`), read from `floor-layout.json` beside the config file
-    (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorPlace { places }` call saves
-    the places one drop changed in one write. The same file holds a `canvas`
-    section, apart from the floor's cards because the
-    two draw at other scales: a place per project (the origin of its box) and
-    per terminal (its card's offset from its project's origin, keyed
-    `address@created_ms`), and per project its strip: its terminals' columns,
-    left to right, each `{ cards, width? }`: its terminal keys, top to bottom,
-    and the share of the window it is held at (`1/3`, `1/2`, `2/3` or `1`).
-    `CanvasPlace { projects,
-terminals, strips? }` sets a place or a strip or, given null, forgets it,
-    in one write.
+    (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorOrder { order }` call saves
+    the new card order in one write. The same file also holds a separate
+    `canvas` section of world-unit coordinates, apart from the floor's card
+    order: a place per project (the origin of its box) and per terminal (its
+    card's offset from its project's origin, keyed `address@created_ms`), per
+    project its strip of terminal columns (each `{ cards, width? }`, with
+    optional window share `1/3`, `1/2`, `2/3` or `1`), and panel placements.
+    `CanvasPlace { projects, terminals, strips?, panels? }` sets or clears
+    entries in that section in one write. No client in this repository
+    currently reads or writes the `canvas` section or calls `CanvasPlace`; the
+    section and RPC remain in the contract until a follow-up decides whether a
+    remaining client needs them.
   - `Pipeline { project }`: what `foreman pipeline show --json` prints for the
     project, sent again when a change to the pipelines, drafts or commands file
     changes it.
