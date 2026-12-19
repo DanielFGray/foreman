@@ -3,9 +3,7 @@ import { h_flex } from "gpui-base";
 import { agentTooltip } from "./agent-strip.js";
 import { statusColour } from "./parts.js";
 
-// Collapsed density of `agentRailModel`: one source, two densities.
-// Each group matches a section of the expanded rail, with helper icons
-// nested after their parent.
+// Collapsed horizontal density of `agentRailModel`.
 export const agentStripView = (t, model, { focus, onOpen, onMenu, isLit }) => {
   const now = Date.now();
   return h_flex()

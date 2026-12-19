@@ -149,14 +149,15 @@ git reads (`scripts/first-reading.ts` measures the wait).
 - **Agent rail and strip** (`agent-strip.js`, `agent-rail-view.js`,
   `agent-strip-view.js`). One list model (`agentRailModel`) feeds two
   densities:
-  - _Side rail_ (`part: "rail"`): collapsible vertical list of every live
-    Claude, Codex, Pi and OpenCode terminal across local and remote machines,
-    including child helpers with no pane. Shows program icon, `space · tab`,
-    remote machine, foreman project/task/model, time in status
-    (`AgentInfo.since`), pins (via `herdr.pinned`), and helper sub-agent trees.
-    Groups by urgency (`Needs you` / `Done` / `Working` / `Idle`) or by space
-    (synced through `shared("agents.sort")`) and publishes the stepping order
-    with `setAgentOrder` for `alt-up`/`alt-down`.
+  - _Side rail_ (`part: "rail"`): collapsible vertical list of every terminal
+    `agents()` lists across local and remote machines, its live child helpers,
+    and unlisted harness terminals. Shows program icon, `space · tab`, remote
+    machine, foreman project/task/model, time in status (`AgentInfo.since`),
+    pins (via `terminal.pin`), and helper sub-agent trees. Groups by urgency
+    (`Needs you` / `Done` / `Working` / `Idle`) or by space (synced through
+    `shared("agents.sort")`) and publishes the focusable stepping order with
+    `setAgentOrder` for `alt-up`/`alt-down`. Collapsing resizes the
+    `agent-rail` layout block through `layout.resize`.
   - _Top-bar strip_ (`agent-strip-view.js`): collapsed horizontal icon view of
     the same model. Hover shows name, `space · tab`, machine, project, task
     title, model, time in status (`AgentInfo.since`), and status.

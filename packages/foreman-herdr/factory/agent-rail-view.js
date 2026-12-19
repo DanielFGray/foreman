@@ -1,16 +1,11 @@
-// Collapsible side rail (`part: "rail"`): one list of every agent across
-// spaces and machines, built on the same `agentRailModel` as the collapsed
-// top-bar strip (`agent-strip-view.js`). Mirrors herdr-dfg's agent list
-// (program icon, space · tab, machine, status sections or space grouping,
-// time in status from AgentInfo.since, pins, helper sub-agent trees, and
-// setAgentOrder for alt-up/alt-down), and adds foreman's task, project and
-// model on each worker row.
+// Collapsible side rail (`part: "rail"`) built on `agentRailModel`.
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
   agents,
   checking,
   focused,
+  layout,
   layoutOptions,
   openOverlay,
   panes,
@@ -36,8 +31,49 @@ import { focusAgent } from "./show.js";
 
 const SORT_KEY = "agents.sort";
 const COLLAPSED_KEY = "agent-rail.collapsed";
+const WIDTH_KEY = "agent-rail.width";
 const IDLE_OPEN_KEY = "agent-rail.idle.open";
 const HELPERS_FOLDED_KEY = "helpers.folded";
+
+const RAIL_BLOCK_ID = "agent-rail";
+const RAIL_EXPANDED_WIDTH = 260;
+const RAIL_COLLAPSED_WIDTH = 44;
+const RAIL_EXPANDED_MIN = 120;
+
+const findNode = (node, id) => {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+};
+
+const isRailCollapsed = (view) => {
+  const node = findNode(layout(), RAIL_BLOCK_ID);
+  if (node && typeof node.size?.px === "number") return node.size.px < RAIL_EXPANDED_MIN;
+  return view.railCollapsed;
+};
+
+const collapseRail = (view, cx) => {
+  const node = findNode(layout(), RAIL_BLOCK_ID);
+  if (node && typeof node.size?.px === "number" && node.size.px >= RAIL_EXPANDED_MIN) {
+    localStorage.setItem(WIDTH_KEY, String(node.size.px));
+  }
+  if (node) run("layout.resize", { id: RAIL_BLOCK_ID, px: RAIL_COLLAPSED_WIDTH });
+  view.railCollapsed = true;
+  localStorage.setItem(COLLAPSED_KEY, "true");
+  cx.notify();
+};
+
+const expandRail = (view, cx) => {
+  const saved = Number(localStorage.getItem(WIDTH_KEY));
+  const width = saved >= RAIL_EXPANDED_MIN ? saved : RAIL_EXPANDED_WIDTH;
+  if (findNode(layout(), RAIL_BLOCK_ID)) run("layout.resize", { id: RAIL_BLOCK_ID, px: width });
+  view.railCollapsed = false;
+  localStorage.setItem(COLLAPSED_KEY, "false");
+  cx.notify();
+};
 
 export const agentSort = () => (shared(SORT_KEY) === "grouped" ? "space" : "status");
 
@@ -131,7 +167,7 @@ export const agentRailView = (t, view) => {
   const now = Date.now();
   const shown = focused()?.terminal ?? null;
 
-  if (view.railCollapsed) return collapsedRail(t, view, model, now, shown);
+  if (isRailCollapsed(view)) return collapsedRail(t, view, model, now, shown);
 
   const byPriority = model.sort === "status";
   const choices = helperChoices();
@@ -219,11 +255,7 @@ const railHeader = (t, view, model, byPriority) =>
         .cursor_pointer()
         .hover((el) => el.bg(t.hover).text_color(t.foreground))
         .tooltip("Collapse agents")
-        .on_click((_event, cx) => {
-          view.railCollapsed = true;
-          localStorage.setItem(COLLAPSED_KEY, "true");
-          cx.notify();
-        })
+        .on_click((_event, cx) => collapseRail(view, cx))
         .child(svg("mods/workspace-chrome/chevron-left.svg").size(13)),
     );
 
@@ -250,11 +282,7 @@ const collapsedRail = (t, view, model, now, shown) =>
         .cursor_pointer()
         .hover((el) => el.bg(t.hover).text_color(t.foreground))
         .tooltip("Expand agents")
-        .on_click((_event, cx) => {
-          view.railCollapsed = false;
-          localStorage.setItem(COLLAPSED_KEY, "false");
-          cx.notify();
-        })
+        .on_click((_event, cx) => expandRail(view, cx))
         .child(svg("mods/workspace-chrome/chevron-right.svg").size(13)),
     )
     .child(
@@ -266,15 +294,26 @@ const collapsedRail = (t, view, model, now, shown) =>
         .overflow_y_scroll()
         .gap(3)
         .children(
-          model.ordered.map(({ agent }) =>
+          model.ordered.flatMap(({ agent, helpers }) => [
             agentIcon(t, agent, {
+              child: false,
               idPrefix: "rail-icon",
               focus: shown,
               onOpen: focusAgent,
               onMenu: openTerminalMenu,
               now,
             }),
-          ),
+            ...helpers.map((helper) =>
+              agentIcon(t, helper.agent, {
+                child: true,
+                idPrefix: "rail-icon",
+                focus: shown,
+                onOpen: focusAgent,
+                onMenu: openTerminalMenu,
+                now,
+              }),
+            ),
+          ]),
         ),
     );
 

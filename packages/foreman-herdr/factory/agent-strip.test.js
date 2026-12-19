@@ -69,8 +69,8 @@ describe("agent strip", () => {
 
   test("includes every listed agent regardless of program name and its live child helpers", () => {
     const listed = [
-      { address: "c1", status: "working", since: 1000, space: "s1", space_name: "app", tab: "tb1", tab_name: "fix" },
-      { address: "a1", status: "idle", since: 2000, space: "s1", space_name: "app" },
+      { address: "c1", pane: "pc1", status: "working", since: 1000, space: "s1", space_name: "app", tab: "tb1", tab_name: "fix" },
+      { address: "a1", pane: "pa1", status: "idle", since: 2000, space: "s1", space_name: "app" },
     ];
     const entries = stripAgents(boxes, listed, [
       terminal("c1", "/work/app", { program: { key: "cursor-agent", name: "Cursor" } }),
@@ -90,6 +90,17 @@ describe("agent strip", () => {
     expect(agentTooltip(entries[0], 61_000)).toContain("In status: 1 min");
   });
 
+  test("assigns a remote worker its project when fm.task matches a Factory token", () => {
+    const entries = stripAgents(boxes, [], [
+      terminal("remote/t8", "/remote/path", { labels: { "fm.task": "ts-a" } }),
+      terminal("remote/t9", "/remote/path"),
+    ], []);
+    expect(entries.map(({ terminal, machine, project }) => [terminal, machine, project])).toEqual([
+      ["remote/t8", "remote", "app"],
+      ["remote/t9", "remote", null],
+    ]);
+  });
+
   test("uses Herdr's seen status for pane agents and treats hidden done as idle", () => {
     expect(stripStatus("done", "idle")).toBe("done");
     expect(stripStatus(null, "done")).toBe("idle");
@@ -99,13 +110,14 @@ describe("agent strip", () => {
 });
 
 describe("agent rail model", () => {
-  test("groups by urgency sections, lifts pinned agents, nests helpers, and emits stepping order", () => {
+  test("groups by urgency sections, lifts pinned agents, nests helpers, and emits focusable stepping order", () => {
     const listed = [
-      { address: "p1", status: "idle", since: 10, space: "s1", space_name: "alpha", pinned: true, seq: 1 },
-      { address: "w1", status: "working", since: 200, space: "s1", space_name: "alpha", seq: 2 },
-      { address: "w2", status: "working", since: 500, space: "s2", space_name: "beta", seq: 3 },
-      { address: "d1", status: "done", since: 300, space: "s2", space_name: "beta", seq: 4 },
-      { address: "i1", status: "idle", since: 400, space: "s1", space_name: "alpha", seq: 5 },
+      { address: "p1", pane: "pp1", status: "idle", since: 10, space: "s1", space_name: "alpha", pinned: true, seq: 1 },
+      { address: "w1", pane: "pw1", status: "working", since: 200, space: "s1", space_name: "alpha", seq: 2 },
+      { address: "w2", pane: "pw2", status: "working", since: 500, space: "s2", space_name: "beta", seq: 3 },
+      { address: "d1", pane: "pd1", status: "done", since: 300, space: "s2", space_name: "beta", seq: 4 },
+      { address: "i1", pane: "pi1", status: "idle", since: 400, space: "s1", space_name: "alpha", seq: 5 },
+      { address: "h2", pane: "ph2", status: "working", since: 600, space: "s1", space_name: "alpha", seq: 6 },
     ];
     const entries = stripAgents(boxes, listed, [
       terminal("p1", "/work/app"),
@@ -125,7 +137,8 @@ describe("agent rail model", () => {
       ["status-working", "Working", ["w2"]],
       ["status-idle", "Idle", ["i1"]],
     ]);
-    expect(model.order).toEqual(["p1", "w1", "d1", "w2", "i1"]);
+    // Stepping order includes focusable nested helper h2 and excludes pane-less h1.
+    expect(model.order).toEqual(["p1", "w1", "h2", "d1", "w2", "i1"]);
     expect(model.count).toBe(7);
     expect(model.needsCount).toBe(1);
     const w1 = model.groups[1].members[0];
@@ -135,24 +148,27 @@ describe("agent rail model", () => {
     ]);
   });
 
-  test("groups by space while keeping pinned agents first", () => {
+  test("groups interleaved spaces together and places a pinned child only once", () => {
     const listed = [
-      { address: "a1", status: "working", space: "s1", space_name: "alpha", seq: 1 },
-      { address: "a2", status: "idle", space: "s2", space_name: "beta", seq: 2 },
-      { address: "a3", status: "blocked", space: "s2", space_name: "beta", pinned: true, seq: 3 },
+      { address: "a1", pane: "pa1", status: "working", space: "s1", space_name: "alpha", seq: 1 },
+      { address: "b1", pane: "pb1", status: "idle", space: "s2", space_name: "beta", seq: 2 },
+      { address: "c1", pane: "pc1", status: "working", space: "s1", space_name: "alpha", seq: 3 },
+      { address: "d1", pane: "pd1", status: "blocked", space: "s2", space_name: "beta", pinned: true, seq: 4 },
     ];
     const entries = stripAgents(boxes, listed, [
       terminal("a1", "/work/app"),
-      terminal("a2", "/work/app"),
-      terminal("a3", "/work/app"),
+      terminal("b1", "/work/app"),
+      terminal("c1", "/work/app"),
+      terminal("d1", "/work/app", { parent: "a1" }),
     ], []);
     const model = agentRailModel(entries, { sort: "space" });
     expect(model.groups.map((g) => [g.id, g.label, g.members.map((m) => m.agent.terminal)])).toEqual([
-      ["pinned", "Pinned", ["a3"]],
-      ["space-s1", "alpha", ["a1"]],
-      ["space-s2", "beta", ["a2"]],
+      ["pinned", "Pinned", ["d1"]],
+      ["space-s1", "alpha", ["a1", "c1"]],
+      ["space-s2", "beta", ["b1"]],
     ]);
-    expect(model.order).toEqual(["a3", "a1", "a2"]);
+    expect(model.groups[1].members[0].helpers).toEqual([]);
+    expect(model.order).toEqual(["d1", "a1", "c1", "b1"]);
   });
 });
 

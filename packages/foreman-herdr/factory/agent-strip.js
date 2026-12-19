@@ -42,6 +42,7 @@ export const stripAgents = (boxes, listed, terminals, panes) => {
   const helpers = descendantsOf(listed, terminals);
   const paneAt = new Map(panes.map((pane) => [pane.terminal, pane]));
   const tasks = new Map(boxes.flatMap((box) => box.tokens.map((token) => [token.key, token])));
+  const taskProject = new Map(boxes.flatMap((box) => box.tokens.map((token) => [token.key, box.project])));
   return terminals.flatMap((terminal) => {
     if (terminal.state !== "live") return [];
     const agent = agents.get(terminal.address);
@@ -57,12 +58,14 @@ export const stripAgents = (boxes, listed, terminals, panes) => {
     const folder = pane?.cwd ?? terminal.foreground?.cwd ?? terminal.cwd;
     const taskKey = terminal.labels?.["fm.task"] ?? null;
     const title = pane?.title || agent?.title || terminal.report?.title || program?.name || terminal.address;
+    const project = taskProject.get(taskKey)
+      ?? (machine === null ? (checkoutOf(boxes, folder)?.project ?? null) : null);
     return [{
       terminal: terminal.address,
       parent: terminal.parent ?? null,
       pane: pane?.pane ?? agent?.pane ?? null,
       machine,
-      project: machine === null ? (checkoutOf(boxes, folder)?.project ?? null) : null,
+      project,
       taskKey,
       taskTitle: tasks.get(taskKey)?.label ?? taskKey,
       status: stripStatus(agent?.status, terminal.status),
@@ -89,15 +92,13 @@ const modelFlag = (argv) => {
   return (at < 0 ? argv.find((arg) => arg.startsWith("--model="))?.slice("--model=".length) : argv[at + 1]) ?? null;
 };
 
-// One list model for both the collapsible side rail and the collapsed top-bar
-// icons. Groups by urgency (Needs you / Done / Working / Idle) or by space,
-// lifts pinned agents to the top, nests live helpers under their parent with
-// box-drawing lines, and emits the stepping order for setAgentOrder.
+// Shared list model for the side rail and top-bar strip.
 export const agentRailModel = (entries, { sort = "status" } = {}) => {
   const families = new Map();
   const byTerminal = new Map(entries.map((entry) => [entry.terminal, entry]));
   for (const entry of entries) {
-    if (!entry.parent || !byTerminal.has(entry.parent) || entry.parent === entry.terminal) continue;
+    // A pinned agent has one placement in Pinned, never also under its parent.
+    if (entry.pinned || !entry.parent || !byTerminal.has(entry.parent) || entry.parent === entry.terminal) continue;
     if (!families.has(entry.parent)) families.set(entry.parent, []);
     families.get(entry.parent).push(entry);
   }
@@ -134,8 +135,8 @@ export const agentRailModel = (entries, { sort = "status" } = {}) => {
 
   const pinned = top.filter((item) => item.agent.pinned);
   const rest = top.filter((item) => !item.agent.pinned);
-  const ordered = [...pinned, ...rest];
   const groups = pinned.length > 0 ? [{ id: "pinned", label: "Pinned", state: null, members: pinned }] : [];
+  const groupById = new Map(groups.map((group) => [group.id, group]));
 
   for (const item of rest) {
     const { agent, state } = item;
@@ -143,14 +144,25 @@ export const agentRailModel = (entries, { sort = "status" } = {}) => {
     const spaceKey = agent.space ?? agent.project ?? "other";
     const id = byPriority ? `status-${section}` : `space-${spaceKey}`;
     const label = byPriority ? STATUS_SECTIONS[section] : (agent.spaceName ?? agent.project ?? "Other");
-    if (groups.at(-1)?.id === id) groups.at(-1).members.push(item);
-    else groups.push({ id, label, state: byPriority ? section : null, members: [item] });
+    const existing = groupById.get(id);
+    if (existing) existing.members.push(item);
+    else {
+      const group = { id, label, state: byPriority ? section : null, members: [item] };
+      groupById.set(id, group);
+      groups.push(group);
+    }
   }
+
+  const ordered = groups.flatMap((group) => group.members);
+  const order = ordered
+    .flatMap(({ agent, helpers: kids }) => [agent, ...kids.map((kid) => kid.agent)])
+    .filter((agent) => Boolean(agent.pane))
+    .map((agent) => agent.terminal);
 
   return {
     sort: byPriority ? "status" : "space",
     ordered,
-    order: ordered.map(({ agent }) => agent.terminal),
+    order,
     groups,
     count: entries.length,
     needsCount: entries.filter((entry) => entry.status === "blocked").length,
