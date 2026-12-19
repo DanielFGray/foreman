@@ -77,6 +77,7 @@ export const windowTerminal = (chip) => {
 // Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
 // another copy of this mod (`menu-view.js`).
 export const openMenu = (title, items, url) => {
+  menusAsked += 1;
   const calls = items.some((item) => item.act.do === "project");
   openOverlay({
     mod: "factory",
@@ -86,16 +87,17 @@ export const openMenu = (title, items, url) => {
   });
 };
 
-// Counts terminal menus asked for. Module scope is shared by every copy of
-// this mod, so a right-click in the rail also outdates one in the floor. A
-// count cannot be left set by a read herdr cancels, as a busy flag could.
+// Counts menus opened or asked for. Module scope is shared by every copy of
+// this mod, so any later menu, in the rail or the floor, outdates a terminal
+// menu still reading its ask. A count cannot be left set by a read herdr
+// cancels, as a busy flag could.
 let menusAsked = 0;
 
 // Opens the right-click menu of a terminal ({ terminal, name, ... }). An agent
 // that waits on a person (`asksQuestions`) gets its question first, read from
 // hc as the menu opens: the floor, the top bar and the rail all open it this
 // way, so no copy of the mod keeps question state for another to trust. A read
-// that ends after a later right-click opens nothing, so a slow read (a remote
+// that ends after any later menu opens nothing, so a slow read (a remote
 // agent's) cannot open its menu over the newer one. Resolves when done.
 export const openTerminalMenu = async (chip) => {
   const asked = ++menusAsked;

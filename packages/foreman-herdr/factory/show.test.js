@@ -131,6 +131,17 @@ describe("openTerminalMenu and openMenu", () => {
     expect(overlays.map((spec) => spec.props.title)).toEqual(["Other"]);
   });
 
+  test("a read that ends after another menu opens opens nothing", async () => {
+    agentList = [waiting];
+    let reply;
+    hcReply = () => new Promise((resolve) => (reply = resolve));
+    const opening = openTerminalMenu(chip);
+    openMenu("latest", [{ id: "show", label: "show", act: { do: "none" } }]);
+    reply({ code: 1, stdout: "", stderr: "" });
+    await opening;
+    expect(overlays.map((spec) => spec.props.title)).toEqual(["latest"]);
+  });
+
   // The answer items stay safe to show: `sendAnswer` reads the screen and
   // refuses an ask the terminal no longer shows.
   test("shows the question read even if the agent moves on while it reads", async () => {

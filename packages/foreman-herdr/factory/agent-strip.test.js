@@ -190,6 +190,45 @@ describe("agent rail model", () => {
     expect(model.order).toEqual(["x", "y", "z"]);
   });
 
+  // Children listed before their parent, a child whose folder is in another
+  // checkout, and a child whose parent ended: each keeps its own project and
+  // has exactly one placement.
+  test("nests live children under their parent whatever their order or checkout", () => {
+    const entries = stripAgents(boxes, [], [
+      terminal("t3", "/work/app", { parent: "t2" }),
+      terminal("t5", "/elsewhere", { parent: "t1" }),
+      terminal("t2", "/work/app", { parent: "t1" }),
+      terminal("t1", "/work/app"),
+      terminal("t4", "/work/app", { parent: "ended" }),
+    ], []);
+    const model = agentRailModel(entries, { sort: "status" });
+    expect(model.groups.map((group) => [
+      group.id,
+      group.members.map(({ agent, helpers }) => [
+        agent.terminal,
+        agent.project,
+        helpers.map((kid) => [kid.agent.terminal, kid.agent.project, kid.lines]),
+      ]),
+    ])).toEqual([
+      ["status-idle", [
+        ["t1", "app", [["t5", null, ["├"]], ["t2", "app", ["└"]], ["t3", "app", ["", "└"]]]],
+        ["t4", "app", []],
+      ]],
+    ]);
+    const placed = model.ordered.flatMap(({ agent, helpers }) => [agent, ...helpers.map((kid) => kid.agent)]);
+    expect(placed.map((agent) => agent.terminal).sort()).toEqual(["t1", "t2", "t3", "t4", "t5"]);
+  });
+
+  test("reads an unlisted terminal's pin from its herdr.pinned label", () => {
+    const entries = stripAgents([], [], [
+      terminal("t9", "/x", { labels: { "herdr.pinned": "1" } }),
+      terminal("t8", "/x", { labels: { "herdr.pinned": "" } }),
+    ], []);
+    expect(entries.map(({ terminal, pinned }) => [terminal, pinned])).toEqual([["t9", true], ["t8", false]]);
+    expect(agentRailModel(entries).groups.map((group) => [group.id, group.members.map((m) => m.agent.terminal)]))
+      .toEqual([["pinned", ["t9"]], ["status-idle", ["t8"]]]);
+  });
+
   test("promotes a live child whose parent has ended to a top-level row", () => {
     const entries = stripAgents(boxes, [], [
       terminal("ended", "/work/app", { state: "exited" }),

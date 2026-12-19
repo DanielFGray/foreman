@@ -89,7 +89,9 @@ export const stripAgents = (boxes, listed, terminals, panes) => {
       spaceName: agent?.space_name ?? null,
       tab: agent?.tab ?? null,
       tabName: agent?.tab_name ?? null,
-      pinned: Boolean(agent?.pinned),
+      // herdr keeps a pin as the terminal's `herdr.pinned` label (non-empty when
+      // pinned); AgentInfo carries it only for terminals agents() lists.
+      pinned: agent?.pinned ?? Boolean(terminal.labels?.["herdr.pinned"]),
       focused: Boolean(agent?.focused),
       seq: agent?.seq ?? 0,
       name: pane?.name || agent?.pane_name || terminal.name || title,
