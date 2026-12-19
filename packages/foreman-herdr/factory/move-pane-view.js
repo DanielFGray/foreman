@@ -2,7 +2,7 @@
 // lists the spaces on the pane's machine, then moves the pane: park it (its pane
 // goes and Herdr clears its labels), label it into the target tab, wait until
 // the pane shows in that tab, then select the space, tab and pane. Adapted from
-// herdr-app's `move-pane` mod (Apache-2.0; see NOTICE).
+// the move-pane mod of the herdr-dfg layout set, which has no upstream.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { checking, closeOverlay, exec, focused, hc, notify, panes, props, run, setShared, shared, spaces } from "herdr";

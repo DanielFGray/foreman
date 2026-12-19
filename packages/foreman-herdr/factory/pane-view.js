@@ -1,8 +1,8 @@
 // The pane header (`part: "pane"`), drawn once over each pane of a tab: the
 // pane's name, folder and branch, its status, and on hover its split, zoom and
 // close buttons. A right-click opens the pane's menu (`pane.js`) through the
-// factory's menu popup. Adapted from herdr-app's `sheet-pane-dfg` mod
-// (Apache-2.0; see NOTICE).
+// factory's menu popup. Adapted from the sheet-pane mod of herdr-app, as copied
+// into the herdr-dfg layout set (Apache-2.0; see NOTICE).
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { home, panes, props, run, terminals, theme } from "herdr";
@@ -78,6 +78,7 @@ export const paneView = (base, view) => {
     .when(p.zoomed, (el) =>
       el.child(
         h_flex()
+          .id(`ph-zoomed-${p.pane}`)
           .flex_none()
           .h(20)
           .px(7)

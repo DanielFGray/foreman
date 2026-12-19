@@ -1,6 +1,7 @@
 // Rules of the pane header (`pane-view.js`): what a pane is called, where it
 // is, the ink that reads on its program's background, and the right-click
-// menu. Adapted from herdr-app's `sheet-pane-dfg` mod (Apache-2.0; see NOTICE).
+// menu. Adapted from the sheet-pane mod of herdr-app, as copied into the
+// herdr-dfg layout set (Apache-2.0; see NOTICE).
 
 // The name a pane shows. A program that sets no title leaves its terminal
 // address ("t16") as the title, and an address is not a name.

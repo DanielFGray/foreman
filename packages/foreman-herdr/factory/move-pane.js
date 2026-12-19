@@ -1,7 +1,7 @@
 // Rules of the move-pane overlay (`move-pane-view.js`): which spaces a pane can
 // move to, how its terminal is labelled into the target tab, and the avatar
-// colour of each space. Adapted from herdr-app's `move-pane` mod (Apache-2.0;
-// see NOTICE).
+// colour of each space. Adapted from the move-pane mod of the herdr-dfg
+// layout set, which has no upstream.
 
 // The theme colours a space's avatar can take, in the order a new space gets them.
 export const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
