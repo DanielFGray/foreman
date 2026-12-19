@@ -89,11 +89,12 @@ findings with `foreman correct`. Foreman opens a new author run (work
 `correction`) in a new terminal that resumes the author's harness session, and
 the reviewer's run stays open, unless the fleet is full: then the round takes the
 reviewer's slot and that run closes `released` (no verdict, no charge), and a
-fresh review follows. The round's author names `done` when it has fixed
-the findings. That exit ends the round's run only: it never places the task, so
-the task stays at its review, and the reviewer names its own exit on the tip the
-round left (a released reviewer's place goes to the fresh review). The limit is `MAX_ROUNDS` in `src/lap.ts`, which is two, and it is
-the count of the lap's correction runs.
+fresh review follows. The round's author names `done` when it has fixed the
+findings. That exit ends the round's run only: it never places the task, so the
+task stays at its review, and the reviewer names its own exit on the tip the
+round left (a released reviewer's place goes to the fresh review). The limit is
+`MAX_ROUNDS` in `src/lap.ts`, which is two, and it is the count of the lap's
+correction runs.
 
 ## Rules
 
