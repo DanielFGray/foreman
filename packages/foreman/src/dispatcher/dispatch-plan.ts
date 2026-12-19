@@ -1,7 +1,7 @@
-import { unblockedOf } from "../run-step.ts";
 import { Option } from "effect";
 import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
+import { unblockedOf } from "../run-step.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, landedCommit, reviewedBy, roleAtWork } from "../lap.ts";

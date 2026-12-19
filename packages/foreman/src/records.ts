@@ -58,6 +58,9 @@ export interface Endings {
   readonly review?: Ending;
 }
 
+/** The statuses of a task released to the queue: `blocked` is a remote tracker's open task with an open blocker. */
+const UNCLAIMED: ReadonlySet<string> = new Set(["open", "blocked"]);
+
 /**
  * Foreman's records of the work: the runs on each task (who worked it, on
  * which rung, how it ended, on which commit), the rungs charged with failing
@@ -372,16 +375,31 @@ export class Records extends Context.Service<Records>()("Records", {
         .pipe(Effect.flatMap(withRuns)),
 
       /**
-       * Every open task with a park: released to the queue and parked, as a
-       * task whose blocked run waits on another task is. The store's `ready`
+       * Every unclaimed task with a park: released to the queue and parked, as
+       * a task whose blocked run waits on another task is. The store's `ready`
        * leaves out a task with an open blocker, so without this read such a
-       * task is on no list while it waits.
+       * task is on no list while it waits. A remote tracker reports that task
+       * as `blocked`, the tasks store as `open`. A task its tracker will not
+       * read is left out, as `ready` leaves out a project whose tracker does
+       * not answer, so one tracker cannot stop the reading of the others.
        */
       parkedOpen: runs.parkedTasks.pipe(
-        Effect.flatMap((ids) => Effect.forEach(ids, (id) => tracker.lookup(id))),
+        Effect.flatMap((ids) =>
+          Effect.forEach(ids, (id) =>
+            tracker
+              .lookup(id)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(`parked ${id} left out: ${error.message}`).pipe(
+                    Effect.as(Option.none<TaskItem>()),
+                  ),
+                ),
+              ),
+          ),
+        ),
         Effect.map((found) =>
           found.flatMap((item) =>
-            Option.isSome(item) && item.value.status === "open" ? [item.value] : [],
+            Option.isSome(item) && UNCLAIMED.has(item.value.status) ? [item.value] : [],
           ),
         ),
         Effect.flatMap(withRuns),

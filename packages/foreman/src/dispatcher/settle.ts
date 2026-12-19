@@ -239,6 +239,13 @@ export const makeSettle = Effect.gen(function* () {
     );
     const returned = new Set(overtaken.map(({ task }) => task.id));
 
+    // A reviewer's blocked ending decides the lap whatever its correction
+    // round does: the round cannot name one, and the blocker is what its
+    // author waits on. So the handoff waits only for the review pane, and a
+    // round that stops or waits beside it is no stop of its own. The round
+    // places the task at its author, so the task is in `working`, not `review`.
+    const reviewBlocked = (task: Item) => blockedOf(task, "review") !== undefined;
+
     // Landing writes to the operator's checkout, so it waits for the policy
     // like every step that spends: an approved branch stays approved. The
     // plan holds only the landings the policy permits.
@@ -314,18 +321,20 @@ export const makeSettle = Effect.gen(function* () {
     // here, before the run closes, because a charging exit wired onward (a
     // drawn cycle) never passes the return path that charges the others.
     yield* Effect.forEach(
-      current.review.filter(({ task, worker }) => {
-        const pipeline = pipelineOf(task);
-        return (
-          pipeline !== undefined &&
-          !returned.has(task.id) &&
-          (worker === undefined || !isBusy(worker)) &&
-          endedAt(pipeline, task)
-        );
-      }),
+      [...current.review, ...current.working.filter(({ task }) => reviewBlocked(task))].filter(
+        ({ task, worker }) => {
+          const pipeline = pipelineOf(task);
+          if (pipeline === undefined || returned.has(task.id)) return false;
+          if (reviewBlocked(task)) {
+            const pane = worker?.roles.get("review");
+            return pane === undefined || !isBusy(pane);
+          }
+          return (worker === undefined || !isBusy(worker)) && endedAt(pipeline, task);
+        },
+      ),
       ({ task, worker }) =>
         Effect.gen(function* () {
-          const role = roleAtWork(task);
+          const role = reviewBlocked(task) ? "review" : roleAtWork(task);
           // The commits an author that named no exit wrote close with its run.
           const project = role === "author" ? yield* projectFor(task.project) : undefined;
           const range = project ? yield* rangeOf(task, project) : undefined;
@@ -445,7 +454,9 @@ export const makeSettle = Effect.gen(function* () {
     yield* Effect.forEach(
       current.owned.filter(({ task, worker }) => {
         // A hand worker is never settled: its turn ending is not the end of the task.
-        if (worker.owner !== "foreman" || returned.has(task.id)) return false;
+        if (worker.owner !== "foreman" || returned.has(task.id) || reviewBlocked(task)) {
+          return false;
+        }
         const pipeline = pipelineOf(task);
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
         return (

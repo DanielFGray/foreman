@@ -617,7 +617,7 @@ class World {
     ),
     parkedOpen: Effect.sync(() =>
       [...this.tasks.values()].filter(
-        (task) => task.status === "open" && task.parked !== undefined,
+        (task) => ["open", "blocked"].includes(task.status) && task.parked !== undefined,
       ),
     ),
     // The rows the dispatcher writes are applied as the tracer applies them;
@@ -3370,6 +3370,58 @@ describe("naming an exit", () => {
           expect(world.tasks.get(task.id)?.parked).toBeUndefined();
         }),
     );
+
+    for (const pane of ["blocked", "settled"] as const) {
+      it.live(
+        `a reviewer's blocked-decision beside a round that names no exit, its pane ${pane}, parks with its notes and counts no attempt`,
+        () =>
+          Effect.gen(function* () {
+            const task = item("ts-round", "in_progress", [], "test", [
+              authorDone("cheap"),
+              reviewRun("dear", { commit: "c1" }),
+              roundRun("cheap"),
+            ]);
+            const question = item("ts-question", "proposed", []);
+            const world = new World(task, question);
+            world.edges.push({ item: task.id, dependsOn: question.id });
+            world.branches.set(`foreman/${task.id}`, {
+              branch: `foreman/${task.id}`,
+              merged: false,
+              empty: false,
+              stale: undefined,
+              tip: "c2",
+            });
+            world.workers.set(task.id, {
+              ...worker(task.id, "review", "settled"),
+              roles: new Map([
+                ["review", { state: "settled", since: undefined }],
+                ["author", { state: pane, since: undefined }],
+              ]),
+            });
+
+            expect(
+              yield* named(world, task.id, "blocked-decision", "filed ts-question", "review"),
+            ).toMatchObject({ _tag: "Named" });
+            yield* tick(world);
+            yield* tick(world);
+
+            const parked = world.tasks.get(task.id)!;
+            expect(parked.parked).toBe("blocked (decision) at review: filed ts-question");
+            expect(parked.status).toBe("open");
+            expect(parked.charges).toEqual([]);
+            expect(attemptsOf(parked, ["cheap", "dear"])).toBe(0);
+            expect(parked.runs.find((run) => run.role === "review")?.ending).toEqual(
+              Option.some("blocked-decision"),
+            );
+            expect(world.stopped).toEqual(
+              expect.arrayContaining([
+                [task.id, "review"],
+                [task.id, "author"],
+              ]),
+            );
+          }),
+      );
+    }
 
     it.live("a correction round may not name one: its reviewer decides", () =>
       Effect.gen(function* () {

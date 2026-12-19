@@ -450,6 +450,7 @@ const ChargeRow = S.Struct({
   forgiven_at: S.OptionFromNullOr(S.String),
 });
 const ParkRow = S.Struct({ task: S.String, reason: S.String });
+const ParkedTaskRow = S.Struct({ task: S.String });
 
 /** A fleet event as written: the feed's `kind`, the task it is about, and one line. */
 export interface NewFleetEvent {
@@ -911,8 +912,8 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       });
 
     /** Every parked task's id. */
-    const parkedTasks = sql`SELECT task, reason FROM parks`.pipe(
-      Effect.flatMap(rowsOf(ParkRow)),
+    const parkedTasks = sql`SELECT task FROM parks`.pipe(
+      Effect.flatMap(rowsOf(ParkedTaskRow)),
       Effect.map((rows) => rows.map((row) => row.task)),
     );
 
