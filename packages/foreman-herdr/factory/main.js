@@ -145,7 +145,7 @@ export default class Factory extends View {
     // (`chrome-bar.js`) are this mod too.
     this.part = props()?.part ?? "floor";
     if (this.part === "bar") return initBar(this, cx);
-    if (this.part === "tabs") return initTabs(this, cx);
+    if (this.part === "tabs") return initTabs(this);
     if (this.part === "window") return;
     if (this.part === "menu") return initMenu(this, cx);
     if (this.part === "say") return initSay(this, cx);
@@ -910,14 +910,14 @@ export default class Factory extends View {
     await this.client?.close();
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     if (this.part === "window") return windowBar(t, props());
     if (this.part === "menu") return menuView(t, this);
     if (this.part === "say") return sayView(t, this);
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);
-    if (this.part === "tabs") return tabsView(t, this);
+    if (this.part === "tabs") return tabsView(t, this, cx);
     if (this.part === "pipeline") return resizable(t, this, "pipeline", pipelineView(t, this));
     if (this.part === "tasks") return resizable(t, this, "tasks", tasksView(t, this));
     if (this.part === "usage") return usagePanel(t);

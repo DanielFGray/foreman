@@ -3,6 +3,7 @@ import { div, image, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { openOverlay, panes, run, settings, spaces } from "herdr";
 import {
+  activeKey,
   hiddenTabs,
   moveIndex,
   overflowMenu,
@@ -18,9 +19,7 @@ const ICONS = "mods/factory/icons";
 const MEASURE_MS = 30;
 const TAB_GAP = 3;
 
-// `cx` is init's context: it outlives the call, and render has none of its own.
-export const initTabs = (view, cx) => {
-  view.cx = cx;
+export const initTabs = (view) => {
   view.pressed = null;
   view.scroll = ScrollHandle.new();
   view.shown = [];
@@ -54,14 +53,15 @@ const measure = (view, cx) => {
   });
 };
 
-export const tabsView = (t, view) => {
+export const tabsView = (t, view, cx) => {
   const space = spaces().find((one) => one.active);
   const shown = space?.tabs ?? [];
   const allPanes = panes();
   view.shown = shown;
   const active = shown.findIndex((tab) => tab.active);
-  // A tab picked from the overflow menu or the wheel can sit out of view.
-  const selected = shown[active]?.id ?? null;
+  // A tab picked from the overflow menu or the wheel, or the active tab moved
+  // by a drag, can sit out of view.
+  const selected = activeKey(shown);
   if (selected !== view.selected) {
     view.selected = selected;
     if (active >= 0) view.scroll.scroll_to_item(active);
@@ -80,7 +80,7 @@ export const tabsView = (t, view) => {
   const shape = tabShape(shown);
   if (shape !== view.shape) {
     view.shape = shape;
-    measure(view, view.cx);
+    measure(view, cx);
   }
   const hiddenLeft = view.edges.left.filter((id) => ids.has(id));
   const hiddenRight = view.edges.right.filter((id) => ids.has(id));
@@ -124,7 +124,7 @@ export const tabsView = (t, view) => {
       .on_click(() => view.openMenu(`${hidden.length} more`, overflowMenu(hidden, shown, allPanes)))
       .child(side === "left" ? `‹ ${hidden.length}` : `${hidden.length} ›`);
 
-  const tabItem = (tab) => {
+  const tabItem = (tab, index) => {
     const lead = tabLead(tab, allPanes);
     const program = lead?.program;
     const name = tabLabel(tab, lead);
@@ -146,6 +146,11 @@ export const tabsView = (t, view) => {
         const scaled = width / settings().zoom;
         if (view.widths.get(tab.id) === scaled) return;
         view.widths.set(tab.id, scaled);
+        // A rename or status dot on this or an earlier tab can push the active one out.
+        if (index <= active) {
+          view.scroll.scroll_to_item(active);
+          cx.notify();
+        }
         measure(view, cx);
       })
       .on_mouse_down("left", (event, cx) => {

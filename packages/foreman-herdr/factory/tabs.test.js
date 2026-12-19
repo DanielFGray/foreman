@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  activeKey,
   hiddenTabs,
   moveIndex,
   overflowMenu,
@@ -210,5 +211,18 @@ describe("tabShape", () => {
     expect(tabShape(row(["a", "b"], "a"))).not.toBe(base);
     expect(tabShape(row(["b", "a", "c"], "a"))).not.toBe(base);
     expect(tabShape(row(["a", "b", "c"], "b"))).not.toBe(base);
+  });
+});
+
+describe("activeKey", () => {
+  const row = (ids, active) => ids.map((id) => ({ id, active: id === active }));
+
+  test("changes when the active tab moves, though its id stays", () => {
+    expect(activeKey(row(["a", "b", "c"], "a"))).not.toBe(activeKey(row(["b", "c", "a"], "a")));
+  });
+
+  test("is stable for the same row, and null with no active tab", () => {
+    expect(activeKey(row(["a", "b"], "b"))).toBe(activeKey(row(["a", "b"], "b")));
+    expect(activeKey(row(["a", "b"], null))).toBeNull();
   });
 });

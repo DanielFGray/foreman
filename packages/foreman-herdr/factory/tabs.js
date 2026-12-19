@@ -130,3 +130,10 @@ export const wheelStep = (swipe, event, now) => {
 // re-measure overflow even when no element changed size.
 export const tabShape = (tabs) =>
   `${tabs.map((tab) => tab.id)}|${tabs.find((tab) => tab.active)?.id ?? ""}`;
+
+// Names the active tab and its place in the row; a change means the row must
+// scroll to it, also when a move kept the id but changed the index.
+export const activeKey = (tabs) => {
+  const index = tabs.findIndex((tab) => tab.active);
+  return index < 0 ? null : `${tabs[index].id}@${index}`;
+};
