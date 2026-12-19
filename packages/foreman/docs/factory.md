@@ -68,9 +68,14 @@ git reads (`scripts/first-reading.ts` measures the wait).
   why it takes no step for each candidate it skips (`Plan.waits`), and
   `stepsOf` (`src/dispatcher/steps.ts`) turns that into one step per offered
   task, which the reading publishes on its placement. A step moves; or it
-  waits for power, naming the spent or paused accounts of the block's seats
-  and the first instant the dispatcher's own seat choice could start it
-  (`quotaFreesAt`); or another rule holds it, in the plan's words. A stage is
+  waits for power, naming the accounts that stop the block's seats (spent,
+  on break, or one the task's own agent stopped on a usage wall, which no
+  reading shows) and the first instant the dispatcher's own seat choice
+  could start it (`quotaFreesAt`; unknown for a usage wall); or another rule
+  holds it, in the plan's words. Fallback work whose own seats could run
+  waits for power on every stopped account, because fallback starts only
+  while some account has room. A block that waits with no seat stopped is
+  held: no seat it may draw. A stage is
   the first of these that holds:
   - `working`: a task at the stage runs, has ended and waits to settle, or
     moves this tick (the queue works when a task it handed on moves).

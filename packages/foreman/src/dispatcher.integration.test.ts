@@ -4002,6 +4002,192 @@ describe("a spent account and the reviewers", () => {
     );
   };
 
+  describe("the floor's stalls over spent accounts", () => {
+    const CHEAP = testRung("cheap", { harness: "opencode", model: "openai/gpt" });
+    const DEAR = testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" });
+    const BOTH = ["openai subscription", "anthropic subscription"];
+
+    /** The floor after one tick over `world` with these accounts spent and this ladder. */
+    const floorWith = (world: World, quota: Layer.Layer<Quota>, ladder: Ladder = [CHEAP, DEAR]) => {
+      usePolicy({ ...ALLOWED, slots: 1 });
+      return Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(
+        Effect.provide(
+          layerOn(
+            world,
+            quota,
+            seatsLayer(ladder, [
+              testReviewer("cheap", { harness: "opencode", model: "openai/gpt" }),
+              testReviewer("dear", { harness: "opencode", model: "anthropic/claude" }),
+            ]),
+          ),
+        ),
+        Effect.map(floorOf),
+      );
+    };
+
+    /** The example drawing with its author block pinned to the rung `model`. */
+    const pinAuthor = (model: string) =>
+      writeFileSync(
+        join(policies, "pipelines.json"),
+        JSON.stringify({
+          pipelines: {
+            test: {
+              nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+                node.kind === "agent" && node.role === "author" ? { ...node, model } : node,
+              ),
+            },
+          },
+        }),
+      );
+
+    const fresh = () => new World(item("ts-fresh", "open", []));
+
+    it.live("every author rung on a spent account leaves the author stage without power", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls, slots } = yield* floorWith(world, quotaSpending(BOTH));
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({ _tag: "no-power", accounts: BOTH, freeAt: null });
+        expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
+      }),
+    );
+
+    it.live("one rung whose account can pay keeps the author stage working", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls, slots } = yield* floorWith(world, quotaSpending(["openai subscription"]));
+
+        expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+        expect(stalls?.author).toEqual({ _tag: "working" });
+        expect(slots).toEqual([{ task: "ts-fresh", stall: { _tag: "working" } }]);
+      }),
+    );
+
+    it.live("a block pinned to one rung has no power on that rung's account alone", () =>
+      Effect.gen(function* () {
+        pinAuthor("cheap");
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(["openai subscription"]));
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({
+          _tag: "no-power",
+          accounts: ["openai subscription"],
+          freeAt: null,
+        });
+      }),
+    );
+
+    it.live("an account whose usage cannot be read is never spent", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const unreadable = Layer.succeed(Quota, {
+          usage: (spends: Spends) =>
+            Effect.fail(
+              new QuotaError({
+                account: spendsName(spends),
+                detail: "no usage source",
+                permanent: true,
+              }),
+            ),
+        });
+        const { stalls } = yield* floorWith(world, unreadable, [CHEAP]);
+
+        expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+        expect(stalls?.author).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("an unmetered rung on a spent account still works", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(["openai subscription"]), [
+          { ...CHEAP, unmetered: true },
+        ]);
+
+        expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+        expect(stalls?.author).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("a retired rung's account is not one the author stage waits on", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(BOTH), [
+          CHEAP,
+          { ...DEAR, enabled: false },
+        ]);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({
+          _tag: "no-power",
+          accounts: ["openai subscription"],
+          freeAt: null,
+        });
+      }),
+    );
+
+    it.live("a block pinned to a rung that may not author waits on the ladder, not on power", () =>
+      Effect.gen(function* () {
+        pinAuthor("dear");
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending([]), [
+          CHEAP,
+          { ...DEAR, enabled: false },
+        ]);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({
+          _tag: "no-input",
+          waiting: 1,
+          why: "author has no seat it may draw",
+        });
+      }),
+    );
+
+    it.live("a project whose pipeline is stopped has no stage that waits on power", () =>
+      Effect.gen(function* () {
+        pinAuthor("no-such-rung");
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(BOTH));
+        const idle = { _tag: "no-input", waiting: 0, why: null };
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls).toEqual({
+          queue: idle,
+          author: idle,
+          review: idle,
+          proof: idle,
+          landing: idle,
+        });
+      }),
+    );
+
+    it.live(
+      "a task its own agent stopped on a usage wall has no power, and names that account",
+      () =>
+        Effect.gen(function* () {
+          // The reading shows the account with room: only the task's run records the wall.
+          const world = new World(
+            item("ts-walled", "open", [], "test", [
+              authorRun("cheap", { open: false, ending: "walled" }),
+            ]),
+          );
+          const { stalls } = yield* floorWith(world, quotaSpending([]), [CHEAP]);
+
+          expect(world.spawned).toEqual([]);
+          expect(stalls?.author).toEqual({
+            _tag: "no-power",
+            accounts: ["openai subscription"],
+            freeAt: null,
+          });
+        }),
+    );
+  });
+
   it.live("spreads one tick's slots across accounts rather than stacking them", () =>
     Effect.gen(function* () {
       // Every free slot reads the same allowances, so without spreading the whole
