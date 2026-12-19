@@ -146,16 +146,24 @@ git reads (`scripts/first-reading.ts` measures the wait).
   four tokens (`MIN_GAP` in `src/pipeline-layout.ts`). A block's rate label
   still counts every waiting token at it, queued or not
   (`packages/foreman-herdr/factory/drawing.js`, `floor.js`).
-- **Agent strip** (`agent-strip.js`, `agent-strip-view.js`). Under the header,
-  icons show the live Claude, Codex, Pi and OpenCode terminals on this machine,
-  including child terminals with no pane. The "other" group comes first,
-  followed by groups for registered projects. The deepest project checkout
-  that contains the terminal's current folder owns the terminal. Within a
-  group, a live child follows its parent and has a smaller glyph.
-  Each ring shows working, needs you, idle or done. Hover shows the terminal
-  name, its task title when known from the `fm.task` label, model when reported
-  or set on the command line, and age since the terminal started. Left-click
-  runs `agent.focus`. Right-click opens the terminal menu.
+- **Agent rail and strip** (`agent-strip.js`, `agent-rail-view.js`,
+  `agent-strip-view.js`). One list model (`agentRailModel`) feeds two
+  densities:
+  - _Side rail_ (`part: "rail"`): collapsible vertical list of every terminal
+    `agents()` lists across local and remote machines, its live child helpers,
+    and unlisted harness terminals. Shows program icon, `space · tab`, remote
+    machine, foreman project/task/model, time in status (`AgentInfo.since`),
+    pins (via `terminal.pin`), and helper sub-agent trees. Groups by urgency
+    (`Needs you` / `Done` / `Working` / `Idle`) or by space (synced through
+    `shared("agents.sort")`) and publishes the focusable stepping order with
+    `setAgentOrder` for `alt-up`/`alt-down`. Collapsing resizes the
+    `agent-rail` layout block through `layout.resize`.
+  - _Top-bar strip_ (`agent-strip-view.js`): collapsed horizontal icon view of
+    the same model. Hover shows name, `space · tab`, machine, project, task
+    title, model, time in status (`AgentInfo.since`), and status.
+  In both views, left-click focuses the pane in place (`focusAgent`, falling
+  back to `terminal.peek` for pane-less helpers); right-click opens the
+  terminal menu.
 - **Terminal chips** (`handsOf` in `packages/foreman-herdr/factory/floor.js`).
   Terminals in the agent strip leave the chip row. Other terminals appear in
   the action row of the project whose deepest checkout contains their live
@@ -167,7 +175,11 @@ git reads (`scripts/first-reading.ts` measures the wait).
   draws them). herdr has no menu API for a mod, so a right-click opens a
   `popup` overlay at the pointer that is another copy of this mod
   (`part: "menu"`), with the items as props. An item with a confirm text asks
-  on its first click and runs on its second. A chip's menu: show (by the
+  on its first click and runs on its second. A terminal's menu
+  (`openTerminalMenu` in `show.js`, the same for chips, the top-bar strip and
+  the rail) leads with the question a waiting Claude Code agent asks, read
+  from hc as the menu opens, so no copy of the mod keeps question state for
+  another. A chip's menu: show (by the
   placement rule), move to a window, rename (`pane.rename`, through a text
   input in the popup) and end (`terminal.kill`, with confirm). A card's
   and a tile's menu has, for each space of the card or tile: select
@@ -560,6 +572,20 @@ a block that drags the window (root `"titlebar": "none"`):
   "size": { "px": 32 },
   "window_drag": true,
   "content": { "mod": "factory", "props": { "part": "bar" } }
+}
+```
+
+To place the collapsible agent rail beside the layout (for example inside
+`sheet` in `foreman-left.json`):
+
+```json
+{
+  "id": "agent-rail",
+  "type": "block",
+  "size": { "px": 260 },
+  "min": 44,
+  "max": 420,
+  "content": { "mod": "factory", "props": { "part": "rail" } }
 }
 ```
 

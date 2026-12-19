@@ -6,7 +6,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { home, panes, props, run, terminals, theme } from "herdr";
-import { openMenuPopup } from "./menu-view.js";
+import { openMenu } from "./show.js";
 import { folderOf, headerInk, paneMenu, paneName } from "./pane.js";
 
 const ICONS = "mods/factory/icons";
@@ -61,7 +61,7 @@ export const paneView = (base, view) => {
     .on_click(() => run("pane.focus", { pane: p.pane }))
     .on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
-      openMenuPopup(
+      openMenu(
         name,
         paneMenu({
           pane: p.pane,
