@@ -56,6 +56,7 @@ import {
   triageOf,
 } from "./triage.js";
 import { fade } from "./style.js";
+import { slotsLine } from "./stalls.js";
 import { doingNow, paceOf, paceText, stepOf } from "./progress.js";
 import { killCommand, panelOf, powerBadges } from "./power.js";
 import { badgeView, powerPanel } from "./power-panel.js";
@@ -1521,6 +1522,15 @@ export default class Factory extends View {
           .gap(4)
           .items_center()
           .child(fixed(`${f.slots} slots`, 52))
+          .when(slotsLine(f.slotStalls) !== null, (el) => {
+            const line = slotsLine(f.slotStalls);
+            return el.child(
+              div()
+                .text_color(line.stopped ? t.blocked : t.muted)
+                .tooltip(line.tip)
+                .child(line.text),
+            );
+          })
           .child(
             chip(
               t,

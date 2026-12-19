@@ -3,6 +3,7 @@
 import { blockStatsOf, isIdle, tokensByBlock } from "./floor.js";
 import { BOTTLENECK_MIN_WAITING, clearsInHours, findingText } from "./findings.js";
 import { formatBytes } from "./power.js";
+import { stallLines } from "./stalls.js";
 
 // Only these blocks are steps on a card's belt; the rest (sources, routers,
 // workspace blocks) hold a task for no time worth a count.
@@ -121,22 +122,6 @@ export const cardOf = (box, production, power, findings, drawing = null, focused
           },
   };
 };
-
-// What a stalled stage says, as one line each: "author: no power, acct-a back
-// 03:00". Only a stage that holds work back is listed (no power, or output
-// full); an idle stage ("no input") and a working one say nothing on a card.
-// The web floor shows every stage's reason.
-export const stallLines = (stalls) =>
-  Object.entries(stalls ?? {}).flatMap(([stage, stall]) => {
-    if (stall._tag === "no-power") {
-      const back = stall.freeAt === null ? "return unknown" : `back ${clockOf(stall.freeAt)}`;
-      return [`${stage}: no power, ${stall.accounts.join(", ")} ${back}`];
-    }
-    return stall._tag === "output-full" ? [`${stage}: output full, waits on ${stall.waitsOn}`] : [];
-  });
-
-const clockOf = (iso) =>
-  new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // The card's status light, as a machine on a factory floor shows one: `alert`
 // when something waits on the operator, `unbuilt` when the project has no
