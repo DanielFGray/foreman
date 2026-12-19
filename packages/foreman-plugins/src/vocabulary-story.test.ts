@@ -7,10 +7,7 @@ import { makeWireHost } from "./wire-host.ts";
 import { quiet } from "foreman/test-wait";
 
 /** The fixture: this view's frames, as the plugin host sends them. */
-const fixture = new URL(
-  "../tests/fixtures/plugin-vocabulary.json",
-  import.meta.url,
-);
+const fixture = new URL("../tests/fixtures/plugin-vocabulary.json", import.meta.url);
 
 /** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
 const settle = quiet();
