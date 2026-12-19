@@ -38,7 +38,7 @@ import {
 import { openAgentOf, stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
-import { awaitingLanding, endedAt, isBusy, runningPipeline } from "./placement.ts";
+import { awaitingLanding, endedAt, isBusy, isLive, runningPipeline } from "./placement.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { makeLanding } from "./landing.ts";
 import { breakEndFor, type Interpretation } from "./model.ts";
@@ -352,9 +352,7 @@ export const makeSettle = Effect.gen(function* () {
         ) {
           return [];
         }
-        const spent = [...worker.roles].flatMap(([role, pane]) =>
-          pane.state === "gone" ? [] : [role],
-        );
+        const spent = [...worker.roles].flatMap(([role, pane]) => (isLive(pane) ? [role] : []));
         return spent.length === 0 ? [] : [{ worker, spent }];
       }),
       ({ worker, spent }) =>

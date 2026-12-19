@@ -46,10 +46,18 @@ export type RunEvent =
   /** An author starts at its block: the task is claimed and its run opens. */
   | { readonly _tag: "AuthorStarted"; readonly run: NewRunInput }
   /**
-   * The lap's author starts a correction round: a run of its own, opened while
-   * the reviewer that sent the findings stays open. The task keeps its status.
+   * The lap's author starts a correction round: a run of its own. The task
+   * keeps its status. The reviewer that sent the findings stays open, unless
+   * the round takes its slot (`takesReviewSlot`): then that reviewer's run
+   * closes `released` in the same write, with no verdict and no charge. The
+   * author's exit still stands the task at its review, so a fresh review
+   * follows the round.
    */
-  | { readonly _tag: "RoundStarted"; readonly run: NewRunInput }
+  | {
+      readonly _tag: "RoundStarted";
+      readonly run: NewRunInput;
+      readonly takesReviewSlot: boolean;
+    }
   /** A new author replaces one whose pane vanished, whose run ends `vanished`. */
   | { readonly _tag: "AuthorReplaced"; readonly run: NewRunInput }
   /**
@@ -242,7 +250,10 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
     case "AuthorStarted":
       return step({ move: "claim", open: event.run });
     case "RoundStarted":
-      return step({ open: event.run });
+      return step({
+        open: event.run,
+        ...(event.takesReviewSlot ? { close: { review: "released" } } : {}),
+      });
     case "AuthorReplaced":
       return step({ move: "claim", close: { author: "vanished" }, open: event.run });
     case "ReviewStarted":

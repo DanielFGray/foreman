@@ -210,6 +210,17 @@ const scenarios: Record<string, ReadonlyArray<(id: string) => RunEvent>> = {
     fixed({ _tag: "Broke" }),
     fixed({ _tag: "Climbed" }),
   ],
+  "a round takes its reviewer's slot in one write": [
+    authorOn("cheap"),
+    fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
+    fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
+    reviewOn("dear", "c1"),
+    (id) => ({
+      _tag: "RoundStarted",
+      run: { ...started(id, "author", "cheap"), work: "correction" },
+      takesReviewSlot: true,
+    }),
+  ],
 };
 
 /** The kinds of the events each scenario writes to the fleet's feed, in order. */
@@ -262,6 +273,12 @@ const feeds: Record<keyof typeof scenarios, ReadonlyArray<EventKind>> = {
     "decided",
     "decided",
     "returned",
+  ],
+  "a round takes its reviewer's slot in one write": [
+    "dispatched",
+    "decided",
+    "dispatched",
+    "dispatched",
   ],
   "a requeued task closes its open run, and its exit stands": ["dispatched", "decided", "returned"],
   "a landing that conflicts, breaks, and is climbed by hand": [
@@ -346,6 +363,38 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
           mine.filter((event) => event.text.includes(id) || event.text.startsWith(event.kind)),
         ).toEqual([]);
       }),
+    );
+  }
+
+  for (const takesReviewSlot of [true, false]) {
+    it.effect(
+      `a round that ${takesReviewSlot ? "takes" : "leaves"} its reviewer's slot stores the review ${takesReviewSlot ? "released, with no charge" : "open"}`,
+      () =>
+        Effect.gen(function* () {
+          const id = yield* run((_, tracker) =>
+            tracker.add({ project: "foreman", title: "round", description: "", labels: [] }),
+          );
+          const events: ReadonlyArray<(id: string) => RunEvent> = [
+            ...scenarios["a round takes its reviewer's slot in one write"]!.slice(0, -1),
+            (task) => ({
+              _tag: "RoundStarted",
+              run: { ...started(task, "author", "cheap"), work: "correction" },
+              takesReviewSlot,
+            }),
+          ];
+          for (const eventOf of events) {
+            const stored = yield* run((records) => records.show(id));
+            yield* run((records) =>
+              records.write({ id, project: "foreman" }, stepOf(stored, eventOf(id), rules).row),
+            );
+          }
+          const stored = yield* run((records) => records.show(id));
+          expect(stored.runs.filter((entry) => entry.role === "review")).toMatchObject([
+            takesReviewSlot ? { open: false, ending: Option.some("released") } : { open: true },
+          ]);
+          expect(stored.runs.at(-1)).toMatchObject({ work: "correction", open: true });
+          expect(stored.charges).toEqual([]);
+        }),
     );
   }
 

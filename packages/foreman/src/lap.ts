@@ -94,8 +94,9 @@ export const reviewFailedBy = (task: Runs): ReadonlyArray<string> =>
 
 /**
  * The lap's last run that named an exit: the one that placed the task where it
- * is. A correction round's exit places nothing: the task stays where the open
- * review has it.
+ * is. A correction round's exit places nothing: the task stays at the review
+ * its author's exit placed it at, the open one or, when the round took the
+ * reviewer's slot, the one that follows the round.
  */
 export const lastExit = (task: Runs): Run | undefined =>
   lapOf(task).findLast((run) => !isRound(run) && Option.exists(run.ending, isExit));

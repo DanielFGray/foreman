@@ -1,7 +1,7 @@
 import { protectionVerdictOf, RETURNED_PROTECTION } from "../protected-hold.ts";
 import { Option } from "effect";
 import { authorClaim, directBase, lapOf } from "../lap.ts";
-import { labelFor, type Worker } from "../fleet.ts";
+import { labelFor, type Pane, type Worker } from "../fleet.ts";
 import {
   type AgentNode,
   type LandNode,
@@ -131,9 +131,12 @@ export const noSeatLeft = (role: AgentNode["role"]): string =>
 export const isBusy = (worker: Worker): boolean =>
   worker.state === "working" || worker.state === "blocked";
 
+/** Whether a role's pane has not ended: a live pane holds a slot. */
+export const isLive = (pane: Pane): boolean => pane.state !== "gone";
+
 /** The agents a worker still has: every role's pane that has not ended. */
 export const liveAgents = (worker: Worker): number =>
-  [...worker.roles.values()].filter((pane) => pane.state !== "gone").length;
+  [...worker.roles.values()].filter(isLive).length;
 
 /**
  * Slots the policy leaves for one more agent: the tick fills them, and

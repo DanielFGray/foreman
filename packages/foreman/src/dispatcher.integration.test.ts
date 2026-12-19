@@ -221,6 +221,12 @@ class World {
   readonly closed: string[] = [];
   readonly stopped: Array<[string, string]> = [];
   readonly spawned: Array<[string, string]> = [];
+  /** The most agents the fleet held live at once, counted after each spawn. */
+  peakLive = 0;
+  /** A tracker log containing this text fails, as a tracker that will not take the write. */
+  logRefusing: string | undefined = undefined;
+  /** The round count fails, as a store that will not take the write. */
+  countRoundFails = false;
   /** The session each spawn resumed or was given, in spawn order. */
   readonly spawnSessions: Array<{ resume: string | undefined; session: string | undefined }> = [];
   /** The harness session id a worker's live author reports (`Fleet.sessionOf`). */
@@ -428,6 +434,14 @@ class World {
               since: undefined,
             });
             this.workers.set(target.task, { ...target, roles, state: "working" });
+            this.peakLive = Math.max(
+              this.peakLive,
+              [...this.workers.values()].reduce(
+                (live, worker) =>
+                  live + [...worker.roles.values()].filter((role) => role.state !== "gone").length,
+                0,
+              ),
+            );
             return { kind: options.kind, model: options.model };
           }),
     roster: Effect.sync(() => {
@@ -447,12 +461,15 @@ class World {
     stop: (target: Worker, role: AgentRole) =>
       this.write("fleet.stop", () => {
         this.stopped.push([target.task, role]);
-        const roles = new Map(target.roles);
+        // Read the live worker, as hc does: a spawn since the caller's snapshot
+        // may have added another role's terminal, which must survive this stop.
+        const live = this.workers.get(target.task) ?? target;
+        const roles = new Map(live.roles);
         roles.delete(role);
         // hc removes a stopped terminal's record, so a task with none left
         // has no worker in the roster.
         if (roles.size === 0) this.workers.delete(target.task);
-        else this.workers.set(target.task, { ...target, roles, state: "settled" });
+        else this.workers.set(target.task, { ...live, roles, state: "settled" });
       }),
     close: (options: { task: string; repository: string | undefined }) =>
       this.write("fleet.close", () => {
@@ -538,7 +555,10 @@ class World {
       this.write("tracker.claim", () =>
         this.update(id, (task) => ({ ...task, status: "in_progress" })),
       ),
-    log: (id, message) => this.write("tracker.log", () => void this.logs.push([id, message])),
+    log: (id, message) =>
+      this.logRefusing !== undefined && message.includes(this.logRefusing)
+        ? Effect.fail(new TrackerError({ command: `log ${id}`, detail: "the tracker refused" }))
+        : this.write("tracker.log", () => void this.logs.push([id, message])),
   };
 
   readonly records = {
@@ -680,7 +700,12 @@ class World {
           ),
         })),
       ),
-    countRound: () => this.write("records.countRound", () => 1),
+    countRound: (id: string) =>
+      this.countRoundFails
+        ? Effect.fail(
+            new TrackerError({ command: `count round ${id}`, detail: "the store refused" }),
+          )
+        : this.write("records.countRound", () => 1),
     // A wall comes from the harness's `foreman wall`, never from the dispatcher.
     recordWall: () => Effect.die("the dispatcher does not record walls"),
     recordUsage: () => Effect.die("the dispatcher does not record usage"),
@@ -5777,30 +5802,142 @@ describe("a route's workspace blocks", () => {
       }),
   );
 
-  it.live("foreman correct refuses a full fleet and the reviewer can return the task", () =>
+  /** Another task's live author, so the fleet's slots are taken by work that is not this task's. */
+  const busyElsewhere = (world: World, other: string) => {
+    world.tasks.set(other, item(other, "in_progress", []));
+    world.workers.set(other, {
+      ...world.workers.get("ts-round-full")!,
+      task: other,
+      roles: new Map([["author", { state: "working", since: undefined }]]),
+      state: "working",
+    });
+  };
+  const liveRoles = (world: World, id: string) =>
+    [...(world.workers.get(id)?.roles ?? [])].filter(([, role]) => role.state !== "gone");
+
+  it.live(
+    "with no free slot a correction round takes the reviewer's slot: the author keeps its rung, nothing is charged, ready work waits, and a review reads the round's tip",
+    () =>
+      Effect.gen(function* () {
+        const id = "ts-round-full";
+        const world = yield* underReview(id);
+        busyElsewhere(world, "ts-other");
+        const ready = "ts-ready";
+        world.tasks.set(ready, item(ready, "open", []));
+        const dispatchedReady = () => world.spawned.some(([task]) => task === ready);
+        const rung = authorRuns(world, id)[0]?.rung;
+
+        expect(yield* correct(world, id, "rename the helper")).toEqual({
+          _tag: "Started",
+          fresh: false,
+        });
+        expect(world.stopped).toContainEqual([id, "review"]);
+        // The reviewer's pane runs the command, so it stops after the round starts:
+        // one agent over the slots for that moment, and back at the slots after it.
+        expect(world.peakLive).toBe(3);
+        expect(liveRoles(world, id).map(([role]) => role)).toEqual(["author"]);
+        const after = world.tasks.get(id)!;
+        expect(after.runs.filter((run) => run.role === "review")).toMatchObject([
+          { open: false, ending: Option.some("released") },
+        ]);
+        const round = after.runs.filter((run) => run.work === "correction");
+        expect(round).toMatchObject([{ role: "author", open: true }]);
+        expect(round[0]?.rung).toEqual(rung);
+        expect(after.charges).toEqual([]);
+        expect(world.logs.some(([, line]) => line.includes("rename the helper"))).toBe(true);
+        yield* tick(world);
+        expect(dispatchedReady()).toBe(false);
+
+        yield* finishRound(world, id, "c2");
+        yield* tick(world);
+        yield* tick(world);
+        yield* tick(world);
+        // The slot the round frees goes to the review that follows it, not to the ready task.
+        expect(world.spawned.at(-1)).toEqual([id, "review"]);
+        expect(dispatchedReady()).toBe(false);
+        const review = world.tasks.get(id)!.runs.findLast((run) => run.role === "review");
+        expect(review?.open).toBe(true);
+        expect(review?.commit).toEqual(Option.some("c2"));
+
+        // The ready task is dispatchable: it takes the first slot nothing else holds.
+        world.workers.delete("ts-other");
+        yield* tick(world);
+        expect(dispatchedReady()).toBe(true);
+      }),
+  );
+
+  it.live(
+    "foreman correct refuses a full fleet when the reviewer holds no slot, and the reviewer can return the task",
+    () =>
+      Effect.gen(function* () {
+        const id = "ts-round-full";
+        const world = yield* underReview(id);
+        busyElsewhere(world, "ts-other");
+        busyElsewhere(world, "ts-another");
+        panes(world, id, { review: "gone" });
+        const spawned = world.spawned.length;
+        const cli = Command.make("foreman").pipe(
+          Command.withSubcommands(subcommands(layerFor(world))),
+        );
+        expect(
+          (yield* Effect.flip(
+            Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
+              Effect.provide(BunServices.layer),
+            ),
+          )).message,
+        ).toMatch(
+          `no free slot for a correction round, and the reviewer holds no slot to give; return the task with foreman exit ${id} returned`,
+        );
+        expect(world.spawned).toHaveLength(spawned);
+        expect(world.tasks.get(id)!.runs.some((run) => run.work === "correction")).toBe(false);
+        expect((yield* exit(world, id, "returned", "review"))._tag).toBe("Named");
+      }),
+  );
+
+  it.live("a findings log that fails changes nothing: the reviewer stays and no round starts", () =>
     Effect.gen(function* () {
       const id = "ts-round-full";
-      const world = yield* underReview(id, 1);
-      const cli = Command.make("foreman").pipe(
-        Command.withSubcommands(subcommands(layerFor(world))),
-      );
-      expect(
-        (yield* Effect.flip(
-          Command.runWith(cli, { version: "test" })(["correct", id, "rename the helper"]).pipe(
-            Effect.provide(BunServices.layer),
-          ),
-        )).message,
-      ).toMatch(
-        `no free slot for a correction round; return the task with foreman exit ${id} returned`,
-      );
-      expect(world.spawned).toEqual([
-        [id, "author"],
-        [id, "review"],
-      ]);
-      expect(world.tasks.get(id)!.runs.some((run) => run.work === "correction")).toBe(false);
-      expect((yield* exit(world, id, "returned", "review"))._tag).toBe("Named");
+      const world = yield* underReview(id);
+      busyElsewhere(world, "ts-other");
+      world.logRefusing = "rename the helper";
+      const before = world.tasks.get(id)!.runs;
+      const spawned = world.spawned.length;
+
+      yield* Effect.flip(correct(world, id, "rename the helper"));
+
+      expect(world.spawned).toHaveLength(spawned);
+      expect(world.stopped).not.toContainEqual([id, "review"]);
+      expect(world.tasks.get(id)!.runs).toEqual(before);
+      expect(liveRoles(world, id).map(([role]) => role)).toEqual(["review"]);
     }),
   );
+
+  for (const [step, refuse] of [
+    ["round count", (world: World) => void (world.countRoundFails = true)],
+    ["log", (world: World) => void (world.logRefusing = "correction round 1 sent")],
+  ] as const) {
+    it.live(
+      `a ${step} that fails after the round took the reviewer's slot still stops the reviewer: the fleet is back at its slots`,
+      () =>
+        Effect.gen(function* () {
+          const id = "ts-round-full";
+          const world = yield* underReview(id);
+          busyElsewhere(world, "ts-other");
+          refuse(world);
+
+          yield* Effect.flip(correct(world, id, "rename the helper"));
+
+          const runs = world.tasks.get(id)!.runs;
+          expect(runs.filter((run) => run.role === "review")).toMatchObject([
+            { open: false, ending: Option.some("released") },
+          ]);
+          expect(runs.filter((run) => run.work === "correction")).toMatchObject([{ open: true }]);
+          expect(world.stopped).toContainEqual([id, "review"]);
+          expect(liveRoles(world, id).map(([role]) => role)).toEqual(["author"]);
+          expect(liveRoles(world, "ts-other").map(([role]) => role)).toEqual(["author"]);
+        }),
+    );
+  }
 
   it.live("a round's author whose pane vanished ends the round", () =>
     Effect.gen(function* () {

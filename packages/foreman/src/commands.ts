@@ -613,7 +613,7 @@ const correct = Command.make("correct", { id, text }, (args) =>
     }
     if (sent._tag === "Full") {
       return yield* new Refused({
-        detail: `no free slot for a correction round; return the task with foreman exit ${args.id} returned and include the findings in the exit notes`,
+        detail: `no free slot for a correction round, and the reviewer holds no slot to give; return the task with foreman exit ${args.id} returned and include the findings in the exit notes`,
       });
     }
     if (sent._tag === "RoundOpen") {
@@ -630,7 +630,7 @@ const correct = Command.make("correct", { id, text }, (args) =>
   }),
 ).pipe(
   Command.withDescription(
-    "Start an author run for mechanical findings in a free slot; two rounds at most",
+    "Start an author run for mechanical findings; with no free slot it takes the reviewer's slot. Two rounds at most",
   ),
 );
 
