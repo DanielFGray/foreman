@@ -88,7 +88,12 @@ const ProjectFloorView = ({ box }: { readonly box: FactoryBox }) => {
 const StallStrip = ({ box }: { readonly box: FactoryBox }) => (
   <ul className="floor-stalls" data-testid="floor-stalls">
     {Object.entries(box.stalls).map(([stage, stall]) => (
-      <li key={stage} className={`stall-${stall._tag}`} data-testid="floor-stall" data-stage={stage}>
+      <li
+        key={stage}
+        className={`stall-${stall._tag}`}
+        data-testid="floor-stall"
+        data-stage={stage}
+      >
         <strong>{stage}</strong> {stallText(stall)}
       </li>
     ))}
