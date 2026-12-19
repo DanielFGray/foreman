@@ -90,14 +90,24 @@ its merged tree remains red.
 
 ## The target's gate
 
-The project's own `scripts/verify` from the target runs on the merged tree.
-When a batch changes `scripts/verify`, the merged tree must pass both the
-target's verify and the changed verify from the batch. The target's copy is
-read from the target and swapped into the proving ground for its run; the
-merged copy runs first, and a changed gate is never answered from a green run
-on record. Package-level verify
-scripts are read from the merged tree. No verify command means the merge itself
-is the gate, and the task log says so.
+The commits own the gate, not the operator's checkout. Whether a gate exists,
+and which one, is read from the target's tip and from the merged commit.
+
+- Neither has `scripts/verify`: the merge itself is the gate, and the task log
+  says so.
+- Only the merged commit has one (the batch introduces it): it must pass. It has
+  no target to be red on.
+- Both have the same one: it runs once on the merged tree.
+- They differ, or the batch deletes it: the merged tree must pass the merged
+  copy, then the target's copy. Each run starts from a reset and cleaned copy
+  of the exact merged commit, so nothing the first run changed reaches the
+  second. The target's copy is checked out over the gate path for its run.
+
+The target's copy is judged against the target like any verify: when it fails
+on the merged tree and on the target, the target is red and the batch is not
+charged. A green run on record answers a run only when it is for the tree
+actually judged: heavy runs of a landing are recorded against the proving
+ground. Package-level verify scripts are read from the merged tree.
 
 A verification must give a clear pass or failure. Foreman retries a run that
 does not answer; two runs without a verdict hold the branch whose merge brought them. A timeout, launch

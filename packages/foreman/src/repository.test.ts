@@ -2962,4 +2962,73 @@ layer(services, { excludeTestServices: true })("Repository's target gate", (it) 
       expect(yield* git(here, "rev-parse", "main")).toBe(before);
     }),
   );
+
+  it.effect("a gate that removes the file the target's gate rejects does not carry over", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      const branch = yield* branchWith(here, "cleans-up", () => {
+        writeFileSync(join(here, "breaks"), "boom\n");
+        writeFileSync(join(here, "scripts", "verify"), gate("rm -f breaks; exit 0"), {
+          mode: 0o755,
+        });
+      });
+      const before = yield* git(here, "rev-parse", "main");
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Broke" });
+      expect(yield* git(here, "rev-parse", "main")).toBe(before);
+    }),
+  );
+
+  it.effect("the target's gate decides, not the gate in the operator's checkout", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      const branch = yield* branchWith(here, "adds-breaks", () => {
+        writeFileSync(join(here, "breaks"), "boom\n");
+      });
+      // The operator's checkout sits on a branch that has no gate at all.
+      yield* git(here, "checkout", "-qb", "operator");
+      yield* git(here, "rm", "-q", "scripts/verify");
+      yield* git(here, "commit", "-qm", "no gate here");
+      yield* git(here, "branch", "--set-upstream-to=main");
+      const before = yield* git(here, "rev-parse", "main");
+
+      expect(yield* land(here, branch)).toMatchObject({ _tag: "Broke" });
+      expect(yield* git(here, "rev-parse", "main")).toBe(before);
+    }),
+  );
+
+  it.effect("a gate the batch introduces on a target with none must pass", () =>
+    Effect.gen(function* () {
+      const here = yield* repo();
+      yield* git(here, "rm", "-q", "scripts/verify");
+      yield* git(here, "commit", "-qm", "drop the gate");
+      const passes = yield* branchWith(here, "new-gate", () => {
+        mkdirSync(join(here, "scripts"), { recursive: true });
+        writeFileSync(join(here, "scripts", "verify"), gate("exit 0"), { mode: 0o755 });
+      });
+      const fails = yield* branchWith(here, "new-bad-gate", () => {
+        mkdirSync(join(here, "scripts"), { recursive: true });
+        writeFileSync(join(here, "scripts", "verify"), gate("exit 1"), { mode: 0o755 });
+      });
+
+      expect(yield* land(here, fails)).toMatchObject({ _tag: "Broke" });
+      expect(yield* land(here, passes)).toMatchObject({ _tag: "Merged", verified: true });
+    }),
+  );
+
+  it.effect(
+    "a target gate that fails on the target as well is the target's red, not the branch's",
+    () =>
+      Effect.gen(function* () {
+        const here = yield* repo();
+        writeFileSync(join(here, "breaks"), "already\n");
+        yield* git(here, "add", "breaks");
+        yield* git(here, "commit", "-qm", "red target");
+        const branch = yield* branchWith(here, "tweaks-gate", () => {
+          writeFileSync(join(here, "scripts", "verify"), gate("exit 0"), { mode: 0o755 });
+        });
+
+        expect(yield* land(here, branch)).toMatchObject({ _tag: "Red" });
+      }),
+  );
 });
