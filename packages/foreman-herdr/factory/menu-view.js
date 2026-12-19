@@ -4,13 +4,23 @@
 // must be made in `init` or a handler, never in `render`.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, props, run } from "herdr";
+import { checking, closeOverlay, openOverlay, props, run } from "herdr";
 import { doneText, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { UiClient } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
+
+// Opens a right-click menu as a popup at the pointer. `url` is the UI server a
+// project call needs; a menu without one passes undefined.
+export const openMenuPopup = (title, items, url) =>
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    props: { part: "menu", title, items, url },
+    ...menuSize(items.length, url !== undefined),
+  });
 
 const ITEM_HEIGHT = 26;
 const PAD = 12;
@@ -115,6 +125,7 @@ const pick = (view, item, cx) => {
   close();
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
+  else if (act.do === "move") openMovePane(act);
   else run(act.command, act.args);
 };
 
@@ -140,5 +151,17 @@ const callProject = (view, act, cx) => {
     cx.notify();
   });
 };
+
+// The move-pane overlay (`move-pane-view.js`), placed like herdr-app's own.
+const openMovePane = (act) =>
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    at: "top",
+    offset: 40,
+    width: 420,
+    height: 0.7,
+    props: { part: "move-pane", terminal: act.terminal, pane: act.pane },
+  });
 
 const close = () => closeOverlay(props().overlay);

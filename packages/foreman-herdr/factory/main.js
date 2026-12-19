@@ -101,7 +101,9 @@ import { initTabs, tabsView } from "./tabs-view.js";
 import { answersNeedsYou, NEEDS_YOU_ASKED } from "./chrome.js";
 import { usagePanel } from "./usage-bar.js";
 import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
-import { initMenu, menuSize, menuView } from "./menu-view.js";
+import { initMenu, menuView, openMenuPopup } from "./menu-view.js";
+import { initPane, paneView } from "./pane-view.js";
+import { initMovePane, movePaneView } from "./move-pane-view.js";
 import { initSay, openSay, sayView } from "./say-view.js";
 import { sayChoices } from "./say.js";
 import { initEvidence, evidenceView, openEvidence } from "./evidence-view.js";
@@ -148,6 +150,8 @@ export default class Factory extends View {
     if (this.part === "tabs") return initTabs(this);
     if (this.part === "window") return;
     if (this.part === "menu") return initMenu(this, cx);
+    if (this.part === "pane") return initPane(this);
+    if (this.part === "move-pane") return initMovePane(this, cx);
     if (this.part === "say") return initSay(this, cx);
     if (this.part === "evidence") return initEvidence(this, cx);
     if (this.part === "pipeline") return initPipeline(this, cx);
@@ -820,12 +824,7 @@ export default class Factory extends View {
   // another copy of this mod (`menu-view.js`).
   openMenu(title, items) {
     const calls = items.some((item) => item.act.do === "project");
-    openOverlay({
-      mod: "factory",
-      kind: "popup",
-      props: { part: "menu", title, items, url: calls ? this.client.url : undefined },
-      ...menuSize(items.length, calls),
-    });
+    openMenuPopup(title, items, calls ? this.client.url : undefined);
   }
 
   // The menu of a card or a tile over the spaces `ids`; `project` is null
@@ -914,6 +913,8 @@ export default class Factory extends View {
     const t = theme();
     if (this.part === "window") return windowBar(t, props());
     if (this.part === "menu") return menuView(t, this);
+    if (this.part === "pane") return paneView(t, this);
+    if (this.part === "move-pane") return movePaneView(t, this);
     if (this.part === "say") return sayView(t, this);
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);

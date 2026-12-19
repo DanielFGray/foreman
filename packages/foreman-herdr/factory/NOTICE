@@ -2,3 +2,6 @@ tabs.js and tabs-view.js adapt the tab label rules, the overflow measuring and
 the tab row of herdr-app's bundled `sheet-tabs` and `tabs-dfg` mods.
 herdr-app is licensed under the Apache License, Version 2.0:
 http://www.apache.org/licenses/LICENSE-2.0
+
+pane.js and pane-view.js adapt herdr-app's bundled `sheet-pane-dfg` mod, and
+move-pane.js and move-pane-view.js adapt its bundled `move-pane` mod.
