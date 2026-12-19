@@ -1,7 +1,9 @@
 import { type PerRole, seatAt } from "../agent-rung.ts";
-import { authoredBy, routedRung, sendBackOf } from "../lap.ts";
+import { Option } from "effect";
+import { isExit } from "tasks";
+import { authoredBy, isRound, routedRung, sendBackOf } from "../lap.ts";
 import { labelFor } from "../fleet.ts";
-import { place } from "../pipeline.ts";
+import { exitAt, place } from "../pipeline.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { Item } from "../records.ts";
 import type { Seats } from "../reviewers.ts";
@@ -216,7 +218,7 @@ export const candidatesFrom = (reading: {
     ...[...candidates, ...stopped].flatMap(({ task, worker }) => {
       const placement = placementIn(pipelines, task);
       return placement._tag === "Parked"
-        ? [{ task, worker, why: `${task.project}'s pipeline parks it at ${placement.node}.` }]
+        ? [{ task, worker, why: parkedBecause(pipelines, task, placement.node) }]
         : [];
     }),
     ...rungs.flatMap(({ task, worker, role, rung }) =>
@@ -242,6 +244,28 @@ export const candidatesFrom = (reading: {
     // queue, as a returned task did when its status was `reviewing`.
     review: [...reviews.review, ...continuing].filter(({ task }) => !parked.has(task.id)),
   };
+};
+
+/**
+ * Why a pipeline parks the task at `node`: the wall its last exit named, with
+ * the reason and the agent's notes, else the pipeline's own route.
+ */
+const parkedBecause = (
+  pipelines: ReadonlyMap<string, ProjectPipeline>,
+  task: Item,
+  node: string,
+): string => {
+  const pipeline = runningPipeline(pipelines, task.project);
+  const run = task.runs.findLast((one) => !isRound(one) && Option.exists(one.ending, isExit));
+  const exit =
+    pipeline === undefined || run === undefined
+      ? undefined
+      : exitAt(pipeline, Option.getOrUndefined(run.node), Option.getOrUndefined(run.ending));
+  if (exit?.blocked === undefined || run === undefined) {
+    return `${task.project}'s pipeline parks it at ${node}.`;
+  }
+  const notes = Option.getOrElse(run.notes ?? Option.none(), () => "");
+  return `blocked (${exit.blocked}): ${exit.name} at ${Option.getOrElse(run.node, () => node)}${notes === "" ? "" : `: ${notes}`}`;
 };
 
 /** Where the task stands in its project's pipeline. A task in a stopped project is placed nowhere, and takes no step. */

@@ -404,6 +404,34 @@ describe("Prompts", () => {
       }),
   );
 
+  it.live("the example author and reviewer each name a wall for every reason", () =>
+    Effect.gen(function* () {
+      const author = yield* run((prompts) =>
+        authorPrompt(prompts, ready, "/tmp/worktree", "/tmp/repository", "worktree"),
+      );
+      const review = yield* run((prompts) =>
+        reviewPrompt(
+          prompts,
+          ready,
+          "/tmp/worktree",
+          "/tmp/repository",
+          "worktree",
+          "abc1234",
+          undefined,
+        ),
+      );
+      for (const prompt of [author, review]) {
+        expect(prompt).toContain("`foreman exit ts-123456 blocked-decision`");
+        expect(prompt).toContain("foreman blocks <question id> ts-123456");
+        expect(prompt).toContain("`foreman exit ts-123456 blocked-prerequisite`");
+        expect(prompt).toContain("foreman blocks <that task> ts-123456");
+        expect(prompt).toContain("`foreman exit ts-123456 blocked-stale-brief`");
+        expect(prompt).toContain("`foreman exit ts-123456 blocked-environment`");
+        expect(prompt).toContain("The task parks for the operator, and no failure is charged.");
+      }
+    }),
+  );
+
   // The operator draws the contract: a new exit, a park on a stop and their
   // own instructions file all reach the agent with no change to foreman.
   it.live("an operator's drawing and instructions file make the prompt", () =>

@@ -12,7 +12,7 @@ import {
   type SeatOffers,
 } from "./pipeline.ts";
 import { pipelineFor, projectPipeline } from "./pipeline-file.ts";
-import { COMMAND_KINDS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
+import { COMMAND_KINDS, PLAIN_PIPELINES } from "./pipeline-fixture.ts";
 
 const OFFERS: SeatOffers = {
   rungs: [
@@ -66,7 +66,7 @@ const withReviewInstances = (
     readonly set?: Record<string, string | number>;
   }>
 ): Drawing => {
-  const base = EXAMPLE_PIPELINES.checkout;
+  const base = PLAIN_PIPELINES.checkout;
   const without = base.nodes.filter((node) => node.id !== "review-gate" && node.id !== "review");
   const first = instances[0];
   if (first === undefined) throw new Error("withReviewInstances needs an instance");
@@ -329,7 +329,7 @@ describe("expand", () => {
       {
         pipelines: {
           broken: drawn,
-          fine: EXAMPLE_PIPELINES.checkout,
+          fine: PLAIN_PIPELINES.checkout,
         },
         composites: {},
       },
@@ -337,7 +337,7 @@ describe("expand", () => {
     );
     expect(projectPipeline(fineReading, undefined, OFFERS, INSTRUCTIONS, COMMAND_KINDS)).toEqual({
       _tag: "Runs",
-      pipeline: EXAMPLE_PIPELINES.checkout,
+      pipeline: PLAIN_PIPELINES.checkout,
       drawn: true,
     });
     const brokenReading = pipelineFor({ pipelines: { broken: drawn }, composites: {} }, "broken");
@@ -389,7 +389,7 @@ describe("expand", () => {
       projectPipeline(
         pipelineFor(
           {
-            pipelines: { broken: drawn, fine: EXAMPLE_PIPELINES.checkout },
+            pipelines: { broken: drawn, fine: PLAIN_PIPELINES.checkout },
             composites: looped,
           },
           "fine",

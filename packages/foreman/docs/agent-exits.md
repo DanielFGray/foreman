@@ -19,6 +19,9 @@ gives what each block does for each ending.
 - **process ending**: how a run stopped when no exit was named: `stopped` (the
   agent ended without naming one), `vanished`, `walled`, `released` or
   `canceled`. Foreman observes these. The operator does not declare them.
+- **wall**: an exit marked `blocked` with a reason: `decision`, `prerequisite`,
+  `stale-brief` or `environment`. It says the work cannot go on, whatever model
+  tries, and it leads to a park block.
 - **return**: an exit wired to `queue`. The task goes back to `open`, gives up
   its claim, and waits in queue order.
 - **cycle**: a route that reaches a block it has already passed, such as review,
@@ -52,6 +55,8 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
   the task's last author run. `self` charges the rung of this author block. A
   block with no rung, such as a reviewer or a command block, may not name
   `self`. An exit with no `fails` charges no rung.
+- `blocked` marks a wall (see "Walls"). A wall charges no rung, is no claim and
+  leads to a park block.
 - `pass: true` (designed, not built) marks an exit of a fan-out lane that is
   wired to a join as a pass (`docs/design/intake.md`, "Fan-out").
 - `stopped: retry` keeps the task at the block. The block's model rule then
@@ -95,6 +100,31 @@ task stays at its review, and the reviewer names its own exit on the tip the
 round left (a released reviewer's place goes to the fresh review). The limit is
 `MAX_ROUNDS` in `src/lap.ts`, which is two, and it is the count of the lap's
 correction runs.
+
+## Walls
+
+A wall is an agent's way to say that a brief cannot be done: the brief
+contradicts the code, an operator decision is missing, a prerequisite task is
+unfinished, or the environment cannot run the work. Without one, the agent stops
+with no exit, the run counts as an attempt, and the next rung meets the same wall.
+
+An agent block declares one wall exit per reason it accepts. The example
+blueprints declare all four on both agent blocks, named `blocked-<reason>`, each
+wired to a park block. The reason is a property of the drawn exit, not of its
+name, so a renamed wall keeps its meaning. A run stores the exit's id, so the
+run ledger counts walls by reason.
+
+- The task parks at once with the reason and the agent's notes in the park text
+  (`blocked (decision): <exit> at <block>: <notes>`). No rung is charged and no
+  attempt counts. The park stays until the operator clears it.
+- The prompt's Exits section says when to name each wall and what to record
+  first. For `decision` the agent files a `-l question` task and runs `foreman
+  blocks <question> <task>`; for `prerequisite` it runs `foreman blocks <that
+  task> <task>`. Foreman does not check that the edge exists.
+- Not built: releasing a park when its blocker closes. The operator releases it.
+- An existing drawing declares walls only when the operator adds them: `AddExit`,
+  `Rejoin` to a park block, and `SetBlocked` through `foreman pipeline edit`.
+  Foreman does not edit a saved drawing.
 
 ## Rules
 
@@ -233,7 +263,7 @@ exits are its command's, so the operator wires and charges them but does not add
 rename or remove them. The operator charges an
 exit, and leads an exit to any block, an earlier one included, or to the queue.
 Each action is a `PipelineChange` (`AddExit`, `RenameExit`, `RemoveExit`,
-`ChargeExit`, `Rejoin`, `Place`, `MakeComposite`, `Unpack`, `SetParam`, and
+`ChargeExit`, `SetBlocked`, `Rejoin`, `Place`, `MakeComposite`, `Unpack`, `SetParam`, and
 `InsertOn` for kind `composite` or `command`), sent through `foreman pipeline
 edit`. A definition is
 edited through `foreman composite edit` with the same verbs on its blocks
@@ -262,6 +292,8 @@ A pipeline with any of these problems does not run:
   review before any other author block or a park. A command block may stand
   between them;
 - an agent block has at least one exit;
+- a wall is an agent's exit, charges no rung, is no claim, and leads to a park
+  block;
 - every cycle can end (rule 5);
 - a router filter that counts an exit names one that some block declares;
 - every block is reachable from a source. From every block, some route reaches a
@@ -302,6 +334,8 @@ own state is in the runs table and two small tables in the same SQLite store.
   and is the `empty: claim` exit. `stopped: retry`.
 - review: `approved` goes to the land gate. `returned` goes to the climb gate,
   with `fails: author`. `stopped: retry`.
+- each agent also has the four walls, `blocked-<reason>`, wired to the `parked`
+  block.
 
 A returned review goes through the `climb` gate to the author. The author keeps
 its claim, branch and worktree. The author's `ladder` model picks the next rung

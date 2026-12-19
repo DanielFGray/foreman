@@ -42,6 +42,7 @@ import {
   renameCompositeExit,
   renameEntry,
   renameExit,
+  setBlocked,
   setEmpty,
   setEntry,
   setParam,
@@ -116,6 +117,7 @@ export const PipelineChange = S.Union([
   S.TaggedStruct("RemoveExit", { id: S.String, name: S.String }),
   S.TaggedStruct("ChargeExit", { id: S.String, name: S.String, fails: Exit.fields.fails }),
   S.TaggedStruct("SetEmpty", { id: S.String, name: S.String, empty: Exit.fields.empty }),
+  S.TaggedStruct("SetBlocked", { id: S.String, name: S.String, blocked: Exit.fields.blocked }),
   S.TaggedStruct("MakeComposite", { ids: S.Array(S.String), name: S.String }),
   S.TaggedStruct("Unpack", { id: S.String }),
   S.TaggedStruct("SetParam", { id: S.String, name: S.String, value: ParamValue }),
@@ -296,6 +298,12 @@ export const applyChange = (
       return change.empty !== undefined && (node?.kind !== "agent" || node.role !== "author")
         ? { _tag: "Refused", reason: `${change.id} is no author, and only an author claims` }
         : changed(setEmpty(pipeline, change.id, change.name, change.empty));
+    }
+    case "SetBlocked": {
+      const node = pipeline.nodes.find((one) => one.id === change.id);
+      return change.blocked !== undefined && node?.kind !== "agent"
+        ? { _tag: "Refused", reason: `${change.id} is no agent, and only an agent names a wall` }
+        : changed(setBlocked(pipeline, change.id, change.name, change.blocked));
     }
     case "MakeComposite": {
       const made = madeComposite(pipeline, change, composites);

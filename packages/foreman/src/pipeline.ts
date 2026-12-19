@@ -44,6 +44,15 @@ export const splitTarget = (target: string): readonly [string, string | undefine
 };
 
 /**
+ * Why an agent can name a wall: the work cannot go on, whatever model tries.
+ * `decision`: only the operator can decide something the task needs.
+ * `prerequisite`: another task must finish first. `stale-brief`: the brief
+ * contradicts the code. `environment`: the machine or its tools block the run.
+ */
+export const BLOCKED_REASONS = ["decision", "prerequisite", "stale-brief", "environment"] as const;
+export type BlockedReason = (typeof BLOCKED_REASONS)[number];
+
+/**
  * A way to end a run, wired to the block that comes next, or to `queue`.
  *
  * `id` is the exit's identity: a run that names the exit stores it, and
@@ -56,6 +65,9 @@ export const splitTarget = (target: string): readonly [string, string | undefine
  * task's last author run, `self` the rung of the author block that named it.
  * A reviewer is no rung, so a review block names only `author`.
  *
+ * `blocked` marks a wall: the agent says the work cannot go on and why. It
+ * charges no rung and wires to a park block, so the task waits for the
+ * operator with the agent's notes instead of returning to the ladder.
  * `empty` says what an empty branch handed over with this exit means. `claim`
  * is the author's claim that trunk already does what the task asks: the empty
  * branch goes to a reviewer, who checks the claim (`authorClaim` in
@@ -67,6 +79,7 @@ export const Exit = S.Struct({
   to: S.optional(S.String),
   fails: S.optional(S.Literals(["author", "self"])),
   empty: S.optional(S.Literal("claim")),
+  blocked: S.optional(S.Literals(BLOCKED_REASONS)),
 });
 export type Exit = typeof Exit.Type;
 
@@ -1363,6 +1376,17 @@ const shapeProblems = (
       }
     }
     if (node.kind === "agent" || node.kind === "command") problems.push(...exitProblems(node));
+    if (node.kind === "agent") {
+      for (const exit of node.exits) {
+        if (
+          exit.blocked !== undefined &&
+          exit.to !== undefined &&
+          byId.get(exit.to)?.kind !== "park"
+        ) {
+          problems.push(`${node.id}: the wall ${exit.name} leads to ${exit.to}, which is no park`);
+        }
+      }
+    }
     if (node.kind === "agent") problems.push(...modelProblems(node, offers), ...varProblems(node));
     if (node.kind === "command") problems.push(...commandProblems(node, kinds));
     if (node.kind === "land") problems.push(...landExitProblems(node));
@@ -1499,6 +1523,11 @@ const exitProblems = (node: AgentNode | CommandNode): ReadonlyArray<string> => {
     if (exit.empty === "claim" && exit.to === QUEUE) {
       problems.push(
         `${node.id}: the claim ${exit.name} returns the task to the queue, and a claim leads to a review`,
+      );
+    }
+    if (exit.blocked !== undefined && (node.kind !== "agent" || exit.fails || exit.empty)) {
+      problems.push(
+        `${node.id}: the wall ${exit.name} is an agent's exit and charges no rung, and it is no claim`,
       );
     }
   }

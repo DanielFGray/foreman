@@ -154,7 +154,10 @@ describe("the plan", () => {
     const linted = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
       node.kind === "agent" && node.id === "author"
         ? [
-            { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+            {
+              ...node,
+              exits: node.exits.map((exit) => (exit.blocked ? exit : { ...exit, to: "lint-gate" })),
+            },
             { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
             {
               kind: "command",
@@ -239,7 +242,10 @@ describe("the plan", () => {
     const checked = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
       node.kind === "agent" && node.id === "author"
         ? [
-            { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+            {
+              ...node,
+              exits: node.exits.map((exit) => (exit.blocked ? exit : { ...exit, to: "lint-gate" })),
+            },
             { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
             {
               kind: "command",
