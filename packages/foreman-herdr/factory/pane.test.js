@@ -54,7 +54,6 @@ describe("paneMenu", () => {
     ]);
   });
 
-
   test("a terminal that routes right-clicks to the program offers the Herdr menu back", () => {
     const items = paneMenu({ pane: "p1", terminal: "t1", name: "api", toProgram: true });
     expect(items.find((item) => item.id === "right-click").label).toBe("Use Herdr right-click menu");
