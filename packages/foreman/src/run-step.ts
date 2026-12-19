@@ -17,7 +17,14 @@ import type {
   SubmissionRun,
 } from "tasks";
 import { authoredBy, isRound, lapOf, reviewedBy, reviewFailedBy, submissionOf } from "./lap.ts";
-import { authorFor, type Choice, type Ladder, levelSpent, levelPeers } from "./ladder.ts";
+import {
+  authorFor,
+  type Choice,
+  type Ladder,
+  levelSpent,
+  levelPeers,
+  startFloorFor,
+} from "./ladder.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 import type { AgentNode, CommandNode, Exit, Pipeline } from "./pipeline.ts";
 import { exitAt, QUEUE, returnsToAuthor } from "./pipeline.ts";
@@ -416,11 +423,13 @@ export const openAgentOf = (
  * honest answer.
  */
 export const ranAt = (task: Pick<Item, "labels" | "runs" | "charges">, ladder: Ladder): string => {
-  const next = authorFor(ladder, failuresOf(task), countOf(task, SIZE));
-  const bottom = ladder[0];
+  const size = countOf(task, SIZE);
+  const next = authorFor(ladder, failuresOf(task), size);
+  // The first rung at the task's start level: the rung it would have started on.
+  const start = ladder.find((rung) => rung.level >= startFloorFor(ladder, size));
   // A dispatch only reaches here with rungs to name, so an empty ladder is a caller's bug.
-  if (bottom === undefined) throw new Error("ranAt read an empty ladder");
-  return authoredBy(task) ?? (next._tag === "Dispatch" ? next.rung.name : bottom.name);
+  if (start === undefined) throw new Error("ranAt read an empty ladder");
+  return authoredBy(task) ?? (next._tag === "Dispatch" ? next.rung.name : start.name);
 };
 
 /** The row of an event that writes nothing. */
