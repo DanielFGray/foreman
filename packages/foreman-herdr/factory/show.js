@@ -60,7 +60,6 @@ export const showInMain = (terminal) => {
 // falls back to peeking a helper terminal that has no pane.
 export const focusAgent = (agent) => {
   if (agent.pane) return run("pane.focus", { pane: agent.pane });
-  if (showInMain(agent.terminal)) return true;
   return run("terminal.peek", { terminal: agent.terminal });
 };
 

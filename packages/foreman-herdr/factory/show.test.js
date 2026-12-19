@@ -47,12 +47,8 @@ describe("focusAgent", () => {
     expect(ran).toEqual([["pane.focus", { pane: "p3" }]]);
   });
 
-  test("falls back to pane lookup and then terminal.peek for pane-less helpers", () => {
-    focusAgent({ terminal: "t7", pane: null });
+  test("peeks a pane-less helper terminal", () => {
     focusAgent({ terminal: "h1", pane: null });
-    expect(ran).toEqual([
-      ["pane.focus", { pane: "p3" }],
-      ["terminal.peek", { terminal: "h1" }],
-    ]);
+    expect(ran).toEqual([["terminal.peek", { terminal: "h1" }]]);
   });
 });

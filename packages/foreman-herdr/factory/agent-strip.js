@@ -2,6 +2,7 @@
 // seen/unseen state and time in status (since), and terminals() supplies live
 // children and their parents.
 import { checkoutOf } from "./floor.js";
+import { ageText } from "./menu.js";
 
 const HARNESSES = new Set(["claude", "codex", "pi", "opencode"]);
 
@@ -16,8 +17,29 @@ export const stripStatus = (listed, raw) => {
   return ["working", "blocked", "done"].includes(status) ? status : "idle";
 };
 
+const descendantsOf = (listed, terminals) => {
+  const children = new Map();
+  for (const terminal of terminals) {
+    if (terminal.state !== "live" || !terminal.parent) continue;
+    if (!children.has(terminal.parent)) children.set(terminal.parent, []);
+    children.get(terminal.parent).push(terminal.address);
+  }
+  const found = new Set();
+  const stack = listed.map((agent) => agent.address);
+  while (stack.length > 0) {
+    const parent = stack.pop();
+    for (const child of children.get(parent) ?? []) {
+      if (found.has(child)) continue;
+      found.add(child);
+      stack.push(child);
+    }
+  }
+  return found;
+};
+
 export const stripAgents = (boxes, listed, terminals, panes) => {
   const agents = new Map(listed.map((agent) => [agent.address, agent]));
+  const helpers = descendantsOf(listed, terminals);
   const paneAt = new Map(panes.map((pane) => [pane.terminal, pane]));
   const tasks = new Map(boxes.flatMap((box) => box.tokens.map((token) => [token.key, token])));
   return terminals.flatMap((terminal) => {
@@ -27,7 +49,9 @@ export const stripAgents = (boxes, listed, terminals, panes) => {
     const program = agent?.program ?? terminal.program;
     const app = agent?.app ?? terminal.report?.app;
     const harness = app === "claude-code" ? "claude" : app;
-    if (!HARNESSES.has(harness) && !HARNESSES.has(program?.key)) return [];
+    const isListed = agent !== undefined;
+    const isHelper = helpers.has(terminal.address);
+    if (!isListed && !isHelper && !HARNESSES.has(harness) && !HARNESSES.has(program?.key)) return [];
 
     const machine = terminal.address.includes("/") ? terminal.address.split("/")[0] : null;
     const folder = pane?.cwd ?? terminal.foreground?.cwd ?? terminal.cwd;
@@ -143,25 +167,23 @@ export const agentWorkLabel = (agent) =>
     ? `${agent.taskKey} ${agent.taskTitle}`
     : (agent.taskTitle ?? agent.taskKey)].filter(Boolean).join(" · ") || null;
 
-export const stripGroups = (boxes, agents) => {
-  const byProject = new Map();
-  const byTerminal = new Map(agents.map((agent) => [agent.terminal, agent]));
-  const children = new Map();
-  for (const agent of agents) {
-    const parent = byTerminal.get(agent.parent);
-    const siblings = parent && parent.project === agent.project ? children : byProject;
-    const key = siblings === children ? parent.terminal : agent.project;
-    if (!siblings.has(key)) siblings.set(key, []);
-    siblings.get(key).push(agent);
-  }
-  const branch = (agent, child) => [
-    { ...agent, child },
-    ...(children.get(agent.terminal) ?? []).flatMap((kid) => branch(kid, true)),
-  ];
-  return [null, ...boxes.map((box) => box.project)].flatMap((project) => {
-    const roots = byProject.get(project);
-    return roots === undefined ? [] : [{ project, members: roots.flatMap((agent) => branch(agent, false)) }];
-  });
+// Shared tooltip text for both the rail and the collapsed top-bar icon strip.
+export const agentTooltip = (agent, now) => {
+  const location = agentLocation(agent);
+  const age = ageText(agent.since, now);
+  const state = agent.status === "blocked" ? "needs you" : agent.status;
+  return [
+    agent.name,
+    location,
+    agent.machine,
+    agent.project,
+    agent.taskTitle,
+    agent.model ?? "Model unknown",
+    age && `In status: ${age}`,
+    state,
+  ]
+    .filter(Boolean)
+    .join("\n");
 };
 
 // React to focus changes, including a project becoming known after loading.

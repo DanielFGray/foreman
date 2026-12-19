@@ -1,14 +1,14 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agentLocation } from "./agent-strip.js";
-import { ageText } from "./menu.js";
+import { agentTooltip } from "./agent-strip.js";
 import { statusColour } from "./parts.js";
 
 // Collapsed density of `agentRailModel`: one source, two densities.
 // Each group matches a section of the expanded rail, with helper icons
 // nested after their parent.
-export const agentStripView = (t, model, { focus, onOpen, onMenu, isLit }) =>
-  h_flex()
+export const agentStripView = (t, model, { focus, onOpen, onMenu, isLit }) => {
+  const now = Date.now();
+  return h_flex()
     .id("agent-strip")
     .w_full()
     .min_w(0)
@@ -25,32 +25,23 @@ export const agentStripView = (t, model, { focus, onOpen, onMenu, isLit }) =>
         .gap(4)
         .child(div().text_size(11).text_color(t.muted).child(label))
         .children(members.flatMap(({ agent, helpers }) => [
-          agentIcon(t, agent, false, focus, onOpen, onMenu, isLit),
-          ...helpers.map((helper) => agentIcon(t, helper.agent, true, focus, onOpen, onMenu, isLit)),
+          agentIcon(t, agent, { child: false, focus, onOpen, onMenu, isLit, now }),
+          ...helpers.map((helper) => agentIcon(t, helper.agent, { child: true, focus, onOpen, onMenu, isLit, now })),
         ])),
     ));
+};
 
-const agentIcon = (t, agent, child, focus, onOpen, onMenu, isLit) => {
+export const agentIcon = (
+  t,
+  agent,
+  { child = false, focus = null, onOpen, onMenu, isLit = null, idPrefix = "strip", now = Date.now() },
+) => {
   const size = child ? 18 : 24;
   const glyph = child ? 10 : 14;
   const program = agent.program;
-  const state = agent.status === "blocked" ? "needs you" : agent.status;
-  const location = agentLocation(agent);
-  const age = ageText(agent.since, Date.now());
-  const tip = [
-    agent.name,
-    location,
-    agent.machine,
-    agent.project,
-    agent.taskTitle,
-    agent.model ?? "Model unknown",
-    age && `In status: ${age}`,
-    state,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const tip = agentTooltip(agent, now);
   return h_flex()
-    .id(`strip-${agent.terminal}`)
+    .id(`${idPrefix}-${agent.terminal}`)
     .size(size)
     .rounded(size)
     .flex_none()
@@ -59,7 +50,7 @@ const agentIcon = (t, agent, child, focus, onOpen, onMenu, isLit) => {
     .border(1.5)
     .border_color(statusColour(t, agent.status))
     .when(agent.terminal === focus, (el) => el.bg(t.raised))
-    .when(!isLit(agent.taskKey, agent.terminal), (el) => el.opacity(0.3))
+    .when(isLit !== null && !isLit(agent.taskKey, agent.terminal), (el) => el.opacity(0.3))
     .cursor_pointer()
     .hover((el) => el.bg(t.hover))
     .tooltip(tip)

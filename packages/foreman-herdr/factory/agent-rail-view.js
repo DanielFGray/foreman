@@ -11,26 +11,26 @@ import {
   agents,
   checking,
   focused,
-  hc,
   layoutOptions,
   openOverlay,
   panes,
   props,
+  run,
   setAgentOrder,
   setShared,
   shared,
   terminals,
 } from "herdr";
 import {
-  agentLocation,
   agentRailModel,
+  agentTooltip,
   agentWorkLabel,
   stripAgents,
   urgencyOf,
 } from "./agent-strip.js";
+import { agentIcon } from "./agent-strip-view.js";
 import { ageText, chipMenu } from "./menu.js";
 import { menuSize } from "./menu-view.js";
-import { statusColour } from "./parts.js";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
 import { focusAgent } from "./show.js";
 
@@ -102,8 +102,6 @@ export const initRail = (view, cx) => {
   view.railIdleOpen = localStorage.getItem(IDLE_OPEN_KEY) === "true";
   view.railFolded = new Set();
   view.railHovered = null;
-  view.railPendingPins = new Map();
-  view.railWritingPins = new Set();
   cx.timer.every(30_000, () => {
     if (agents().length > 0) cx.notify();
   });
@@ -124,61 +122,9 @@ export const initRail = (view, cx) => {
   cx.spawn((cx) => view.client.run(cx, () => cx.notify()));
 };
 
-const applyPendingPins = (view, list) =>
-  list.map((agent) => {
-    const request = view.railPendingPins.get(agent.address);
-    if (!request?.visible) return agent;
-    if (request.accepted && agent.pinned === request.pinned) {
-      view.railPendingPins.delete(agent.address);
-      return agent;
-    }
-    return { ...agent, pinned: request.pinned };
-  });
-
-const writePin = (view, address, pinned, cx) => {
-  const request = { pinned, accepted: false, visible: true };
-  view.railPendingPins.set(address, request);
-  view.railHovered = null;
-  cx.notify();
-  cx.timer.after(4000, () => {
-    if (view.railPendingPins.get(address) !== request) return;
-    request.visible = false;
-    if (request.accepted) view.railPendingPins.delete(address);
-    cx.notify();
-  });
-  if (view.railWritingPins.has(address)) return;
-  view.railWritingPins.add(address);
-  cx.spawn(async () => {
-    try {
-      for (let next = view.railPendingPins.get(address); next; next = view.railPendingPins.get(address)) {
-        let accepted = false;
-        try {
-          const result = await hc(["label", address, `herdr.pinned=${next.pinned ? "1" : ""}`]);
-          accepted = result.code === 0;
-        } catch {
-          // Leave pin unconfirmed if hc rejects or fails.
-        }
-        if (view.railPendingPins.get(address) !== next) continue;
-        if (accepted && next.visible) next.accepted = true;
-        else view.railPendingPins.delete(address);
-        cx.notify();
-        break;
-      }
-    } finally {
-      view.railWritingPins.delete(address);
-    }
-  });
-};
-
-const togglePin = (view, agent, cx) => {
-  const request = view.railPendingPins.get(agent.terminal);
-  writePin(view, agent.terminal, !(request?.visible ? request.pinned : agent.pinned), cx);
-};
-
 export const agentRailView = (t, view) => {
   const boxes = view.railFactory?.boxes ?? [];
-  const listed = applyPendingPins(view, agents());
-  const entries = stripAgents(boxes, listed, terminals(), panes());
+  const entries = stripAgents(boxes, agents(), terminals(), panes());
   const sort = agentSort();
   const model = agentRailModel(entries, { sort });
   setAgentOrder(model.order);
@@ -320,44 +266,15 @@ const collapsedRail = (t, view, model, now, shown) =>
         .overflow_y_scroll()
         .gap(3)
         .children(
-          model.ordered.map(({ agent }, index) => {
-            const location = agentLocation(agent);
-            const age = ageText(agent.since, now);
-            const tip = [
-              agent.name,
-              location,
-              agent.machine,
-              agent.project,
-              agent.taskTitle,
-              agent.model ?? "Model unknown",
-              age && `In status: ${age}`,
-              agent.status === "blocked" ? "needs you" : agent.status,
-            ]
-              .filter(Boolean)
-              .join("\n");
-            return h_flex()
-              .id(`rail-icon-${agent.terminal}`)
-              .size(26)
-              .rounded(26)
-              .flex_none()
-              .items_center()
-              .justify_center()
-              .border(1.5)
-              .border_color(statusColour(t, agent.status))
-              .when(agent.terminal === shown, (el) => el.bg(t.selected))
-              .cursor_pointer()
-              .hover((el) => el.bg(t.hover))
-              .tooltip(tip)
-              .on_click(() => focusAgent(agent))
-              .on_mouse_down("right", (_event, cx) => {
-                cx.stop_propagation();
-                openTerminalMenu(agent);
-              })
-              .child(
-                appIcon(agent.program, 14, t)
-                  ?? div().text_size(10).text_color(t.muted).child(String(index + 1)),
-              );
-          }),
+          model.ordered.map(({ agent }) =>
+            agentIcon(t, agent, {
+              idPrefix: "rail-icon",
+              focus: shown,
+              onOpen: focusAgent,
+              onMenu: openTerminalMenu,
+              now,
+            }),
+          ),
         ),
     );
 
@@ -421,7 +338,6 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
     cx.notify();
   };
   const duration = ageText(agent.since, now);
-  const location = agentLocation(agent);
   const work = agentWorkLabel(agent);
   const meta = [work, agent.model].filter(Boolean).join(" · ") || null;
   const full = byPriority || agent.pinned;
@@ -433,18 +349,7 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
   );
   const pic = appIcon(agent.program, 15, t);
   const hovered = view.railHovered === agent.terminal;
-  const tip = [
-    agent.name,
-    location,
-    agent.machine,
-    agent.project,
-    agent.taskTitle,
-    agent.model ?? "Model unknown",
-    duration && `In status: ${duration}`,
-    agent.status === "blocked" ? "needs you" : agent.status,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const tip = agentTooltip(agent, now);
 
   return v_flex()
     .id(`rail-agent-${agent.terminal}`)
@@ -538,7 +443,9 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
               .tooltip(agent.pinned ? "Unpin" : "Pin to the top")
               .on_click((_event, cx) => {
                 cx.stop_propagation();
-                togglePin(view, agent, cx);
+                view.railHovered = null;
+                run("terminal.pin", { terminal: agent.terminal, pinned: !agent.pinned });
+                cx.notify();
               })
               .child(svg(`mods/workspace-chrome/${agent.pinned ? "pin-off" : "pin"}.svg`).size(12)),
           ),

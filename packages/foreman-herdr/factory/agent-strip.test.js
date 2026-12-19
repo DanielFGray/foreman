@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import {
   agentLocation,
   agentRailModel,
+  agentTooltip,
   agentWorkLabel,
   followAgent,
   stripAgents,
-  stripGroups,
   stripStatus,
 } from "./agent-strip.js";
 import { beltOf } from "./card.js";
@@ -67,20 +67,27 @@ describe("agent strip", () => {
     expect(agentWorkLabel(entries[0])).toBe("app · ts-a Fix login");
   });
 
-  test("orders live children immediately after the parent within their checkout", () => {
-    const entries = stripAgents(boxes, [], [
-      terminal("t3", "/work/app", { parent: "t2" }),
-      terminal("t5", "/elsewhere", { parent: "t1" }),
-      terminal("t2", "/work/app", { parent: "t1" }),
-      terminal("t1", "/work/app"),
-      terminal("t4", "/work/app", { parent: "ended" }),
+  test("includes every listed agent regardless of program name and its live child helpers", () => {
+    const listed = [
+      { address: "c1", status: "working", since: 1000, space: "s1", space_name: "app", tab: "tb1", tab_name: "fix" },
+      { address: "a1", status: "idle", since: 2000, space: "s1", space_name: "app" },
+    ];
+    const entries = stripAgents(boxes, listed, [
+      terminal("c1", "/work/app", { program: { key: "cursor-agent", name: "Cursor" } }),
+      terminal("a1", "/work/app", { program: { key: "agy", name: "Antigravity" } }),
+      terminal("h1", "/work/app", { parent: "c1", program: { key: "shell", name: "Shell" }, status: "working" }),
+      terminal("h2", "/work/app", { parent: "h1", program: { key: "shell", name: "Shell" }, state: "exited" }),
+      terminal("u1", "/work/app", { program: { key: "shell", name: "Shell" } }),
     ], []);
-    expect(stripGroups(boxes, entries).map(({ project, members }) => [
-      project, members.map(({ terminal, child }) => [terminal, child]),
-    ])).toEqual([
-      [null, [["t5", false]]],
-      ["app", [["t1", false], ["t2", true], ["t3", true], ["t4", false]]],
+    expect(entries.map(({ terminal, program }) => [terminal, program?.key])).toEqual([
+      ["c1", "cursor-agent"],
+      ["a1", "agy"],
+      ["h1", "shell"],
     ]);
+    const model = agentRailModel(entries, { sort: "status" });
+    expect(model.order).toEqual(["c1", "a1"]);
+    expect(model.groups[0].members[0].helpers.map((h) => h.agent.terminal)).toEqual(["h1"]);
+    expect(agentTooltip(entries[0], 61_000)).toContain("In status: 1 min");
   });
 
   test("uses Herdr's seen status for pane agents and treats hidden done as idle", () => {
