@@ -116,6 +116,14 @@ const ready = {
 } as const;
 
 describe("Prompts", () => {
+  it("ships blast-radius checks for authors and reviewers", () => {
+    const author = readFileSync(join(import.meta.dirname, "..", "prompts", "author.md"), "utf8");
+    const review = readFileSync(join(import.meta.dirname, "..", "prompts", "review.md"), "utf8");
+    expect(author).toContain("ripwire . --situ");
+    expect(author).toContain("ripwire . --test-gate");
+    expect(review).toContain("ripwire . --situ");
+  });
+
   it.live("takes the operator's checkout away from the author", () =>
     Effect.gen(function* () {
       const prompt = yield* run((prompts) =>
@@ -125,6 +133,7 @@ describe("Prompts", () => {
       // Trivial work skips the reviewer, never the landing gate. An author told
       // to merge for itself is the one route past the verification foreman runs.
       expect(prompt).toContain("foreman exit ts-123456 done");
+      expect(prompt).toContain("## Ripwire task map");
       expect(prompt).not.toContain("git -C /tmp/repository merge");
       expect(prompt).not.toContain("tasks done ts-123456");
       expect(prompt).toContain("git diff develop...HEAD");
