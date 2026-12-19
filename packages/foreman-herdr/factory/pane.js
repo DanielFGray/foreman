@@ -46,8 +46,10 @@ export const headerInk = (theme, background) => {
 
 // The right-click menu of a pane, as items for `menu-view.js`. `inTab` is false
 // for a terminal shown outside a tab (a layout block, a window): it has no pane
-// to split, zoom or close. `parent` is the name of the terminal a kept sub-agent
-// can go back under.
+// to split, zoom or close. `terminal` is null for a mod pane (a mod's own pane
+// has no terminal), so the items that act on a terminal are left out: a move or
+// a right-click routed to a missing terminal would act on another one.
+// `parent` is the name of the terminal a kept sub-agent can go back under.
 export const paneMenu = ({ pane, terminal, name, inTab, toProgram = false, parent = null }) => [
   ...(inTab
     ? [
@@ -55,15 +57,19 @@ export const paneMenu = ({ pane, terminal, name, inTab, toProgram = false, paren
         { id: "split-right", label: "Split right", act: { do: "run", command: "pane.split", args: { direction: "right", pane } } },
         { id: "split-down", label: "Split down", act: { do: "run", command: "pane.split", args: { direction: "down", pane } } },
         { id: "zoom", label: "Zoom", act: { do: "run", command: "pane.zoom", args: { pane } } },
-        { id: "move", label: "Move to space…", act: { do: "move", terminal, pane } },
       ]
     : []),
-  {
-    id: "right-click",
-    label: toProgram ? "Use Herdr right-click menu" : "Send right-clicks to pane",
-    act: { do: "run", command: "terminal.right_click", args: { terminal, to: toProgram ? "menu" : "program" } },
-  },
-  ...(parent
+  ...(inTab && terminal ? [{ id: "move", label: "Move to space…", act: { do: "move", terminal, pane } }] : []),
+  ...(terminal
+    ? [
+        {
+          id: "right-click",
+          label: toProgram ? "Use Herdr right-click menu" : "Send right-clicks to pane",
+          act: { do: "run", command: "terminal.right_click", args: { terminal, to: toProgram ? "menu" : "program" } },
+        },
+      ]
+    : []),
+  ...(parent && terminal
     ? [{ id: "send-back", label: `Send back to ${parent}`, act: { do: "run", command: "terminal.park", args: { terminal } } }]
     : []),
   ...(inTab ? [{ id: "close", label: "Close pane", act: { do: "run", command: "pane.close", args: { pane } } }] : []),

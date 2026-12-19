@@ -85,4 +85,9 @@ describe("paneMenu", () => {
     });
     expect(items.find((item) => item.id === "move").act).toEqual({ do: "move", terminal: "t1", pane: "p1" });
   });
+
+  test("a mod pane has no terminal, so it offers no move, right-click routing or send back", () => {
+    const items = paneMenu({ pane: "p1", terminal: null, name: "sheet", inTab: true, parent: "claude-main" });
+    expect(labels(items)).toEqual(["Rename", "Split right", "Split down", "Zoom", "Close pane"]);
+  });
 });

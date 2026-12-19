@@ -33,6 +33,20 @@ export const movableSpaces = (spaces, { machine, sourceSpaceId, filter }) => {
   );
 };
 
+// The terminal and pane a move acts on. An explicit pane must carry its own
+// terminal: a mod pane has none, and the focused terminal is never a fallback
+// for it, or the move would take another pane's terminal.
+export const moveTarget = ({ terminal, pane }, panes, focusedTerminal) => {
+  if (pane) {
+    const term = terminal ?? panes.find((x) => x.pane === pane)?.terminal ?? null;
+    return term ? { terminal: term, pane } : { error: "That pane has no terminal to move." };
+  }
+  const term = terminal ?? focusedTerminal ?? null;
+  if (!term) return { error: "No terminal is focused." };
+  const found = panes.find((x) => x.terminal === term)?.pane ?? null;
+  return found ? { terminal: term, pane: found } : { error: "That terminal has no pane to move." };
+};
+
 // The tab a move lands in: the named one, else the space's active tab, else its
 // first. A named tab the space does not have gives null.
 export const pickTab = (space, tabId) => {

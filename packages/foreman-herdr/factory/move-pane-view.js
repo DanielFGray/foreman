@@ -6,7 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { checking, closeOverlay, exec, focused, hc, notify, panes, props, run, setShared, shared, spaces } from "herdr";
-import { colorsFor, labelArgs, machineOf, movableSpaces, pickTab, PROJECT_COLORS } from "./move-pane.js";
+import { colorsFor, labelArgs, machineOf, moveTarget, movableSpaces, pickTab, PROJECT_COLORS } from "./move-pane.js";
 import { paneName } from "./pane.js";
 
 const ICONS = "mods/factory/icons";
@@ -38,13 +38,13 @@ export const initMovePane = (view, cx) => {
   if (checking()) return;
 
   const p = props() ?? {};
-  const terminal = p.terminal ?? focused()?.terminal ?? null;
-  const pane = p.pane ?? panes().find((x) => x.terminal === terminal)?.pane ?? null;
-  if (!terminal || !pane) {
-    view.nothing = terminal ? "That terminal has no pane to move." : "No terminal is focused.";
+  const target = moveTarget(p, panes(), focused()?.terminal ?? null);
+  if (target.error) {
+    view.nothing = target.error;
     cx.timer.after(1, () => closeOverlay(view.overlay));
     return;
   }
+  const { terminal, pane } = target;
   view.terminal = terminal;
   view.pane = pane;
   view.machine = machineOf(terminal);
@@ -78,7 +78,7 @@ export const movePaneView = (t, view) => {
   view.at = Math.min(view.at, Math.max(0, rows.length - 1));
   const row = (s, i) => {
     const on = i === view.at;
-    const tab = s.tabs.find((c) => c.active) ?? s.tabs[0];
+    const tab = pickTab(s, undefined);
     return h_flex()
       .id(`mp-${s.id}`)
       .h(32)
