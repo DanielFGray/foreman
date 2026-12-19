@@ -910,6 +910,12 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         return new Map(rows.map((row) => [row.task, row.reason])) as ReadonlyMap<string, string>;
       });
 
+    /** Every parked task's id. */
+    const parkedTasks = sql`SELECT task, reason FROM parks`.pipe(
+      Effect.flatMap(rowsOf(ParkRow)),
+      Effect.map((rows) => rows.map((row) => row.task)),
+    );
+
     /** Appends a fleet event; the store stamps its id and time. */
     const recordEvent = (event: NewFleetEvent) =>
       sql`INSERT INTO fleet_events (kind, task, project, text)
@@ -1004,6 +1010,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       park,
       unpark,
       parksOf,
+      parkedTasks,
     } as const;
   }),
 }) {

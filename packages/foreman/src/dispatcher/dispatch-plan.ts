@@ -47,6 +47,7 @@ export const dispatchFrom = (
     reviewing,
     epics,
     queue,
+    onBlocker,
     queueEntries,
     epicChains,
     policy,
@@ -373,7 +374,7 @@ export const dispatchFrom = (
     parks,
     // A blocked park whose blocker closed: the store lists the task as ready.
     unblocks: yours.flatMap((task) => {
-      const park = unblockedOf(task);
+      const park = onBlocker.has(task.id) ? undefined : unblockedOf(task);
       return park === undefined ? [] : [{ task, park }];
     }),
     pipelines,

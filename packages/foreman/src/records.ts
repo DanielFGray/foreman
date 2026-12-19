@@ -371,6 +371,22 @@ export class Records extends Context.Service<Records>()("Records", {
         .list({ status: "in_progress", type: "task" })
         .pipe(Effect.flatMap(withRuns)),
 
+      /**
+       * Every open task with a park: released to the queue and parked, as a
+       * task whose blocked run waits on another task is. The store's `ready`
+       * leaves out a task with an open blocker, so without this read such a
+       * task is on no list while it waits.
+       */
+      parkedOpen: runs.parkedTasks.pipe(
+        Effect.flatMap((ids) => Effect.forEach(ids, (id) => tracker.lookup(id))),
+        Effect.map((found) =>
+          found.flatMap((item) =>
+            Option.isSome(item) && item.value.status === "open" ? [item.value] : [],
+          ),
+        ),
+        Effect.flatMap(withRuns),
+      ),
+
       children,
 
       /**

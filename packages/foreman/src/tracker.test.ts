@@ -21,6 +21,7 @@ const recording = (name: string, calls: Array<string>, items: ReadonlyArray<Item
       ),
     dependencies: (project) => note(`dependencies ${project}`).pipe(Effect.as([])),
     ready: (project) => note(`ready ${project}`).pipe(Effect.as(items)),
+    blocked: (task) => note(`blocked ${task}`).pipe(Effect.as(false)),
     logs: (task) => note(`logs ${task}`).pipe(Effect.as([])),
     add: (task) => note(`add ${task.project}`).pipe(Effect.as("new")),
     blocks: (first, second) => note(`blocks ${first} ${second}`),

@@ -217,6 +217,15 @@ class World {
   readonly tasks = new Map<string, Item>();
   /** The tracker's dependency edges: `item` waits for `dependsOn`. */
   readonly edges: Array<{ readonly item: string; readonly dependsOn: string }> = [];
+
+  /** As the store says: a task waits while a task it depends on is neither done nor canceled. */
+  blockedNow(id: string): boolean {
+    return this.edges.some(
+      (edge) =>
+        edge.item === id &&
+        !["done", "canceled"].includes(this.tasks.get(edge.dependsOn)?.status ?? "done"),
+    );
+  }
   readonly hiddenFromList = new Set<string>();
   readonly workers = new Map<string, Worker>();
   readonly branches = new Map<string, Branch>();
@@ -513,6 +522,7 @@ class World {
         this.edges.filter((edge) => this.tasks.get(edge.item)?.project === project),
       ),
     blocks: () => Effect.die("unused"),
+    blocked: (id) => Effect.sync(() => this.blockedNow(id)),
     ready: () => Effect.die("unused"),
     url: () => Effect.succeedNone,
     logs: (id) =>
@@ -583,17 +593,9 @@ class World {
         : Effect.succeed(Option.fromNullishOr(this.tasks.get(id))),
     ready: () =>
       Effect.succeed(
-        // As the store does: an epic is never ready work, only a task is, and
-        // a task waits while any task it depends on is neither done nor canceled.
+        // As the store does: an epic is never ready work, only a task is.
         [...this.tasks.values()].filter(
-          (task) =>
-            task.status === "open" &&
-            task.type === "task" &&
-            this.edges.every(
-              (edge) =>
-                edge.item !== task.id ||
-                ["done", "canceled"].includes(this.tasks.get(edge.dependsOn)?.status ?? "done"),
-            ),
+          (task) => task.status === "open" && task.type === "task" && !this.blockedNow(task.id),
         ) as ReadonlyArray<Item>,
       ),
     detail: () => Effect.succeedNone,
@@ -612,6 +614,11 @@ class World {
       ),
     claimedEverywhere: Effect.sync(() =>
       [...this.tasks.values()].filter((task) => task.status === "in_progress"),
+    ),
+    parkedOpen: Effect.sync(() =>
+      [...this.tasks.values()].filter(
+        (task) => task.status === "open" && task.parked !== undefined,
+      ),
     ),
     // The rows the dispatcher writes are applied as the tracer applies them;
     // `run-step.test.ts` proves that agrees with the store.
@@ -3179,6 +3186,14 @@ describe("naming an exit", () => {
       Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.some(notes), role)).pipe(
         Effect.provide(layerFor(world)),
       );
+    /** The operator's column in the reading a tick publishes. */
+    const yoursIn = (world: World) =>
+      Dispatcher.use((dispatcher) =>
+        dispatcher.read.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(
+        Effect.map((state) => state.yours),
+        Effect.provide(layerFor(world)),
+      );
 
     it.live(
       "a reviewer's blocked-prerequisite parks the task until its blocker closes, then its author's branch is queued work again, with no charge or attempt",
@@ -3193,7 +3208,12 @@ describe("naming an exit", () => {
           // No edge yet: the task would be ready at once, so nothing is written.
           expect(
             yield* named(world, task.id, "blocked-prerequisite", "needs ts-blocker", "review"),
-          ).toEqual({ _tag: "NoBlocker", block: "review", reason: "prerequisite" });
+          ).toEqual({
+            _tag: "NoBlocker",
+            block: "review",
+            reason: "prerequisite",
+            project: task.project,
+          });
           expect(world.tasks.get(task.id)).toEqual(before);
 
           world.edges.push({ item: task.id, dependsOn: blocker.id });
@@ -3220,6 +3240,10 @@ describe("naming an exit", () => {
           yield* tick(world);
           expect(world.spawned).toEqual([]);
           expect(world.tasks.get(task.id)?.parked).toBe(held.parked);
+          // The operator's column shows it, with its reason and notes, while it waits.
+          expect((yield* yoursIn(world)).find((entry) => entry.id === task.id)?.parked).toBe(
+            held.parked,
+          );
 
           // It closes: one tick clears the park, the next queues the task. A
           // released task walks from its source, so its author takes the branch.
@@ -3236,6 +3260,33 @@ describe("naming an exit", () => {
             ending: Option.some("blocked-prerequisite"),
             notes: Option.some("needs ts-blocker"),
           });
+        }),
+    );
+
+    it.live(
+      "a reviewer's blocked-environment on a branch the trunk overtook parks, not returned to an author",
+      () =>
+        Effect.gen(function* () {
+          const { task, world } = afterRound();
+          world.branches.set(`foreman/${task.id}`, {
+            ...world.branches.get(`foreman/${task.id}`)!,
+            stale: { paths: ["src/a.ts"], modifyDelete: false },
+          });
+
+          expect(
+            yield* named(world, task.id, "blocked-environment", "no network", "review"),
+          ).toMatchObject({ _tag: "Named", block: "review" });
+          yield* tick(world);
+          world.workers.delete(task.id);
+          yield* tick(world);
+
+          const held = world.tasks.get(task.id)!;
+          expect(held.parked).toBe("blocked (environment) at review: no network");
+          expect(held.charges).toEqual([]);
+          expect(held.runs.find((run) => run.role === "review")?.ending).toEqual(
+            Option.some("blocked-environment"),
+          );
+          expect(world.spawned).toEqual([]);
         }),
     );
 

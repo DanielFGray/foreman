@@ -16,7 +16,6 @@ import { openAgentOf } from "../run-step.ts";
 import { handsOn, isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { isRound, lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
-import { FINISHED } from "../pipeline-graph-view.ts";
 import { blockedReasonOf } from "tasks";
 import { freeSlots, isLive, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
@@ -70,24 +69,6 @@ export const makeCommands = Effect.gen(function* () {
   const { seatsNow, readWorld } = yield* makeReading;
 
   const submit = yield* makeSubmit;
-
-  /**
-   * Whether a task that is neither done nor canceled blocks `task`, as the
-   * tracker's edges say. An outside blocker's status comes with its edge.
-   */
-  const hasOpenBlocker = (task: Item) =>
-    Effect.gen(function* () {
-      const edges = (yield* tracker.dependencies(task.project)).filter(
-        (edge) => edge.item === task.id,
-      );
-      for (const edge of edges) {
-        const status =
-          edge.outside?.status ??
-          Option.getOrUndefined(yield* tracker.lookup(edge.dependsOn))?.status;
-        if (status !== undefined && !FINISHED.has(status)) return true;
-      }
-      return false;
-    });
 
   return {
     submit: (...args: Parameters<typeof submit>) => commanded(submit(...args)),
@@ -513,9 +494,14 @@ export const makeCommands = Effect.gen(function* () {
           const blocked = isRound(open.run) ? undefined : blockedReasonOf(name);
           if (
             (blocked === "decision" || blocked === "prerequisite") &&
-            !(yield* hasOpenBlocker(task))
+            !(yield* tracker.blocked(task.id))
           ) {
-            return { _tag: "NoBlocker", block: block.id, reason: blocked } as const;
+            return {
+              _tag: "NoBlocker",
+              block: block.id,
+              reason: blocked,
+              project: task.project,
+            } as const;
           }
           const exit =
             blocked === undefined

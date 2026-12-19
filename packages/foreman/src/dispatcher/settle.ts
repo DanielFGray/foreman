@@ -227,9 +227,15 @@ export const makeSettle = Effect.gen(function* () {
     // reading taken before it, so they leave these alone. A review verdict
     // already named on the branch's tip settles by its own route instead: a
     // return goes back to its author with its charge, and an approval to the
-    // landing, which records the conflict itself.
+    // landing, which records the conflict itself. A blocked ending settles by
+    // its own route too: the task parks whatever the branch, and the blocker
+    // is what the next agent would meet first.
     const overtaken = current.stale.filter(
-      ({ task }) => pipelineOf(task) !== undefined && !judgedAt(task, task.tip),
+      ({ task }) =>
+        pipelineOf(task) !== undefined &&
+        !judgedAt(task, task.tip) &&
+        blockedOf(task, "review") === undefined &&
+        blockedOf(task, "author") === undefined,
     );
     const returned = new Set(overtaken.map(({ task }) => task.id));
 
