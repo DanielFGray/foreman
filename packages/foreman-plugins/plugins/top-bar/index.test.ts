@@ -16,7 +16,7 @@ const settle = quiet();
 const reading = (over: Partial<FactoryView> = {}) =>
   ({
     dispatcher: { state: "running" },
-    paused: false,
+    mode: "running",
     slots: 3,
     running: 2,
     meters: [
@@ -47,6 +47,7 @@ const mounted = (view: FactoryView, refuse?: string) =>
     const fleet: FleetControl = {
       pause: verb("pause"),
       resume: verb("resume"),
+      drain: verb("drain"),
       setSlots: (count) => verb(`slots ${count}`),
     };
     const wire = makeWireHost((sent) => ops.push(...sent));
@@ -179,7 +180,7 @@ describe("the top bar", () => {
   it.live("a paused fleet offers resume, and the slot count never goes under one", () =>
     Effect.gen(function* () {
       const bar = yield* mounted(
-        reading({ paused: true, slots: 1, dispatcher: { state: "paused" } }),
+        reading({ mode: "paused", slots: 1, dispatcher: { state: "paused" } }),
       );
       expect(bar.texts()).toContain("fleet paused");
       yield* bar.click("resume");

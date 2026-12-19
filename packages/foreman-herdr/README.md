@@ -11,8 +11,8 @@ what the dispatcher is doing, the age of its last reading, pause or resume,
 and the agent limit. There are no per-step modes or scope modes: whatever
 foreman starts runs its whole pipeline with no asks.
 
-The dispatcher's state is as the file names it: `running`, `paused`,
-`failed` (`foreman serve` is starting it again), `stale` (no reading for two
+The dispatcher's state is as the file names it: `running`, `draining`,
+`paused`, `failed` (`foreman serve` is starting it again), `stale` (no reading for two
 minutes), `no dispatcher` (the file was written by a one-shot `foreman status`)
 or `offline` (no file).
 

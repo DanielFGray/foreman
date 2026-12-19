@@ -94,6 +94,7 @@ export const TaskActions = pluginService<TaskActionRunner>("foreman/TaskActions"
 export interface FleetControl {
   readonly pause: Effect.Effect<void, TaskActionFailed>;
   readonly resume: Effect.Effect<void, TaskActionFailed>;
+  readonly drain: Effect.Effect<void, TaskActionFailed>;
   readonly setSlots: (count: number) => Effect.Effect<void, TaskActionFailed>;
 }
 
@@ -214,6 +215,7 @@ const connectOnce = (
             resume: client
               .PolicyResume({ project: Option.none() })
               .pipe(Effect.asVoid, Effect.mapError(failed)),
+            drain: client.PolicyDrain({}).pipe(Effect.asVoid, Effect.mapError(failed)),
             setSlots: (count) =>
               client.PolicySlots({ count }).pipe(Effect.asVoid, Effect.mapError(failed)),
           },
