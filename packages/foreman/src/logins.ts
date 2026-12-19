@@ -2,6 +2,7 @@ import { BunServices } from "@effect/platform-bun";
 import { Context, Duration, Effect, Layer, Option, Ref, Result, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
+  antigravityLoginFrom,
   claudeLoginFrom,
   codexLoginFrom,
   cursorLoginFrom,
@@ -41,20 +42,21 @@ export class Logins extends Context.Service<Logins>()("Logins", {
     // status command fails for now reads the account it read before.
     const answered = yield* Ref.make<LoginReading>(NO_LOGINS);
 
-    /** Every line the program wrote, both streams: codex answers on stderr. */
+    /** Every line the program wrote and its exit code: codex answers on stderr, agy by exit code. */
     const output = (program: string, args: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         const process = yield* spawner.spawn(
           ChildProcess.make(program, args, { stdout: "pipe", stderr: "pipe" }),
         );
-        const [stdout, stderr] = yield* Effect.all(
+        const [exitCode, stdout, stderr] = yield* Effect.all(
           [
+            process.exitCode,
             Stream.decodeText(process.stdout).pipe(Stream.mkString),
             Stream.decodeText(process.stderr).pipe(Stream.mkString),
           ],
-          { concurrency: 2 },
+          { concurrency: 3 },
         );
-        return { stdout, stderr };
+        return { exitCode: Number(exitCode), stdout, stderr };
       }).pipe(Effect.scoped);
 
     /**
@@ -66,7 +68,11 @@ export class Logins extends Context.Service<Logins>()("Logins", {
       holder: string,
       program: string,
       args: ReadonlyArray<string>,
-      read: (answer: { readonly stdout: string; readonly stderr: string }) => A,
+      read: (answer: {
+        readonly exitCode: number;
+        readonly stdout: string;
+        readonly stderr: string;
+      }) => A,
       failed: (spends: Spends) => A,
     ) =>
       output(program, args).pipe(
@@ -110,13 +116,21 @@ export class Logins extends Context.Service<Logins>()("Logins", {
               (answer) => codexLoginFrom(`${answer.stdout}\n${answer.stderr}`),
               (spends) => spends,
             )
-          : ask(
-              "cursor login",
-              "cursor-agent",
-              ["status", "--format", "json"],
-              (answer) => cursorLoginFrom(answer.stdout),
-              (spends) => spends,
-            );
+          : program === "antigravity"
+            ? ask(
+                "antigravity login",
+                "agy",
+                ["login", "--status"],
+                (answer) => antigravityLoginFrom(answer.exitCode),
+                (spends) => spends,
+              )
+            : ask(
+                "cursor login",
+                "cursor-agent",
+                ["status", "--format", "json"],
+                (answer) => cursorLoginFrom(answer.stdout),
+                (spends) => spends,
+              );
 
     const readOpencode = ask(
       "opencode login",

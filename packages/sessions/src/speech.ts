@@ -63,6 +63,7 @@ const FURNITURE: Record<SourceName, readonly string[]> = {
     "attached_files",
   ],
   opencode: ["skill", "system-reminder"],
+  antigravity: ["ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE"],
 };
 
 /**
@@ -112,6 +113,7 @@ const WHOLE_RECORD: Record<SourceName, readonly RegExp[]> = {
     /^The beginning of the above subagent result is already visible to the user/,
   ],
   opencode: [],
+  antigravity: [],
 };
 
 /** A compaction, replayed as if the person had pasted it. */
@@ -156,6 +158,10 @@ function unwrap(source: SourceName, raw: string): string {
   if (source === "cursor") {
     const query = /<user_query>([\s\S]*?)<\/user_query>/.exec(text);
     if (query !== null) text = query[1] as string;
+  }
+  if (source === "antigravity") {
+    const request = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(text);
+    if (request !== null) text = request[1] as string;
   }
   // The words typed after a slash command (`/model haiku`) are the person's; the
   // command name around them is the CLI's echo and is stripped below.

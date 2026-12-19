@@ -35,9 +35,25 @@ export const harnessLaunch = (options: {
   readonly session?: string | undefined;
   /** The quota account to attach to this launch's status line. */
   readonly account?: string | undefined;
+  /** The agent role; reviewers on harnesses with a read-only mode launch in it. */
+  readonly role?: "author" | "review" | undefined;
 }): Launch => {
   const { kind, prompt, resume, session } = options;
   switch (kind) {
+    case "antigravity":
+      return {
+        argv: [
+          harnessProgram(kind),
+          "--mode",
+          options.role === "review" ? "plan" : "auto",
+          "--sandbox",
+          ...launchArguments(options),
+          ...(resume === undefined ? [] : ["--resume", resume]),
+          "-i",
+          prompt,
+        ],
+        env: {},
+      };
     case "opencode":
       return {
         argv: [
@@ -118,8 +134,9 @@ export const harnessLaunch = (options: {
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
-/** The program a harness kind is started with: cursor's is `cursor-agent`, every other is its own name. */
-export const harnessProgram = (kind: string): string => (kind === "cursor" ? "cursor-agent" : kind);
+/** The program a harness kind is started with: cursor is `cursor-agent`, antigravity is `agy`, every other is its own name. */
+export const harnessProgram = (kind: string): string =>
+  kind === "cursor" ? "cursor-agent" : kind === "antigravity" ? "agy" : kind;
 
 /**
  * The flags that start a harness on a rung's model and thinking level. Each
@@ -135,7 +152,7 @@ export const launchArguments = (options: {
   const effort =
     level === undefined
       ? []
-      : options.kind === "claude"
+      : options.kind === "claude" || options.kind === "antigravity"
         ? ["--effort", level]
         : options.kind === "codex"
           ? ["-c", `model_reasoning_effort=${level}`]
