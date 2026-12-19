@@ -24,8 +24,6 @@ import {
 } from "./agent-strip.js";
 import { agentIcon } from "./agent-strip-view.js";
 import { ageText } from "./menu.js";
-import { ASK_REFRESH_MS } from "./question.js";
-import { sharedAsks } from "./question-send.js";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
 import { focusAgent, openTerminalMenu } from "./show.js";
 
@@ -120,23 +118,16 @@ const statusMark = (t, status, compact = false) => {
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 };
 
-const railMenu = (view, agent) =>
-  openTerminalMenu(agent, view.askOf?.(agent.terminal)?.ask ?? null);
-
 export const initRail = (view, cx) => {
   view.railFactory = null;
   view.railCollapsed = localStorage.getItem(COLLAPSED_KEY) === "true";
   view.railIdleOpen = localStorage.getItem(IDLE_OPEN_KEY) === "true";
   view.railFolded = new Set();
   view.railHovered = null;
-  view.askSource = sharedAsks("rail");
   if (checking()) return;
-  view.redraw = () => cx.notify();
-  view.later = (fn) => cx.spawn(async (cx) => fn(cx));
   cx.timer.every(30_000, () => {
     if (agents().length > 0) cx.notify();
   });
-  cx.timer.every(ASK_REFRESH_MS, () => view.pollAsks?.());
   view.client = new UiClient(props()?.url ?? DEFAULT_URL);
   view.client.stream(
     "Factory",
@@ -295,7 +286,7 @@ const collapsedRail = (t, view, model, now, shown) =>
               idPrefix: "rail-icon",
               focus: shown,
               onOpen: focusAgent,
-              onMenu: (entry) => railMenu(view, entry),
+              onMenu: (entry) => openTerminalMenu(entry),
               now,
             }),
             ...helpers.map((helper) =>
@@ -304,7 +295,7 @@ const collapsedRail = (t, view, model, now, shown) =>
                 idPrefix: "rail-icon",
                 focus: shown,
                 onOpen: focusAgent,
-                onMenu: (entry) => railMenu(view, entry),
+                onMenu: (entry) => openTerminalMenu(entry),
                 now,
               }),
             ),
@@ -404,7 +395,7 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
     .on_click(() => focusAgent(agent))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
-      railMenu(view, agent);
+      openTerminalMenu(agent);
     })
     .child(
       h_flex()
@@ -524,7 +515,7 @@ const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown,
     .on_click(() => focusAgent(kid))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
-      railMenu(view, kid);
+      openTerminalMenu(kid);
     })
     .child(
       h_flex()

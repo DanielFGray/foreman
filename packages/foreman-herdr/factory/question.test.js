@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ASK_LEASE_MS,
   askOf,
-  createAskSource,
   DELIVERY_EXPIRY_MS,
   DELIVERY_WAIT_MS,
   deliveryOf,
@@ -267,115 +265,5 @@ describe("deliveryOf", () => {
   });
   test("still waiting behind a screen that moved on counts as delivered", () => {
     expect(at(DELIVERY_WAIT_MS, { onScreen: false })).toBe("delivered");
-  });
-});
-
-describe("createAskSource", () => {
-  const blocked = (address, since = 1000) => ({
-    address,
-    app: "claude-code",
-    status: "blocked",
-    since,
-  });
-
-  const makeStore = () => {
-    const store = new Map();
-    return {
-      shared: (key) => store.get(key),
-      setShared: (key, value) => store.set(key, value),
-    };
-  };
-
-  test("mounting both floor and rail polls each blocked agent once and shares askOf", async () => {
-    const { shared, setShared } = makeStore();
-    let now = 10_000;
-    const reads = [];
-    const pending = [];
-    const later = (fn) => pending.push(fn());
-    const agentList = [blocked("t1", 500)];
-    const readAsk = async (terminal) => {
-      reads.push(terminal);
-      return colour;
-    };
-    const floor = createAskSource({
-      owner: "floor-1",
-      agents: () => agentList,
-      shared,
-      setShared,
-      readAsk,
-      stillShown: async () => true,
-      now: () => now,
-    });
-    const rail = createAskSource({
-      owner: "rail-1",
-      agents: () => agentList,
-      shared,
-      setShared,
-      readAsk,
-      stillShown: async () => true,
-      now: () => now,
-    });
-
-    expect(floor.poll(later, () => {})).toBe(true);
-    expect(rail.poll(later, () => {})).toBe(false);
-    await Promise.all(pending);
-
-    expect(reads).toEqual(["t1"]);
-    expect(floor.askOf("t1")).toEqual({ since: 500, ask: colour });
-    expect(rail.askOf("t1")).toEqual({ since: 500, ask: colour });
-  });
-
-  test("standalone rail polls on its own, and takes over when floor releases or its lease expires", async () => {
-    const { shared, setShared } = makeStore();
-    let now = 20_000;
-    const reads = [];
-    const pending = [];
-    const later = (fn) => pending.push(fn());
-    let agentList = [blocked("t1", 500)];
-    const readAsk = async (terminal) => {
-      reads.push(terminal);
-      return colour;
-    };
-    const rail = createAskSource({
-      owner: "rail-1",
-      agents: () => agentList,
-      shared,
-      setShared,
-      readAsk,
-      stillShown: async () => true,
-      now: () => now,
-    });
-
-    // Standalone rail claims the lease and reads.
-    expect(rail.poll(later, () => {})).toBe(true);
-    await Promise.all(pending.splice(0));
-    expect(reads).toEqual(["t1"]);
-    expect(rail.askOf("t1")).toEqual({ since: 500, ask: colour });
-
-    // A second view takes over after lease release and reads a newly blocked agent.
-    rail.release();
-    agentList = [blocked("t1", 500), blocked("t2", 600)];
-    const floor = createAskSource({
-      owner: "floor-1",
-      agents: () => agentList,
-      shared,
-      setShared,
-      readAsk,
-      stillShown: async () => true,
-      now: () => now,
-    });
-    expect(floor.poll(later, () => {})).toBe(true);
-    await Promise.all(pending.splice(0));
-    expect(reads).toEqual(["t1", "t2"]);
-    expect(rail.askOf("t2")).toEqual({ since: 600, ask: colour });
-
-    // Without release, rail takes over once the lease expires.
-    now += ASK_LEASE_MS;
-    agentList = [blocked("t2", 600), blocked("t3", 700)];
-    expect(rail.poll(later, () => {})).toBe(true);
-    await Promise.all(pending.splice(0));
-    expect(reads).toEqual(["t1", "t2", "t3"]);
-    expect(rail.askOf("t1")).toBeUndefined();
-    expect(rail.askOf("t3")).toEqual({ since: 700, ask: colour });
   });
 });

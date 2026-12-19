@@ -3,13 +3,21 @@ import { herdr } from "../foreman/gpui-stub.js";
 
 // Records what showTerminal asks of herdr in a layout that shows terminals in main.
 let paneList = [];
+let agentList = [];
+let hcReply = async () => ({ code: 1, stdout: "", stderr: "" });
 const ran = [];
 const overlays = [];
+const hcCalls = [];
 mock.module(
   "herdr",
   herdr({
     layoutOptions: () => ({ factory_terminals: "main" }),
     panes: () => paneList,
+    agents: () => agentList,
+    hc: (args) => {
+      hcCalls.push(args);
+      return hcReply(args);
+    },
     run: (command, args) => ran.push([command, args]),
     openOverlay: (spec) => overlays.push(spec),
   }),
@@ -21,7 +29,10 @@ const { terminalWindowSpec } = await import("./windows.js");
 beforeEach(() => {
   ran.length = 0;
   overlays.length = 0;
+  hcCalls.length = 0;
   paneList = [{ pane: "p3", terminal: "t7" }];
+  agentList = [];
+  hcReply = async () => ({ code: 1, stdout: "", stderr: "" });
 });
 
 describe("showTerminal under the main placement", () => {
@@ -55,11 +66,23 @@ describe("focusAgent", () => {
 });
 
 describe("openTerminalMenu and openMenu", () => {
-  test("sizes the popup from the item count and includes the agent's ask", () => {
-    const agent = { terminal: "t7", pane: "p3", name: "Login", title: "codex", status: "blocked" };
+  const chip = { terminal: "t7", pane: "p3", name: "Login", title: "claude", status: "blocked" };
+  const waiting = { address: "t7", app: "claude-code", status: "blocked", since: 1000 };
+  const asked = async () => ({
+    code: 0,
+    stdout: JSON.stringify({ status: { kind: "question", msg: "answer: Ship it? (Yes · No)", state: "blocked" } }),
+    stderr: "",
+  });
+
+  // The menu reads the question as it opens, so the rail, which keeps no
+  // question state, offers the same answers as the floor.
+  test("reads a waiting agent's question and sizes the popup from the item count", async () => {
+    agentList = [waiting];
+    hcReply = asked;
+    await openTerminalMenu(chip);
     const ask = { kind: "question", question: "Ship it?", options: ["Yes", "No"] };
-    openTerminalMenu(agent, ask);
-    const expectedItems = chipMenu(agent, ask);
+    const expectedItems = chipMenu(chip, ask);
+    expect(hcCalls).toEqual([["get", "t7", "--json"]]);
     expect(overlays).toHaveLength(1);
     const spec = overlays[0];
     expect(spec.mod).toBe("factory");
@@ -67,17 +90,30 @@ describe("openTerminalMenu and openMenu", () => {
     expect(Number.isFinite(spec.width)).toBe(true);
     expect(Number.isFinite(spec.height)).toBe(true);
     expect({ width: spec.width, height: spec.height }).toEqual(menuSize(expectedItems.length));
-    expect(spec.props).toEqual({
-      part: "menu",
-      title: "Login",
-      items: expectedItems,
-      url: undefined,
-    });
+    expect(spec.props).toEqual({ part: "menu", title: "Login", items: expectedItems, url: undefined });
     expect(spec.props.items.slice(0, 3).map((item) => item.id)).toEqual([
       "question",
       "answer:0",
       "answer:1",
     ]);
+  });
+
+  test("reads nothing for an agent that waits on no one", async () => {
+    agentList = [{ ...waiting, status: "working" }];
+    hcReply = asked;
+    await openTerminalMenu(chip);
+    expect(hcCalls).toEqual([]);
+    expect(overlays[0].props.items).toEqual(chipMenu(chip, null));
+  });
+
+  test("opens without a question when hc cannot read one", async () => {
+    agentList = [waiting];
+    hcReply = async () => {
+      throw new Error("hc is gone");
+    };
+    await openTerminalMenu(chip);
+    expect(overlays).toHaveLength(1);
+    expect(overlays[0].props.items).toEqual(chipMenu(chip, null));
   });
 
   test("sizes and passes url when an item makes a project call", () => {

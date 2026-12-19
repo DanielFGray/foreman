@@ -1,7 +1,9 @@
 // Shows a terminal that is not a task's agent. The floor and its menu popup
 // (`menu-view.js`) are separate copies of the mod, so both call these.
-import { layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
+import { agents, layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
 import { chipMenu, menuSize } from "./menu.js";
+import { asksQuestions } from "./question.js";
+import { readAsk } from "./question-send.js";
 import {
   placementOf,
   routeOf,
@@ -84,5 +86,14 @@ export const openMenu = (title, items, url) => {
   });
 };
 
-export const openTerminalMenu = (agent, ask = null) =>
-  openMenu(agent.name, chipMenu(agent, ask));
+// Opens the right-click menu of a terminal ({ terminal, name, ... }). An agent
+// that waits on a person (`asksQuestions`) gets its question first, read from
+// hc as the menu opens: the floor, the top bar and the rail all open it this
+// way, so no copy of the mod keeps question state for another to trust.
+// Resolves once the popup is open.
+export const openTerminalMenu = async (chip) => {
+  const agent = agents().find((one) => one.address === chip.terminal);
+  const ask =
+    agent !== undefined && asksQuestions(agent) ? await readAsk(chip.terminal).catch(() => null) : null;
+  openMenu(chip.name, chipMenu(chip, ask));
+};

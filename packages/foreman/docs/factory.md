@@ -175,7 +175,11 @@ git reads (`scripts/first-reading.ts` measures the wait).
   draws them). herdr has no menu API for a mod, so a right-click opens a
   `popup` overlay at the pointer that is another copy of this mod
   (`part: "menu"`), with the items as props. An item with a confirm text asks
-  on its first click and runs on its second. A chip's menu: show (by the
+  on its first click and runs on its second. A terminal's menu
+  (`openTerminalMenu` in `show.js`, the same for chips, the top-bar strip and
+  the rail) leads with the question a waiting Claude Code agent asks, read
+  from hc as the menu opens, so no copy of the mod keeps question state for
+  another. A chip's menu: show (by the
   placement rule), move to a window, rename (`pane.rename`, through a text
   input in the popup) and end (`terminal.kill`, with confirm). A card's
   and a tile's menu has, for each space of the card or tile: select
