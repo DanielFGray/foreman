@@ -123,18 +123,16 @@ describe("the vocabulary's Story", () => {
     }),
   );
 
-  it.live(
-    "every frame is one the contract's Schema accepts, and matches the canvas's fixture",
-    () =>
-      Effect.gen(function* () {
-        const { frames } = yield* session();
-        const encode = Schema.encodeSync(Schema.toCodecJson(Frame));
-        const json = frames.map((frame) => encode(frame));
-        if (process.env.UPDATE_FIXTURES === "1") {
-          yield* Effect.promise(() => Bun.write(fixture, JSON.stringify(json, null, 1) + "\n"));
-        }
-        expect(json).toEqual(yield* Effect.promise(() => Bun.file(fixture).json()));
-      }),
+  it.live("every frame is one the contract's Schema accepts, and matches the fixture", () =>
+    Effect.gen(function* () {
+      const { frames } = yield* session();
+      const encode = Schema.encodeSync(Schema.toCodecJson(Frame));
+      const json = frames.map((frame) => encode(frame));
+      if (process.env.UPDATE_FIXTURES === "1") {
+        yield* Effect.promise(() => Bun.write(fixture, JSON.stringify(json, null, 1) + "\n"));
+      }
+      expect(json).toEqual(yield* Effect.promise(() => Bun.file(fixture).json()));
+    }),
   );
 
   it.live("an event whose payload the vocabulary's Schema refuses is dropped", () =>
