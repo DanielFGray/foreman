@@ -124,7 +124,7 @@ The four blocked endings are fixed in code (`BLOCKED_ENDINGS` in
   blocked ending: its reviewer decides.
 - **The task parks.** When the agent's pane is idle its run closes with the
   blocked ending, the task is released and parked with the text `blocked
-  (<reason>) at <block>: <notes>`, and the pane is ended. No rung is charged,
+(<reason>) at <block>: <notes>`, and the pane is ended. No rung is charged,
   and the run is no attempt (`attemptsOf` counts only `stopped` and
   `vanished`). The task keeps its branch.
 - **The park clears with its blocker.** While the task store lists the task as
@@ -145,7 +145,8 @@ The prompt's Exits section lists the four, with what to record before each.
 1. **One exit per run.** An agent names exactly one exit, with `foreman exit
 <task> <name>`, or none. A second `foreman exit` in the same run takes the
    place of the first. A name the block does not declare is refused, and the refusal lists the
-   declared names. The exit ends the newest open run of the caller's own role: the
+   declared names. The four blocked endings are the exception: every agent
+   block but a correction round accepts them undeclared (see "Blocked"). The exit ends the newest open run of the caller's own role: the
    spawn sets `FOREMAN_ROLE` in the agent's environment, and `foreman exit`
    refuses when the caller's role has no open run. A reviewer's run and an
    author's correction round are open together, and each ends only with its own

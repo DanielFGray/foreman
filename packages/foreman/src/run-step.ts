@@ -552,14 +552,16 @@ const blockedPark = ({ reason, node, notes }: Blocked): string =>
 
 /**
  * The park to clear on a task the tracker lists as ready again: the one its
- * last run wrote by naming `blocked-decision` or `blocked-prerequisite`, while
- * that park still stands as written. Nothing for any other park, so a park the
- * operator or a later step wrote stays.
+ * newest blocked run wrote by naming `blocked-decision` or
+ * `blocked-prerequisite`, while that park still stands as written. Nothing for
+ * any other park, so a park the operator or a later step wrote stays. The
+ * blocked run need not be the last: a correction round open beside a
+ * reviewer closes `released` in the same write.
  */
 export const unblockedOf = (task: Pick<Item, "runs" | "parked" | "status">): string | undefined => {
-  const run = task.runs.at(-1);
-  if (task.status !== "open" || run === undefined || run.open) return undefined;
-  const blocked = blockedBy(run);
+  if (task.status !== "open") return undefined;
+  const run = task.runs.findLast((candidate) => !candidate.open && blockedBy(candidate));
+  const blocked = run === undefined ? undefined : blockedBy(run);
   if (blocked?.reason !== "decision" && blocked?.reason !== "prerequisite") return undefined;
   const park = blockedPark(blocked);
   return task.parked === park ? park : undefined;

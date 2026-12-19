@@ -490,7 +490,7 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
             _tag: "ExitNamed",
             exit: "blocked-decision",
             commit: undefined,
-            notes: Option.some("filed the question"),
+            notes: Option.some("filed the question.\n\nIt asks which store wins."),
           }),
           fixed({ _tag: "HandedOff", role: "author", tip: undefined }),
         ]) {
@@ -503,7 +503,9 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
           Effect.map((tasks) => tasks.map((task) => task.id)),
         );
         const parked = yield* run((records) => records.show(id));
-        expect(parked.parked).toBe("blocked (decision) at author: filed the question");
+        expect(parked.parked).toBe(
+          "blocked (decision) at author: filed the question.\n\nIt asks which store wins.",
+        );
         expect(yield* readyIds).not.toContain(id);
 
         yield* run((_, tracker) => tracker.claim(question));

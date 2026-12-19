@@ -3231,6 +3231,11 @@ describe("naming an exit", () => {
           const resumed = world.tasks.get(task.id)!;
           expect(resumed.charges).toEqual([]);
           expect(attemptsOf(resumed, ["cheap", "dear"])).toBe(0);
+          // The record of why it waited outlives the park.
+          expect(resumed.runs.find((run) => run.role === "review")).toMatchObject({
+            ending: Option.some("blocked-prerequisite"),
+            notes: Option.some("needs ts-blocker"),
+          });
         }),
     );
 
@@ -3266,6 +3271,52 @@ describe("naming an exit", () => {
           world.workers.delete(task.id);
           yield* tick(world);
           expect(world.spawned).toEqual([]);
+        }),
+    );
+
+    it.live(
+      "a reviewer's blocked-decision named beside an open round parks after the round hands off, and clears with its question",
+      () =>
+        Effect.gen(function* () {
+          const task = item("ts-round", "in_progress", [], "test", [
+            authorDone("cheap"),
+            reviewRun("dear", { commit: "c1" }),
+            roundRun("cheap"),
+          ]);
+          const question = item("ts-question", "proposed", []);
+          const world = new World(task, question);
+          world.edges.push({ item: task.id, dependsOn: question.id });
+          world.branches.set(`foreman/${task.id}`, {
+            branch: `foreman/${task.id}`,
+            merged: false,
+            empty: false,
+            stale: undefined,
+            tip: "c2",
+          });
+          world.workers.set(task.id, {
+            ...worker(task.id, "review", "settled"),
+            roles: new Map([
+              ["review", { state: "settled", since: undefined }],
+              ["author", { state: "settled", since: undefined }],
+            ]),
+          });
+
+          expect(
+            yield* named(world, task.id, "blocked-decision", "filed ts-question", "review"),
+          ).toMatchObject({ _tag: "Named" });
+          expect(yield* exit(world, task.id, "done", "author")).toMatchObject({ _tag: "Named" });
+          yield* tick(world);
+          yield* tick(world);
+
+          const parked = world.tasks.get(task.id)!;
+          expect(parked.parked).toBe("blocked (decision) at review: filed ts-question");
+          expect(parked.status).toBe("open");
+          expect(parked.charges).toEqual([]);
+
+          world.workers.delete(task.id);
+          world.tasks.set(question.id, { ...question, status: "done" });
+          yield* tick(world);
+          expect(world.tasks.get(task.id)?.parked).toBeUndefined();
         }),
     );
 
