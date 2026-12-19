@@ -16,7 +16,7 @@ import { openAgentOf } from "../run-step.ts";
 import { handsOn, isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
-import { freeSlots, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
+import { freeSlots, isLive, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
 import { freshSession, killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
 import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
@@ -178,7 +178,7 @@ export const makeCommands = Effect.gen(function* () {
           // ends here and a fresh review follows the round. Refused only when
           // the reviewer holds no slot to give.
           const reviewer = worker?.roles.get("review");
-          const reviewerLive = reviewer !== undefined && reviewer.state !== "gone";
+          const reviewerLive = reviewer !== undefined && isLive(reviewer);
           const fullFleet = freeSlots(current) <= 0;
           if (fullFleet && !reviewerLive) return { _tag: "Full" } as const;
           const block = pipeline?.nodes.find(
@@ -227,16 +227,21 @@ export const makeCommands = Effect.gen(function* () {
             },
             pipeline,
           ).pipe(Effect.tapError(() => fleet.stop(worker, "author").pipe(Effect.ignore)));
-          yield* records.countRound(id);
-          yield* tracker.log(
-            id,
-            `foreman: correction round ${roundsOf(task) + 1} sent to ${rung.name} (${agent.model ?? rung.model ?? rung.harness}), ${resume === undefined ? "a fresh session: no session to resume" : "resuming its session"}.`,
+          // The reviewer's pane is the caller's terminal, and this command runs
+          // in it, so it stops last: the fleet holds one agent over its slots
+          // until then. Its run is closed by now, so the pane stops whether or
+          // not the count and the log after the write succeed.
+          const stopReviewer = fullFleet ? fleet.stop(worker, "review") : Effect.void;
+          yield* records.countRound(id).pipe(
+            Effect.andThen(
+              tracker.log(
+                id,
+                `foreman: correction round ${roundsOf(task) + 1} sent to ${rung.name} (${agent.model ?? rung.model ?? rung.harness}), ${resume === undefined ? "a fresh session: no session to resume" : "resuming its session"}.`,
+              ),
+            ),
+            Effect.tapError(() => Effect.ignore(stopReviewer)),
           );
-          // Last: the reviewer's pane is the caller's terminal, and this
-          // command runs in it. The round is recorded by now, so the pane
-          // stopping ends only the reply. The fleet holds one agent over its
-          // slots until this stop lands.
-          if (fullFleet) yield* fleet.stop(worker, "review");
+          yield* stopReviewer;
           return { _tag: "Started", fresh: resume === undefined } as const;
         }),
       ),

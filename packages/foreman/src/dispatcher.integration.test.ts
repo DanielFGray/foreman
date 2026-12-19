@@ -5905,6 +5905,27 @@ describe("a route's workspace blocks", () => {
     }),
   );
 
+  it.live(
+    "a log that fails after the round took the reviewer's slot still stops the reviewer: the fleet is back at its slots",
+    () =>
+      Effect.gen(function* () {
+        const id = "ts-round-full";
+        const world = yield* underReview(id);
+        busyElsewhere(world, "ts-other");
+        world.logRefusing = "correction round 1 sent";
+
+        yield* Effect.flip(correct(world, id, "rename the helper"));
+
+        const runs = world.tasks.get(id)!.runs;
+        expect(runs.filter((run) => run.role === "review")).toMatchObject([
+          { open: false, ending: Option.some("released") },
+        ]);
+        expect(runs.filter((run) => run.work === "correction")).toMatchObject([{ open: true }]);
+        expect(world.stopped).toContainEqual([id, "review"]);
+        expect(liveRoles(world, id).map(([role]) => role)).toEqual(["author"]);
+      }),
+  );
+
   it.live("a round's author whose pane vanished ends the round", () =>
     Effect.gen(function* () {
       const id = "ts-round-vanished";

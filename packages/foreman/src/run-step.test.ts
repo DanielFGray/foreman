@@ -366,6 +366,38 @@ layer(recordsLayer, { excludeTestServices: true })("applyRow agrees with the sto
     );
   }
 
+  for (const takesReviewSlot of [true, false]) {
+    it.effect(
+      `a round that ${takesReviewSlot ? "takes" : "leaves"} its reviewer's slot stores the review ${takesReviewSlot ? "released, with no charge" : "open"}`,
+      () =>
+        Effect.gen(function* () {
+          const id = yield* run((_, tracker) =>
+            tracker.add({ project: "foreman", title: "round", description: "", labels: [] }),
+          );
+          const events: ReadonlyArray<(id: string) => RunEvent> = [
+            ...scenarios["a round takes its reviewer's slot in one write"]!.slice(0, -1),
+            (task) => ({
+              _tag: "RoundStarted",
+              run: { ...started(task, "author", "cheap"), work: "correction" },
+              takesReviewSlot,
+            }),
+          ];
+          for (const eventOf of events) {
+            const stored = yield* run((records) => records.show(id));
+            yield* run((records) =>
+              records.write({ id, project: "foreman" }, stepOf(stored, eventOf(id), rules).row),
+            );
+          }
+          const stored = yield* run((records) => records.show(id));
+          expect(stored.runs.filter((entry) => entry.role === "review")).toMatchObject([
+            takesReviewSlot ? { open: false, ending: Option.some("released") } : { open: true },
+          ]);
+          expect(stored.runs.at(-1)).toMatchObject({ work: "correction", open: true });
+          expect(stored.charges).toEqual([]);
+        }),
+    );
+  }
+
   it.effect("a submitted patch waits at landing or review and parks when returned", () =>
     Effect.gen(function* () {
       const pipeline = EXAMPLE_PIPELINES.worktree;
