@@ -18,8 +18,9 @@ HUD panels (docking, tabs, floats, floor panels, the free rect):
 skill; `foreman plugins status` asks the plugin host's socket.
 
 `foreman serve` writes every reading to `state.json` (`src/published.ts`).
-Each placement carries its stage and the step the dispatcher's plan took or
-withheld for it this tick (`docs/factory.md`, "Stalls"), and the reading lists
+Each placement carries its stage, the stage that handed it on, and the step
+the dispatcher's plan took or withheld for it this tick (`docs/factory.md`,
+"Stalls"), and the reading lists
 the live agents that hold fleet slots, so every front end draws stalls from
 one reading. A change to that shape bumps `PUBLISHED_VERSION` and the pane's
 `VERSION`; serve reads back a file of another version as the empty reading.
