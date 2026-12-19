@@ -1,8 +1,7 @@
-// Adapted from herdr-app's `tabs-dfg` / `sheet-tabs` mods (Apache-2.0).
+// Adapted from herdr-app's `tabs-dfg` / `sheet-tabs` mods (Apache-2.0; see NOTICE).
 import { div, image, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { openOverlay, panes, run, spaces } from "herdr";
-import { menuSize } from "./menu-view.js";
+import { openOverlay, panes, run, settings, spaces } from "herdr";
 import {
   hiddenTabs,
   moveIndex,
@@ -15,6 +14,7 @@ import {
 
 const ICONS = "mods/factory/icons";
 const MEASURE_MS = 30;
+const TAB_GAP = 3;
 
 export const initTabs = (view) => {
   view.pressed = null;
@@ -23,6 +23,7 @@ export const initTabs = (view) => {
   view.widths = new Map();
   view.edges = { left: [], right: [] };
   view.measuring = null;
+  view.selected = null;
 };
 
 // Scroll position settles after layout: re-check overflow shortly after a
@@ -36,6 +37,7 @@ const measure = (view, cx) => {
       view.widths,
       view.scroll.offset().x,
       view.scroll.viewport_size().width,
+      TAB_GAP,
     );
     if (next === null) return;
     const key = (e) => `${e.left}|${e.right}`;
@@ -46,23 +48,18 @@ const measure = (view, cx) => {
   });
 };
 
-const openMenu = (title, items) => {
-  const { width, height } = menuSize(items.length);
-  openOverlay({
-    mod: "factory",
-    kind: "popup",
-    width,
-    height,
-    props: { part: "menu", title, items },
-  });
-};
-
 export const tabsView = (t, view) => {
   const space = spaces().find((one) => one.active);
   const shown = space?.tabs ?? [];
   const allPanes = panes();
   view.shown = shown;
   const active = shown.findIndex((tab) => tab.active);
+  // A tab picked from the overflow menu or the wheel can sit out of view.
+  const selected = shown[active]?.id ?? null;
+  if (selected !== view.selected) {
+    view.selected = selected;
+    if (active >= 0) view.scroll.scroll_to_item(active);
+  }
   const stop = (_event, cx) => cx.stop_propagation();
 
   const ids = new Set(shown.map((tab) => tab.id));
@@ -105,7 +102,7 @@ export const tabsView = (t, view) => {
       .accessibility_label(`${hidden.length} more tabs`)
       .tooltip(`${hidden.length} more`)
       .on_mouse_down("left", stop)
-      .on_click(() => openMenu(`${hidden.length} more`, overflowMenu(hidden, shown, allPanes)))
+      .on_click(() => view.openMenu(`${hidden.length} more`, overflowMenu(hidden, shown, allPanes)))
       .child(side === "left" ? `‹ ${hidden.length}` : `${hidden.length} ›`);
 
   const tabItem = (tab) => {
@@ -128,7 +125,7 @@ export const tabsView = (t, view) => {
       .hover((s) => s.bg(t.hover))
       .on_size_change(({ width }, cx) => {
         if (view.widths.get(tab.id) === width) return;
-        view.widths.set(tab.id, width);
+        view.widths.set(tab.id, width / settings().zoom);
         measure(view, cx);
       })
       .on_mouse_down("left", (event, cx) => {
@@ -145,7 +142,7 @@ export const tabsView = (t, view) => {
       })
       .on_mouse_down("right", (_event, cx) => {
         cx.stop_propagation();
-        openMenu(name, tabMenu(tab, space?.id, name));
+        view.openMenu(name, tabMenu(tab, space?.id, name));
       })
       .when(Boolean(program?.icon), (el) =>
         el.child(
@@ -210,7 +207,7 @@ export const tabsView = (t, view) => {
         .flex_initial()
         .min_w(0)
         .h_full()
-        .gap(3)
+        .gap(TAB_GAP)
         .items_center()
         .overflow_x_scroll()
         .track_scroll(view.scroll)
@@ -226,7 +223,7 @@ export const tabsView = (t, view) => {
     .when(hiddenRight.length > 0, (el) => el.child(more("right", hiddenRight)))
     .child(
       iconButton("tab-new", "plus", "New tab", () =>
-        run("tab.new", space?.id ? { space: space.id } : {}),
+        openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }),
       ),
     )
     .child(div().flex_1().h_full());

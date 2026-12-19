@@ -1,5 +1,5 @@
 // `tabLabel` and `hiddenTabs` are adapted from herdr-app's `sheet-tabs` mod
-// (Apache License 2.0: http://www.apache.org/licenses/LICENSE-2.0).
+// (Apache License 2.0: http://www.apache.org/licenses/LICENSE-2.0; see NOTICE).
 
 // Drops a leading status glyph while keeping a leading bracket or quote, and
 // strips the `[ ! ] ` / `[ . ] ` prefix.
@@ -53,8 +53,9 @@ export const tabMenu = (tab, spaceId, name) => [
 ];
 
 // Tabs at least partly scrolled out of view on each side, nearest first.
+// `gap` is the space the row puts between neighbouring tabs.
 // A missing measurement means the caller must keep the previous result until layout finishes.
-export const hiddenTabs = (tabs, widths, offsetX, viewWidth) => {
+export const hiddenTabs = (tabs, widths, offsetX, viewWidth, gap = 0) => {
   const left = [];
   const right = [];
   if (viewWidth <= 0) return { left, right };
@@ -64,7 +65,7 @@ export const hiddenTabs = (tabs, widths, offsetX, viewWidth) => {
     if (w === undefined) return null;
     if (x < offsetX - 1) left.unshift(tab.id);
     else if (x + w > offsetX + viewWidth + 1) right.push(tab.id);
-    x += w;
+    x += w + gap;
   }
   return { left, right };
 };

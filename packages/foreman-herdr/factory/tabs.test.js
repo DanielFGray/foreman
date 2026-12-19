@@ -106,6 +106,13 @@ describe("hiddenTabs", () => {
     });
   });
 
+  test("counts the gap between tabs", () => {
+    const two = [{ id: "a" }, { id: "b" }];
+    const w = new Map([["a", 100], ["b", 100]]);
+    expect(hiddenTabs(two, w, 0, 200)).toEqual({ left: [], right: [] });
+    expect(hiddenTabs(two, w, 0, 200, 3)).toEqual({ left: [], right: ["b"] });
+  });
+
   test("returns empty lists when the viewport is not laid out yet", () => {
     expect(hiddenTabs(tabs, widths, 0, 0)).toEqual({ left: [], right: [] });
   });
