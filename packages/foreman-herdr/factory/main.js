@@ -101,13 +101,13 @@ import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
 import { answersNeedsYou, NEEDS_YOU_ASKED } from "./chrome.js";
 import { usagePanel } from "./usage-bar.js";
-import { ageText, chipMenu, spaceMenu, spaceRows } from "./menu.js";
-import { initMenu, menuSize, menuView } from "./menu-view.js";
+import { ageText, spaceMenu, spaceRows } from "./menu.js";
+import { initMenu, menuView } from "./menu-view.js";
 import { initSay, openSay, sayView } from "./say-view.js";
 import { sayChoices } from "./say.js";
 import { initEvidence, evidenceView, openEvidence } from "./evidence-view.js";
 import { verbsOf } from "./evidence.js";
-import { focusAgent, listOf, showInMain, showTerminal } from "./show.js";
+import { focusAgent, listOf, openMenu, openTerminalMenu, showInMain, showTerminal } from "./show.js";
 
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2;
@@ -783,7 +783,7 @@ export default class Factory extends View {
     const strip = (list, end = null) =>
       handStrip(t, list, z, {
         onOpen: (chip) => showTerminal(chip),
-        onMenu: (chip) => this.openMenu(chip.name, chipMenu(chip, this.askOf(chip.terminal)?.ask)),
+        onMenu: (chip) => openTerminalMenu(chip, this.askOf(chip.terminal)?.ask),
         onHover: (chip) => {
           this.readScreen({ key: chip.terminal, terminal: chip.terminal }, GLANCE_LINES, "glance");
           this.readHistory(chip.terminal);
@@ -820,13 +820,7 @@ export default class Factory extends View {
   // Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
   // another copy of this mod (`menu-view.js`).
   openMenu(title, items) {
-    const calls = items.some((item) => item.act.do === "project");
-    openOverlay({
-      mod: "factory",
-      kind: "popup",
-      props: { part: "menu", title, items, url: calls ? this.client.url : undefined },
-      ...menuSize(items.length, calls),
-    });
+    openMenu(title, items, this.client.url);
   }
 
   // The menu of a card or a tile over the spaces `ids`; `project` is null
@@ -957,7 +951,7 @@ export default class Factory extends View {
               this.redraw();
             }
           },
-          onMenu: (agent) => this.openMenu(agent.name, chipMenu(agent, this.askOf(agent.terminal)?.ask)),
+          onMenu: (agent) => openTerminalMenu(agent, this.askOf(agent.terminal)?.ask),
           isLit: (...ids) => this.isLit(...ids),
         })),
       )

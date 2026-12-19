@@ -5,24 +5,12 @@
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, props, run } from "herdr";
-import { doneText, refusedItems } from "./menu.js";
+import { doneText, ITEM_HEIGHT, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { UiClient } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
-
-const ITEM_HEIGHT = 26;
-const PAD = 12;
-const RENAME_HEIGHT = 70;
-const REFUSAL_HEIGHT = 110;
-
-// The popup's size for a menu of `count` items. A menu with a project call
-// (`calls`) has room for a refusal's text and the items that follow it.
-export const menuSize = (count, calls = false) => ({
-  width: calls ? 340 : 260,
-  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22) + (calls ? REFUSAL_HEIGHT : 0),
-});
 
 export const initMenu = (view, cx) => {
   view.armed = null;

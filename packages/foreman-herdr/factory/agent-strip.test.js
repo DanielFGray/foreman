@@ -170,6 +170,36 @@ describe("agent rail model", () => {
     expect(model.groups[1].members[0].helpers).toEqual([]);
     expect(model.order).toEqual(["d1", "a1", "c1", "b1"]);
   });
+
+  test("keeps agents() order in space sort and stepping when terminals() arrives in a different order", () => {
+    const listed = [
+      { address: "x", pane: "px", status: "working", space: "s1", space_name: "alpha", tab: "t1", seq: 1 },
+      { address: "y", pane: "py", status: "idle", space: "s1", space_name: "alpha", tab: "t2", seq: 2 },
+      { address: "z", pane: "pz", status: "working", space: "s2", space_name: "beta", tab: "t3", seq: 3 },
+    ];
+    const entries = stripAgents(boxes, listed, [
+      terminal("z", "/work/app"),
+      terminal("y", "/work/app"),
+      terminal("x", "/work/app"),
+    ], []);
+    const model = agentRailModel(entries, { sort: "space" });
+    expect(model.groups.map((g) => [g.id, g.members.map((m) => m.agent.terminal)])).toEqual([
+      ["space-s1", ["x", "y"]],
+      ["space-s2", ["z"]],
+    ]);
+    expect(model.order).toEqual(["x", "y", "z"]);
+  });
+
+  test("promotes a live child whose parent has ended to a top-level row", () => {
+    const entries = stripAgents(boxes, [], [
+      terminal("ended", "/work/app", { state: "exited" }),
+      terminal("orphan", "/work/app", { parent: "ended" }),
+    ], []);
+    const model = agentRailModel(entries, { sort: "status" });
+    expect(model.groups.map((g) => [g.id, g.label, g.members.map((m) => m.agent.terminal)])).toEqual([
+      ["status-idle", "Idle", ["orphan"]],
+    ]);
+  });
 });
 
 describe("focus zoom", () => {

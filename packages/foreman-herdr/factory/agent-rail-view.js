@@ -7,7 +7,6 @@ import {
   focused,
   layout,
   layoutOptions,
-  openOverlay,
   panes,
   props,
   run,
@@ -24,10 +23,9 @@ import {
   urgencyOf,
 } from "./agent-strip.js";
 import { agentIcon } from "./agent-strip-view.js";
-import { ageText, chipMenu } from "./menu.js";
-import { menuSize } from "./menu-view.js";
+import { ageText } from "./menu.js";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
-import { focusAgent } from "./show.js";
+import { focusAgent, openTerminalMenu } from "./show.js";
 
 const SORT_KEY = "agents.sort";
 const COLLAPSED_KEY = "agent-rail.collapsed";
@@ -120,17 +118,10 @@ const statusMark = (t, status, compact = false) => {
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 };
 
-const openTerminalMenu = (agent) => {
-  const items = chipMenu(agent, null);
-  const { width, height } = menuSize(items);
-  openOverlay({
-    mod: "factory",
-    kind: "popup",
-    width,
-    height,
-    props: { part: "menu", title: agent.name, items },
-  });
-};
+const ASK_REFRESH_MS = 3000;
+
+const railMenu = (view, agent) =>
+  openTerminalMenu(agent, view.askOf?.(agent.terminal)?.ask ?? null);
 
 export const initRail = (view, cx) => {
   view.railFactory = null;
@@ -138,10 +129,16 @@ export const initRail = (view, cx) => {
   view.railIdleOpen = localStorage.getItem(IDLE_OPEN_KEY) === "true";
   view.railFolded = new Set();
   view.railHovered = null;
+  view.asks = new Map();
+  view.asking = false;
+  view.checking = false;
+  if (checking()) return;
+  view.redraw = () => cx.notify();
+  view.later = (fn) => cx.spawn(async (cx) => fn(cx));
   cx.timer.every(30_000, () => {
     if (agents().length > 0) cx.notify();
   });
-  if (checking()) return;
+  cx.timer.every(ASK_REFRESH_MS, () => view.pollAsks?.());
   view.client = new UiClient(props()?.url ?? DEFAULT_URL);
   view.client.stream(
     "Factory",
@@ -300,7 +297,7 @@ const collapsedRail = (t, view, model, now, shown) =>
               idPrefix: "rail-icon",
               focus: shown,
               onOpen: focusAgent,
-              onMenu: openTerminalMenu,
+              onMenu: (entry) => railMenu(view, entry),
               now,
             }),
             ...helpers.map((helper) =>
@@ -309,7 +306,7 @@ const collapsedRail = (t, view, model, now, shown) =>
                 idPrefix: "rail-icon",
                 focus: shown,
                 onOpen: focusAgent,
-                onMenu: openTerminalMenu,
+                onMenu: (entry) => railMenu(view, entry),
                 now,
               }),
             ),
@@ -364,7 +361,7 @@ const renderGroup = (t, view, { id, label, members, state }, { byPriority, choic
       const folded = (choices[agent.terminal] ?? layoutOptions().helpers === "folded") && !forced;
       return [
         agentRow(t, view, agent, helpers, { now, shown, byPriority, folded, forced }),
-        ...(folded ? [] : helpers.map((kid) => helperRow(t, agent.terminal, kid, shown, byPriority))),
+        ...(folded ? [] : helpers.map((kid) => helperRow(t, view, agent.terminal, kid, shown, byPriority))),
       ];
     }),
   ];
@@ -409,7 +406,7 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
     .on_click(() => focusAgent(agent))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
-      openTerminalMenu(agent);
+      railMenu(view, agent);
     })
     .child(
       h_flex()
@@ -507,7 +504,7 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
     );
 };
 
-const helperRow = (t, parent, { agent: kid, status, lines }, shown, byPriority) => {
+const helperRow = (t, view, parent, { agent: kid, status, lines }, shown, byPriority) => {
   const pic = appIcon(kid.program, 13, t);
   return h_flex()
     .id(`rail-helper-${parent}-${kid.terminal}`)
@@ -523,7 +520,7 @@ const helperRow = (t, parent, { agent: kid, status, lines }, shown, byPriority) 
     .on_click(() => focusAgent(kid))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
-      openTerminalMenu(kid);
+      railMenu(view, kid);
     })
     .children(
       lines.map((line) =>

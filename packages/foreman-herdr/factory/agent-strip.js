@@ -43,8 +43,23 @@ export const stripAgents = (boxes, listed, terminals, panes) => {
   const paneAt = new Map(panes.map((pane) => [pane.terminal, pane]));
   const tasks = new Map(boxes.flatMap((box) => box.tokens.map((token) => [token.key, token])));
   const taskProject = new Map(boxes.flatMap((box) => box.tokens.map((token) => [token.key, box.project])));
-  return terminals.flatMap((terminal) => {
-    if (terminal.state !== "live") return [];
+  const liveByAddress = new Map(
+    terminals.filter((terminal) => terminal.state === "live").map((terminal) => [terminal.address, terminal]),
+  );
+  const orderedTerminals = [];
+  const seen = new Set();
+  for (const agent of listed) {
+    const terminal = liveByAddress.get(agent.address);
+    if (terminal === undefined || seen.has(terminal.address)) continue;
+    seen.add(terminal.address);
+    orderedTerminals.push(terminal);
+  }
+  for (const terminal of terminals) {
+    if (terminal.state !== "live" || seen.has(terminal.address)) continue;
+    seen.add(terminal.address);
+    orderedTerminals.push(terminal);
+  }
+  return orderedTerminals.flatMap((terminal) => {
     const agent = agents.get(terminal.address);
     const pane = paneAt.get(terminal.address);
     const program = agent?.program ?? terminal.program;
@@ -173,7 +188,7 @@ export const agentRailModel = (entries, { sort = "status" } = {}) => {
 export const agentLocation = (agent) =>
   [agent.spaceName, agent.tabName].filter(Boolean).join(" · ") || null;
 
-// Display text for foreman context that dfg omits: project and task.
+// Display text for foreman project and task context.
 export const agentWorkLabel = (agent) =>
   [agent.project, agent.taskKey && agent.taskTitle && agent.taskTitle !== agent.taskKey
     ? `${agent.taskKey} ${agent.taskTitle}`

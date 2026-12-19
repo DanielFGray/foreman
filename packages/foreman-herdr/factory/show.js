@@ -1,6 +1,7 @@
 // Shows a terminal that is not a task's agent. The floor and its menu popup
 // (`menu-view.js`) are separate copies of the mod, so both call these.
 import { layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
+import { chipMenu, menuSize } from "./menu.js";
 import {
   placementOf,
   routeOf,
@@ -56,7 +57,7 @@ export const showInMain = (terminal) => {
   return true;
 };
 
-// Focuses an agent's pane directly in place (matching herdr-dfg's agent list);
+// Focuses an agent's pane directly in place;
 // falls back to peeking a helper terminal that has no pane.
 export const focusAgent = (agent) => {
   if (agent.pane) return run("pane.focus", { pane: agent.pane });
@@ -70,3 +71,18 @@ export const windowTerminal = (chip) => {
   if (!listed.includes(chip.terminal)) setShared(TERMINAL_WINDOWS_KEY, [...listed, chip.terminal]);
   openOverlay(terminalWindowSpec(chip));
 };
+
+// Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
+// another copy of this mod (`menu-view.js`).
+export const openMenu = (title, items, url) => {
+  const calls = items.some((item) => item.act.do === "project");
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    props: { part: "menu", title, items, url: calls ? url : undefined },
+    ...menuSize(items.length, calls),
+  });
+};
+
+export const openTerminalMenu = (agent, ask = null) =>
+  openMenu(agent.name, chipMenu(agent, ask));

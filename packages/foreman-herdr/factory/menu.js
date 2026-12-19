@@ -4,6 +4,18 @@
 // is the text the item shows after its first click; a second click runs it.
 import { formatAge } from "./power.js";
 
+export const ITEM_HEIGHT = 26;
+const PAD = 12;
+const RENAME_HEIGHT = 70;
+const REFUSAL_HEIGHT = 110;
+
+// The popup's size for a menu of `count` items. A menu with a project call
+// (`calls`) has room for a refusal's text and the items that follow it.
+export const menuSize = (count, calls = false) => ({
+  width: calls ? 340 : 260,
+  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22) + (calls ? REFUSAL_HEIGHT : 0),
+});
+
 // How long a state has lasted ("3m", "1h"), empty when herdr gives no time.
 export const ageText = (since, now) => (since === null ? "" : formatAge(Math.max(0, now - since)));
 
