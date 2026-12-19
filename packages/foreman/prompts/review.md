@@ -77,7 +77,8 @@ git -C {{ worktree }} diff {{ base }} HEAD
 Judge the result again. One more round is allowed; foreman refuses a third. Never send
 a **judgement** finding (wrong approach, misread task): return the task, so foreman
 learns it needs a stronger model. If the author is `blocked` on a question, do not
-answer it: log the question and stop without naming an exit.
+answer it: file the question and name the blocked exit the Exits section gives for a
+decision.
 
 ## Decide
 

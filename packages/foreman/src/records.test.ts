@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer, Option } from "effect";
-import { type Run, Tasks } from "tasks";
+import { type Run, Runs, Tasks } from "tasks";
 
 import { Paths, resolve } from "./paths.ts";
 import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
 import { Records } from "./records.ts";
 import { Tracker } from "./tracker.ts";
+import { TrackerError } from "./errors.ts";
 import { agentLog, attemptsOf, type Item, walledBy } from "./records.ts";
 import { authoredBy, reviewedBy, reviewerNamed, roundsOf, routedCommit } from "./lap.ts";
 import type { Seats } from "./reviewers.ts";
@@ -605,6 +606,54 @@ layer(recordsLayer, { excludeTestServices: true })("Records against a scratch st
       ]);
     }),
   );
+});
+
+describe("parked tasks off the queue", () => {
+  const parks = {
+    "ts-open01": { status: "open" },
+    "acme#7": { status: "blocked" },
+    "acme#8": { status: "unreadable" },
+    "ts-done01": { status: "done" },
+    "ts-gone01": { status: "missing" },
+  } as const;
+  // `lookup` answers for each park; `list` only builds the claims read beside it.
+  const tracker = {
+    list: () => Effect.succeed([]),
+    lookup: (id: string) => {
+      const status = parks[id as keyof typeof parks]?.status ?? "missing";
+      if (status === "unreadable") {
+        return Effect.fail(
+          new TrackerError({ command: `show ${id}`, detail: "tracker unreachable" }),
+        );
+      }
+      return Effect.succeed(
+        status === "missing" ? Option.none() : Option.some({ ...item(), id, status }),
+      );
+    },
+  } as unknown as Tracker["Service"];
+  const parkedLayer = Layer.effect(Records, Records.make).pipe(
+    Layer.provideMerge(Runs.layerSql.pipe(Layer.provideMerge(Tasks.layerSql))),
+    Layer.provide(Layer.succeed(Tracker, tracker)),
+    Layer.provideMerge(Layer.fresh(ScratchStore.connected)),
+  );
+
+  layer(parkedLayer, { excludeTestServices: true })("over the real store", (it) => {
+    it.effect(
+      "reads an open or remotely blocked parked task with its park, and leaves out one its tracker will not read",
+      () =>
+        Effect.gen(function* () {
+          const runs = yield* Runs;
+          for (const id of Object.keys(parks)) yield* runs.park(id, `waits: ${id}`);
+          expect([...(yield* runs.parkedTasks)].sort()).toEqual(Object.keys(parks).sort());
+
+          const found = yield* (yield* Records).parkedOpen;
+          expect(found.map((task) => [task.id, task.status, task.parked]).sort()).toEqual([
+            ["acme#7", "blocked", "waits: acme#7"],
+            ["ts-open01", "open", "waits: ts-open01"],
+          ]);
+        }),
+    );
+  });
 });
 
 describe("usage walls", () => {

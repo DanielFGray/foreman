@@ -138,9 +138,9 @@ const BUN =
 
 /**
  * An agent started in a mode that has no terminal for the operator to watch:
- * `claude -p`, `pi -p`, `codex exec`, `opencode run`. Each of those has a
- * flag-free twin that does not run headless, so no other use of the program
- * is refused.
+ * `claude -p`, `pi -p`, `agy -p`, `codex exec`, `opencode run`. Each of those
+ * has a flag-free twin that does not run headless, so no other use of the
+ * program is refused.
  */
 const headlessDenial = (words: Words): string | undefined => {
   const [program] = words;
@@ -148,13 +148,23 @@ const headlessDenial = (words: Words): string | undefined => {
   const headless =
     program === "claude" || program === "pi"
       ? args.includes("-p") || args.includes("--print")
-      : program === "codex"
-        ? firstPositional(args) === "exec"
-        : program === "opencode"
-          ? firstPositional(args) === "run"
-          : false;
+      : program === "agy"
+        ? args.some(isAgyPrintFlag)
+        : program === "codex"
+          ? firstPositional(args) === "exec"
+          : program === "opencode"
+            ? firstPositional(args) === "run"
+            : false;
   return headless ? HEADLESS : undefined;
 };
+
+const isAgyPrintFlag = (arg: string): boolean =>
+  arg === "-p" ||
+  arg.startsWith("-p=") ||
+  arg === "--print" ||
+  arg.startsWith("--print=") ||
+  arg === "--prompt" ||
+  arg.startsWith("--prompt=");
 
 const HEADLESS =
   'foreman: never run an agent headless. Start it interactive in an hc terminal, where the operator can watch it: `hc run --bg --name <name> --cwd <dir> <agent> "<task>"`.';

@@ -128,7 +128,7 @@ export const waitingAt = (
 export const noSeatLeft = (role: AgentNode["role"]): string =>
   `the block it waits at has no ${role === "author" ? "rung" : "reviewer"} left that has not failed it.`;
 
-export const isBusy = (worker: Worker): boolean =>
+export const isBusy = (worker: Pick<Worker, "state">): boolean =>
   worker.state === "working" || worker.state === "blocked";
 
 /** Whether a role's pane has not ended: a live pane holds a slot. */

@@ -3,6 +3,7 @@ import { type Spends, spendsAccount } from "./account.ts";
 import { Clock, Duration, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import {
+  antigravityUsageFrom,
   boundedBy,
   claudeUsageFrom,
   exhausted,
@@ -488,6 +489,73 @@ describe("claudeUsageFrom", () => {
     Effect.gen(function* () {
       const failure = yield* Effect.flip(claudeUsageFrom("anthropic", "max", 401, {}));
       expect(failure).toMatchObject({ _tag: "QuotaError", permanent: true });
+    }),
+  );
+});
+
+describe("antigravityUsageFrom", () => {
+  const sample = {
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              {
+                id: "gemini-weekly",
+                window: "weekly",
+                remaining_fraction: 0.98,
+                reset_time: "2026-12-26T15:49:44Z",
+              },
+              {
+                id: "gemini-5h",
+                window: "5h",
+                remaining_fraction: 0.93,
+                reset_time: "2026-12-19T20:49:44Z",
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { id: "3p-weekly", window: "weekly", remaining_fraction: 1 },
+              { id: "3p-5h", window: "5h", remaining_fraction: 1 },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  it.live("maps each quota group independently with weekly and 5h window lengths", () =>
+    Effect.gen(function* () {
+      const gemini = yield* antigravityUsageFrom("google gemini", "gemini", sample);
+      expect(gemini.allowances.map((one) => one.window)).toEqual(["weekly", "5h"]);
+      expect(gemini.allowances.map((one) => one.minutes)).toEqual([10080, 300]);
+      expect(gemini.allowances[0]?.usedPercent).toBeCloseTo(2, 5);
+      expect(gemini.allowances[0]?.resetsAt).toEqual(new Date("2026-12-26T15:49:44Z"));
+      expect(gemini.allowances[1]?.usedPercent).toBeCloseTo(7, 5);
+
+      const thirdParty = yield* antigravityUsageFrom("google claude-gpt", "claude-gpt", sample);
+      expect(thirdParty.allowances).toEqual([
+        { window: "weekly", minutes: 10080, usedPercent: 0, resetsAt: undefined },
+        { window: "5h", minutes: 300, usedPercent: 0, resetsAt: undefined },
+      ]);
+      // Unused buckets omit reset_time and never put the account on break.
+      expect(breakOf(thirdParty, new Date("2026-12-19T16:00:00Z"), DEFAULT_PACE)).toBeUndefined();
+    }),
+  );
+
+  it.live("fails transiently when the requested group is absent", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        antigravityUsageFrom("google claude-gpt", "claude-gpt", {
+          command: { name: "usage", data: { groups: [] } },
+        }),
+      );
+      expect(failure).toMatchObject({ _tag: "QuotaError", permanent: false });
     }),
   );
 });

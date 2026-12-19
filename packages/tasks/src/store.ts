@@ -209,6 +209,19 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
         );
       });
 
+    /**
+     * Whether a dependency `ready` counts as unresolved blocks `id`: one that
+     * is neither done nor canceled, nor an epic whose children all are.
+     */
+    const blocked = (id: string) =>
+      retrying(
+        sql`SELECT EXISTS (SELECT 1 FROM deps d JOIN items i ON d.depends_on = i.id
+          WHERE d.item_id = ${id} AND ${sql.literal(UNRESOLVED)}) AS blocked`,
+      ).pipe(
+        Effect.flatMap((raw) => S.decodeUnknownEffect(S.Array(BlockedRow))(raw).pipe(Effect.orDie)),
+        Effect.map((rows) => rows[0]?.blocked === 1),
+      );
+
     /** The fraction of each epic's direct children that are done. */
     const epicProgress = (epics: ReadonlyArray<string>) =>
       epics.length === 0
@@ -581,6 +594,7 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
       require,
       list,
       ready,
+      blocked,
       dependencies,
       dependents,
       allDependencies,
@@ -640,6 +654,7 @@ const ChildRow = S.Struct({
   question: S.BooleanFromBit,
 });
 
+const BlockedRow = S.Struct({ blocked: S.Number });
 const ProgressRow = S.Struct({
   parent_id: S.String,
   done: S.Number,

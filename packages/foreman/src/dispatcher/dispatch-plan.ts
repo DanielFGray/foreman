@@ -1,6 +1,7 @@
 import { Option } from "effect";
 import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
+import { unblockedOf } from "../run-step.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, landedCommit, reviewedBy, roleAtWork } from "../lap.ts";
@@ -46,6 +47,7 @@ export const dispatchFrom = (
     reviewing,
     epics,
     queue,
+    onBlocker,
     queueEntries,
     epicChains,
     policy,
@@ -370,6 +372,11 @@ export const dispatchFrom = (
     ),
     checks: plan.checks,
     parks,
+    // A blocked park whose blocker closed: the store lists the task as ready.
+    unblocks: yours.flatMap((task) => {
+      const park = onBlocker.has(task.id) ? undefined : unblockedOf(task);
+      return park === undefined ? [] : [{ task, park }];
+    }),
     pipelines,
     placed,
     epics,

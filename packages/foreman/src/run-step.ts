@@ -5,16 +5,18 @@
 // folds the same rows over a task held in memory with `applyRow`, so both read
 // one copy of the rules.
 import { Option } from "effect";
-import type {
-  Charge,
-  CheckRun,
-  CommitRangeInput,
-  Ending,
-  LandRun,
-  NewRunInput,
-  Run,
-  VerdictRun,
-  SubmissionRun,
+import {
+  type BlockedReason,
+  blockedReasonOf,
+  type Charge,
+  type CheckRun,
+  type CommitRangeInput,
+  type Ending,
+  type LandRun,
+  type NewRunInput,
+  type Run,
+  type VerdictRun,
+  type SubmissionRun,
 } from "tasks";
 import { authoredBy, isRound, lapOf, reviewedBy, reviewFailedBy, submissionOf } from "./lap.ts";
 import {
@@ -99,6 +101,11 @@ export type RunEvent =
     }
   /** A reviewer's exit sent the task back to the queue. */
   | { readonly _tag: "ReviewReturned" }
+  /**
+   * The task a blocked run waited on closed, so the tracker lists the task as
+   * ready again: its park (`unblockedOf`) clears, and it is queued work.
+   */
+  | { readonly _tag: "Unblocked"; readonly park: string }
   /**
    * The task is back in the queue, and an agent's run is still open: an
    * author's exit wired to the queue, or a task reopened by hand.
@@ -269,6 +276,7 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
     case "ExitNamed":
       return named(task, event, rules);
     case "HandedOff":
+      if (blockedOf(task, event.role) !== undefined) return held(task, event.role);
       return adding(
         exitCharge(
           task,
@@ -292,6 +300,8 @@ const writesOf = (task: Stepping, event: RunEvent, rules: StepRules): RunStep =>
       });
     case "Requeued":
       return step({ close: { author: "released", review: "released" } });
+    case "Unblocked":
+      return step({ clearPark: event.park });
     case "Stalled":
       return stalled(task, event, rules);
     case "Stopped":
@@ -496,6 +506,67 @@ const named = (
   });
 };
 
+/**
+ * The blocked ending the open run of `role` named, with its block and notes,
+ * or nothing when it named none.
+ */
+export const blockedOf = (task: Pick<Item, "runs">, role: AgentRole): Blocked | undefined => {
+  const run = task.runs.findLast((candidate) => candidate.open && candidate.role === role);
+  return run === undefined ? undefined : blockedBy(run);
+};
+
+/** A run's blocked ending, with the block it named it at and its notes. */
+interface Blocked {
+  readonly reason: BlockedReason;
+  readonly node: string;
+  readonly notes: string;
+}
+
+const blockedBy = (run: Run): Blocked | undefined => {
+  const ending = Option.getOrUndefined(run.ending);
+  const reason = ending === undefined ? undefined : blockedReasonOf(ending);
+  return reason === undefined
+    ? undefined
+    : {
+        reason,
+        node: Option.getOrElse(run.node, () => run.role),
+        notes: Option.getOrElse(run.notes ?? Option.none(), () => ""),
+      };
+};
+
+/**
+ * Closes the run of an agent that named a blocked ending: the task is
+ * released and parked with the reason and the agent's notes, and no rung is
+ * charged. A released task keeps its branch, and when it moves again it walks
+ * from its pipeline's source, as any released task does. The park of
+ * `decision` and `prerequisite` clears itself once no open task blocks this
+ * one (`unblockedOf`); `stale-brief` and `environment` name no task, so their
+ * park waits for the operator.
+ */
+const held = (task: Stepping, role: AgentRole): RunStep =>
+  step({ ...releasing({}), park: blockedPark(blockedOf(task, role)!) });
+
+/** What a blocked run's park says: its reason, its block and the agent's notes. */
+const blockedPark = ({ reason, node, notes }: Blocked): string =>
+  `blocked (${reason}) at ${node}${notes === "" ? "" : `: ${notes}`}`;
+
+/**
+ * The park to clear on a task the tracker lists as ready again: the one its
+ * newest blocked run wrote by naming `blocked-decision` or
+ * `blocked-prerequisite`, while that park still stands as written. Nothing for
+ * any other park, so a park the operator or a later step wrote stays. The
+ * blocked run need not be the last: a correction round open beside a
+ * reviewer closes `released` in the same write.
+ */
+export const unblockedOf = (task: Pick<Item, "runs" | "parked" | "status">): string | undefined => {
+  if (task.status !== "open") return undefined;
+  const run = task.runs.findLast((candidate) => !candidate.open && blockedBy(candidate));
+  const blocked = run === undefined ? undefined : blockedBy(run);
+  if (blocked?.reason !== "decision" && blocked?.reason !== "prerequisite") return undefined;
+  const park = blockedPark(blocked);
+  return task.parked === park ? park : undefined;
+};
+
 /** Charges what the exit the open agent run named says, `self` being `rung`. */
 const exitCharge = (
   task: Stepping,
@@ -668,15 +739,17 @@ const namedExit = (runs: ReadonlyArray<Run>, exit: NonNullable<Row["exit"]>) => 
     (run) =>
       run.open && run.role !== "check" && (exit.role === undefined || run.role === exit.role),
   );
-  return runs.map((run) =>
-    run === open
-      ? {
-          ...run,
-          ending: Option.some(exit.ending),
-          commit: Option.orElse(Option.fromNullishOr(exit.commit), () => run.commit),
-        }
-      : run,
-  );
+  return runs.map((run) => {
+    if (run !== open) return run;
+    // The store replaces the notes, and reads a run without notes with none.
+    const { notes: _replaced, ...rest } = run;
+    return {
+      ...rest,
+      ending: Option.some(exit.ending),
+      commit: Option.orElse(Option.fromNullishOr(exit.commit), () => run.commit),
+      ...(Option.isSome(exit.notes) ? { notes: exit.notes } : {}),
+    };
+  });
 };
 
 /** `runs` with the run `open` describes, open. */
@@ -929,6 +1002,9 @@ const feedOf = (
     case "Broke":
       return back("the merge broke verification");
     case "HandedOff":
+      return row.park !== undefined ? [line("parked", row.park)] : [];
+    case "Unblocked":
+      return [line("returned", "the task it waited on closed")];
     case "Climbed":
       return [];
   }

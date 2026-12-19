@@ -67,6 +67,7 @@ export const makeDispatch = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       yield* Effect.forEach(current.parks, park, { discard: true });
+      yield* Effect.forEach(current.unblocks, unblock, { discard: true });
       // A task whose dispatch has failed twice is held out of the plan.
       // Its failure is a fact about the world, so a third attempt would
       // repeat the second; the operator clears the cause and retries.
@@ -108,6 +109,19 @@ export const makeDispatch = Effect.gen(function* () {
       yield* tracker.log(task.id, `foreman: ${task.id} is yours now: ${why}`);
       yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${why}`);
     }).pipe(Effect.catch((error) => Effect.logWarning(`parking ${task.id} failed: ${error}`)));
+
+  /**
+   * Clears the park of a blocked run whose blocker closed (`unblockedOf` in
+   * `run-step.ts`), so the next reading queues the task.
+   */
+  const unblock = ({ task, park: parked }: { readonly task: Item; readonly park: string }) =>
+    Effect.gen(function* () {
+      yield* record(task, { _tag: "Unblocked", park: parked }, undefined);
+      yield* tracker.log(
+        task.id,
+        `foreman: the task that blocked ${task.id} closed, so its park is cleared and it is queued again.`,
+      );
+    }).pipe(Effect.catch((error) => Effect.logWarning(`unblocking ${task.id} failed: ${error}`)));
 
   /**
    * The seat `block` runs this task on now, or why none can.

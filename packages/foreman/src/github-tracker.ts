@@ -272,6 +272,13 @@ export const githubTracker = (
           .pipe(Effect.ensuring(forget(blocked.project)));
       }).pipe(Effect.mapError(fail(`blocks ${first} ${second}`)));
 
+    const blocked = (task: string) =>
+      Effect.gen(function* () {
+        const { project, number } = yield* issueOf(task);
+        const issue = (yield* snapshot(project)).issues.get(number);
+        return issue !== undefined && hasOpenBlocker(issue);
+      }).pipe(Effect.mapError(fail(`blocked ${task}`)));
+
     const claim = (task: string) =>
       writing("claim")(task, (repo, number) =>
         Effect.gen(function* () {
@@ -459,6 +466,7 @@ export const githubTracker = (
       propose: hold("proposed"),
       draft: hold("draft"),
       blocks,
+      blocked,
       list: (filter) =>
         filter.project === undefined && filter.parent === undefined
           ? Effect.fail(
@@ -707,9 +715,13 @@ const statusOf = (issue: IssueNode, labels: ReadonlyArray<string>): Status => {
   const label = labels.find((name) => name.startsWith(STATUS_PREFIX))?.slice(STATUS_PREFIX.length);
   if (label === "proposed" || label === "draft" || label === "in_progress") return label;
   if (issue.assignees.nodes.length > 0) return "in_progress";
-  if (issue.blockedBy.nodes.some((blocker) => blocker.state === "OPEN")) return "blocked";
+  if (hasOpenBlocker(issue)) return "blocked";
   return "open";
 };
+
+/** Whether an open issue blocks `issue`: what holds it out of `ready`. */
+const hasOpenBlocker = (issue: IssueNode): boolean =>
+  issue.blockedBy.nodes.some((blocker) => blocker.state === "OPEN");
 
 /** The body less its `## Definition of done` section, and that section. */
 export const splitBody = (
