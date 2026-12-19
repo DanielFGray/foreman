@@ -86,7 +86,7 @@ const pad = (rect: Rect, by: number): Rect => ({
 
 /**
  * A stall in one line. `clock` writes an ISO instant as the reader's local
- * time; the herdr card (`stallText` in `packages/foreman-herdr/factory/card.js`)
+ * time; the herdr card (`stallText` in `packages/foreman-herdr/factory/stalls.js`)
  * writes the same words.
  */
 export const stallText = (stall: Stall, clock: (iso: string) => string): string => {
