@@ -331,7 +331,7 @@ const renderGroup = (t, view, { id, label, members, state }, { byPriority, choic
   const extra = state === "blocked" ? other : [];
   const open = idle ? view.railIdleOpen : !view.railFolded.has(id);
   const top = members.reduce(
-    (best, { agent }) => (urgencyOf(agent.status) > urgencyOf(best) ? agent.status : best),
+    (best, { state }) => (urgencyOf(state) > urgencyOf(best) ? state : best),
     null,
   );
   const header = h_flex()
@@ -371,17 +371,17 @@ const renderGroup = (t, view, { id, label, members, state }, { byPriority, choic
     header,
     ...extra.map((item) => alertRow(t, view, item)),
     ...members.flatMap(({ agent, helpers }) => {
-      const forced = helpers.some((kid) => kid.status === "blocked");
+      const forced = helpers.some((kid) => kid.status === "blocked" || tied.has(kid.agent.terminal));
       const folded = (choices[agent.terminal] ?? layoutOptions().helpers === "folded") && !forced;
       return [
-        withNeeds(t, view, agent, agentRow(t, view, agent, helpers, { now, shown, byPriority, folded, forced }), tied.get(agent.terminal) ?? []),
-        ...(folded ? [] : helpers.map((kid) => withNeeds(t, view, kid.agent, helperRow(t, view, agent.terminal, kid, { now, shown, byPriority }), tied.get(kid.agent.terminal) ?? []))),
+        withNeeds(t, view, agent, agentRow(t, view, agent, helpers, { now, shown, byPriority, folded, forced, needs: tied.has(agent.terminal) }), tied.get(agent.terminal) ?? []),
+        ...(folded ? [] : helpers.map((kid) => withNeeds(t, view, kid.agent, helperRow(t, view, agent.terminal, kid, { now, shown, byPriority, needs: tied.has(kid.agent.terminal) }), tied.get(kid.agent.terminal) ?? []))),
       ];
     }),
   ];
 };
 
-const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, forced }) => {
+const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, forced, needs }) => {
   const toggleHelpers = (_event, cx) => {
     cx.stop_propagation();
     saveHelperChoices({ ...helperChoices(), [agent.terminal]: !folded });
@@ -417,7 +417,7 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
       else if (view.railHovered === agent.terminal) view.railHovered = null;
       cx.notify();
     })
-    .on_click((_event, cx) => clickAgent(view, agent, cx))
+    .on_click((_event, cx) => clickAgent(view, agent, needs, cx))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
       openTerminalMenu(agent);
@@ -518,7 +518,7 @@ const agentRow = (t, view, agent, helpers, { now, shown, byPriority, folded, for
     );
 };
 
-const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown, byPriority }) => {
+const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown, byPriority, needs }) => {
   const pic = appIcon(kid.program, 13, t);
   const duration = ageText(kid.since, now);
   const work = agentWorkLabel(kid);
@@ -537,7 +537,7 @@ const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown,
     .hover((el) => el.bg(t.hover))
     .cursor_pointer()
     .tooltip(tip)
-    .on_click((_event, cx) => clickAgent(view, kid, cx))
+    .on_click((_event, cx) => clickAgent(view, kid, needs, cx))
     .on_mouse_down("right", (_event, cx) => {
       cx.stop_propagation();
       openTerminalMenu(kid);
@@ -594,8 +594,8 @@ const helperRow = (t, view, parent, { agent: kid, status, lines }, { now, shown,
 
 
 // Attention details sit directly below the agent's normal navigation row.
-const clickAgent = (view, agent, cx) => {
-  if (agent.status !== "blocked") return focusAgent(agent);
+const clickAgent = (view, agent, needs, cx) => {
+  if (!needs && agent.status !== "blocked") return focusAgent(agent);
   toggleNeed(view, `rail-need-${agent.terminal}`, cx);
 };
 
@@ -606,14 +606,20 @@ const toggleNeed = (view, id, cx) => {
 };
 
 const withNeeds = (t, view, agent, row, alerts) => {
-  if (agent.status !== "blocked") return row;
+  if (agent.status !== "blocked" && alerts.length === 0) return row;
   const id = `rail-need-${agent.terminal}`;
   const ask = view.askOf(agent.terminal);
+  const title = agent.reportedTitle ?? agent.title;
+  const identity = [agent.program?.name, title].filter(Boolean).join(": ");
   return v_flex().gap(2).flex_none()
     .child(row)
-    .child(expandable(t, view, id, ask?.ask.question ?? alerts[0]?.alert.text ?? "Waiting for you",
+    .child(expandable(t, view, id, ask?.ask.question ?? alerts[0]?.alert.text ?? `Waiting: ${identity}`,
       () => focusAgent(agent),
       () => v_flex().gap(4)
+        .child(card(t, `${id}-details`).p(6).flex().flex_col().gap(3)
+          .child(div().child(identity))
+          .when(Boolean(agent.spaceName), (el) => el.child(div().text_color(t.muted).child(agent.spaceName)))
+          .child(button(t, `${id}-open`, "Open terminal", () => focusAgent(agent))))
         .children(view.askCard(t, agent.terminal, agent.title))
         .children(alerts.map((item) => alertCard(t, view, item)))));
 };

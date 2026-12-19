@@ -35,17 +35,12 @@ export const showTerminal = (chip) => {
 // Shows a task's agent where the layout's placement choice says. A window
 // stays beside the task (`WINDOWS_KEY`), so the floor follows it.
 export const showTaskAgent = (token) => {
-  switch (routeOf(placementOf(layoutOptions()), { task: true, agent: true })) {
-    case "window": {
-      const wanted = listOf(WINDOWS_KEY);
-      if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
-      return openOverlay(windowSpec(token));
-    }
-    case "main":
-      return showInMain(token.terminal);
-    default:
-      return run("agent.focus", { terminal: token.terminal });
-  }
+  const route = routeOf(placementOf(layoutOptions()), { task: true, agent: true });
+  if (route === "agent") return run("agent.focus", { terminal: token.terminal });
+  if (route === "main" && showInMain(token.terminal)) return true;
+  const wanted = listOf(WINDOWS_KEY);
+  if (!wanted.includes(token.key)) setShared(WINDOWS_KEY, [...wanted, token.key]);
+  return openOverlay(windowSpec(token));
 };
 
 // `pane.focus` on the model pane selects its space and tab; the terminal form

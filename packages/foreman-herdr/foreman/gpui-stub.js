@@ -7,11 +7,41 @@ export const chainable = new Proxy(function () {}, {
   apply: () => chainable,
 });
 
-export const gpuiKit = () => ({ View: class {}, div: chainable, PathBuilder: class {} });
+// Record a rendered element tree only while a test inspects the view. Other
+// tests use the inert builders above.
+let capture = false;
+const element = () => {
+  if (!capture) return chainable;
+  const node = { items: [], attributes: {} };
+  const builder = new Proxy(node, {
+    get(target, key) {
+      if (key in target) return target[key];
+      return (...args) => {
+        if (key === "child" || key === "children") target.items.push(...args.flat());
+        else if (key === "when") {
+          if (args[0]) args[1](builder);
+        } else target.attributes[key] = args[0];
+        return builder;
+      };
+    },
+  });
+  return builder;
+};
+
+export const renderElements = (render) => {
+  capture = true;
+  try {
+    return render();
+  } finally {
+    capture = false;
+  }
+};
+
+export const gpuiKit = () => ({ View: class {}, div: element, image: element, svg: element, PathBuilder: class {} });
 
 export const gpuiBase = () => ({
-  v_flex: chainable,
-  h_flex: chainable,
+  v_flex: element,
+  h_flex: element,
   InputState: class {},
   Input: chainable,
   EditorState: class {},
@@ -33,6 +63,13 @@ export const herdr = (overrides = {}) => () => ({
   props: () => ({}),
   home: () => "/home",
   spaces: () => [],
+  agents: () => [],
+  terminals: () => [],
+  focused: () => null,
+  layout: () => null,
+  checking: () => false,
+  setAgentOrder: () => {},
+  hc: async () => ({ code: 1, stdout: "", stderr: "" }),
   panes: () => [],
   notify: () => {},
   settings: () => ({}),

@@ -96,6 +96,7 @@ export const stripAgents = (boxes, listed, terminals, panes) => {
       seq: agent?.seq ?? 0,
       name: pane?.name || agent?.pane_name || terminal.name || title,
       title,
+      reportedTitle: agent?.title || terminal.report?.title || title,
       program,
       model: terminal.report?.model ?? modelFlag(terminal.foreground?.argv) ?? modelFlag(terminal.argv),
       created: terminal.created_ms ?? null,
@@ -111,8 +112,7 @@ const modelFlag = (argv) => {
 
 // Shared list model for the side rail and top-bar strip.
 export const agentRailModel = (entries, { sort = "status", tied = new Map() } = {}) => {
-  entries = entries.map((agent) =>
-    tied.has(agent.terminal) ? { ...agent, status: "blocked" } : agent);
+  const attentionState = (agent) => tied.has(agent.terminal) ? "blocked" : agent.status;
 
   const families = new Map();
   const byTerminal = new Map(entries.map((entry) => [entry.terminal, entry]));
@@ -138,7 +138,10 @@ export const agentRailModel = (entries, { sort = "status", tied = new Map() } = 
   const helpers = new Map(entries.map((entry) => [entry.terminal, tree(entry.terminal)]));
   const nested = new Set([...helpers.values()].flatMap((kids) => kids.map((kid) => kid.agent.terminal)));
   const effectiveStatus = (entry) =>
-    [entry.status, ...helpers.get(entry.terminal).map((kid) => (kid.status === "done" ? "idle" : kid.status))]
+    [attentionState(entry), ...helpers.get(entry.terminal).map(({ agent }) => {
+      const state = attentionState(agent);
+      return state === "done" ? "idle" : state;
+    })]
       .reduce((top, next) => (urgencyOf(next) > urgencyOf(top) ? next : top), null);
 
   const top = entries
@@ -185,7 +188,7 @@ export const agentRailModel = (entries, { sort = "status", tied = new Map() } = 
     order,
     groups,
     count: entries.length,
-    needsCount: entries.filter((entry) => entry.status === "blocked").length,
+    needsCount: entries.filter((entry) => attentionState(entry) === "blocked").length,
   };
 };
 
@@ -238,13 +241,17 @@ export const attentionOf = (boxes, alerts, entries) => {
   for (const [index, alert] of alerts.entries()) {
     const token = tokens.get(alert.key);
     const item = { alert, token, id: `rail-alert-${index}` };
-    if (!terminals.has(token?.terminal)) {
+    // Foreman's terminal is authoritative. For an undrawn task, a unique
+    // labelled live agent is sufficient to locate its attention row.
+    const matches = alert.key == null ? [] : entries.filter((agent) => agent.taskKey === alert.key);
+    const terminal = token?.terminal ?? (matches.length === 1 ? matches[0].terminal : null);
+    if (!terminals.has(terminal)) {
       other.push(item);
       continue;
     }
-    const list = tied.get(token.terminal) ?? [];
+    const list = tied.get(terminal) ?? [];
     list.push(item);
-    tied.set(token.terminal, list);
+    tied.set(terminal, list);
   }
   return { tied, other };
 };
