@@ -189,6 +189,21 @@ describe("wheelStep", () => {
     expect(new Set(steps)).toEqual(new Set(["tab.next"]));
   });
 
+  test("after the first tab, the next takes 60 px", () => {
+    const swipe = newSwipe();
+    expect(wheelStep(swipe, px(-20), 1000)).toBe("tab.next");
+    expect(wheelStep(swipe, px(-20), 1200)).toBeNull();
+    expect(wheelStep(swipe, px(-20), 1400)).toBeNull();
+    expect(wheelStep(swipe, px(-20), 1600)).toBe("tab.next");
+  });
+
+  test("a second switch waits 100 ms after the first", () => {
+    const swipe = newSwipe();
+    expect(wheelStep(swipe, px(-20), 1000)).toBe("tab.next");
+    expect(wheelStep(swipe, px(-60), 1050)).toBeNull();
+    expect(wheelStep(swipe, px(-1), 1110)).toBe("tab.next");
+  });
+
   test("a change of direction starts a new gesture", () => {
     const swipe = newSwipe();
     expect(wheelStep(swipe, px(12), 1000)).toBeNull();
