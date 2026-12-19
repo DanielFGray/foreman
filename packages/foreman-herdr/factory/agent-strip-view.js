@@ -1,9 +1,13 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { agentLocation } from "./agent-strip.js";
 import { ageText } from "./menu.js";
 import { statusColour } from "./parts.js";
 
-export const agentStripView = (t, groups, { focus, onOpen, onMenu, isLit }) =>
+// Collapsed density of `agentRailModel`: one source, two densities.
+// Each group matches a section of the expanded rail, with helper icons
+// nested after their parent.
+export const agentStripView = (t, model, { focus, onOpen, onMenu, isLit }) =>
   h_flex()
     .id("agent-strip")
     .w_full()
@@ -13,22 +17,36 @@ export const agentStripView = (t, groups, { focus, onOpen, onMenu, isLit }) =>
     .gap(16)
     .px(16)
     .py(6)
-    .children(groups.map(({ project, members }) =>
+    .children(model.groups.map(({ id, label, members }) =>
       h_flex()
+        .id(`strip-group-${id}`)
         .flex_none()
         .items_center()
         .gap(4)
-        .child(div().text_size(11).text_color(t.muted).child(project ?? "other"))
-        .children(members.map((agent) => agentIcon(t, agent, focus, onOpen, onMenu, isLit))),
+        .child(div().text_size(11).text_color(t.muted).child(label))
+        .children(members.flatMap(({ agent, helpers }) => [
+          agentIcon(t, agent, false, focus, onOpen, onMenu, isLit),
+          ...helpers.map((helper) => agentIcon(t, helper.agent, true, focus, onOpen, onMenu, isLit)),
+        ])),
     ));
 
-const agentIcon = (t, agent, focus, onOpen, onMenu, isLit) => {
-  const size = agent.child ? 18 : 24;
-  const glyph = agent.child ? 10 : 14;
+const agentIcon = (t, agent, child, focus, onOpen, onMenu, isLit) => {
+  const size = child ? 18 : 24;
+  const glyph = child ? 10 : 14;
   const program = agent.program;
   const state = agent.status === "blocked" ? "needs you" : agent.status;
-  const age = ageText(agent.created, Date.now());
-  const tip = [agent.name, agent.taskTitle, agent.model ?? "Model unknown", age && `Age: ${age}`, state]
+  const location = agentLocation(agent);
+  const age = ageText(agent.since, Date.now());
+  const tip = [
+    agent.name,
+    location,
+    agent.machine,
+    agent.project,
+    agent.taskTitle,
+    agent.model ?? "Model unknown",
+    age && `In status: ${age}`,
+    state,
+  ]
     .filter(Boolean)
     .join("\n");
   return h_flex()

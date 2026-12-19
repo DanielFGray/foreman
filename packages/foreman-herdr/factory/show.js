@@ -56,6 +56,14 @@ export const showInMain = (terminal) => {
   return true;
 };
 
+// Focuses an agent's pane directly in place (matching herdr-dfg's agent list);
+// falls back to peeking a helper terminal that has no pane.
+export const focusAgent = (agent) => {
+  if (agent.pane) return run("pane.focus", { pane: agent.pane });
+  if (showInMain(agent.terminal)) return true;
+  return run("terminal.peek", { terminal: agent.terminal });
+};
+
 // Shows a terminal in a window, and lists it in the shared
 // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
 export const windowTerminal = (chip) => {

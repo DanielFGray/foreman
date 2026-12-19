@@ -27,6 +27,7 @@ import {
   panes,
   props,
   run,
+  setAgentOrder,
   setShared,
   settings,
   shared,
@@ -67,8 +68,9 @@ import { choicesOf } from "./actions.js";
 import { findingsOf, findingText } from "./findings.js";
 import { setupOf } from "./setup.js";
 import { setupView } from "./setup-view.js";
-import { followAgent, stripAgents, stripGroups } from "./agent-strip.js";
+import { agentRailModel, followAgent, stripAgents } from "./agent-strip.js";
 import { agentStripView } from "./agent-strip-view.js";
+import { agentRailView, agentSort, initRail } from "./agent-rail-view.js";
 import { cardOf } from "./card.js";
 import { CARD_WIDTH, cardView } from "./card-view.js";
 import { cardClass } from "./card-entity.js";
@@ -105,7 +107,7 @@ import { initSay, openSay, sayView } from "./say-view.js";
 import { sayChoices } from "./say.js";
 import { initEvidence, evidenceView, openEvidence } from "./evidence-view.js";
 import { verbsOf } from "./evidence.js";
-import { listOf, showInMain, showTerminal } from "./show.js";
+import { focusAgent, listOf, showInMain, showTerminal } from "./show.js";
 
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2;
@@ -151,6 +153,7 @@ export default class Factory extends View {
     if (this.part === "pipeline") return initPipeline(this, cx);
     if (this.part === "tasks") return initTasks(this, cx);
     if (this.part === "usage") return;
+    if (this.part === "rail") return initRail(this, cx);
     this.factory = null;
     // `foreman doctor`'s checks, as the `Doctor` stream last sent them.
     this.checks = [];
@@ -918,12 +921,15 @@ export default class Factory extends View {
     if (this.part === "pipeline") return resizable(t, this, "pipeline", pipelineView(t, this));
     if (this.part === "tasks") return resizable(t, this, "tasks", tasksView(t, this));
     if (this.part === "usage") return usagePanel(t);
+    if (this.part === "rail") return agentRailView(t, this);
     this.answerNeedsYou();
     if (this.tab === "production") return this.productionTab(t);
     const boxes = this.factory?.boxes ?? [];
     const focus = focused()?.terminal ?? null;
     const before = this.zoomAgent()?.project;
     this.agentStrip = stripAgents(boxes, agents(), terminals(), panes());
+    const railModel = agentRailModel(this.agentStrip, { sort: agentSort() });
+    setAgentOrder(railModel.order);
     this.agentFollow = followAgent(this.agentFollow, this.agentStrip.find((agent) => agent.terminal === focus));
     const zoomed = this.zoomAgent();
     if (zoomed?.project !== before && zoomed !== undefined) this.agentScroll.scroll_to_item(0);
@@ -942,10 +948,10 @@ export default class Factory extends View {
       .text_size(12)
       .child(this.topBar(t))
       .when(this.agentStrip.length > 0, (el) =>
-        el.child(agentStripView(t, stripGroups(boxes, this.agentStrip), {
+        el.child(agentStripView(t, railModel, {
           focus,
           onOpen: (agent) => {
-            showTerminal(agent);
+            focusAgent(agent);
             if (agent.terminal === focus) {
               this.agentFollow = followAgent({ ...this.agentFollow, observed: null }, agent);
               this.redraw();

@@ -14,7 +14,7 @@ mock.module(
     openOverlay: (spec) => overlays.push(spec.key),
   }),
 );
-const { showTerminal } = await import("./show.js");
+const { focusAgent, showTerminal } = await import("./show.js");
 const { terminalWindowSpec } = await import("./windows.js");
 
 beforeEach(() => {
@@ -37,6 +37,22 @@ describe("showTerminal under the main placement", () => {
     expect(ran).toEqual([]);
     expect(overlays).toEqual([
       terminalWindowSpec({ terminal: "t9", title: "worker" }).key,
+    ]);
+  });
+});
+
+describe("focusAgent", () => {
+  test("focuses the agent's pane directly when known", () => {
+    focusAgent({ terminal: "t7", pane: "p3" });
+    expect(ran).toEqual([["pane.focus", { pane: "p3" }]]);
+  });
+
+  test("falls back to pane lookup and then terminal.peek for pane-less helpers", () => {
+    focusAgent({ terminal: "t7", pane: null });
+    focusAgent({ terminal: "h1", pane: null });
+    expect(ran).toEqual([
+      ["pane.focus", { pane: "p3" }],
+      ["terminal.peek", { terminal: "h1" }],
     ]);
   });
 });

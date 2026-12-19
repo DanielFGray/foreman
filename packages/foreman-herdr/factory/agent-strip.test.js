@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { followAgent, stripAgents, stripGroups, stripStatus } from "./agent-strip.js";
+import {
+  agentLocation,
+  agentRailModel,
+  agentWorkLabel,
+  followAgent,
+  stripAgents,
+  stripGroups,
+  stripStatus,
+} from "./agent-strip.js";
 import { beltOf } from "./card.js";
 
 const boxes = [
@@ -15,8 +23,20 @@ const terminal = (address, cwd, extra = {}) => ({
 });
 
 describe("agent strip", () => {
-  test("uses pane status, core-only children, and the deepest live checkout", () => {
-    const listed = [{ address: "t1", status: "done", pane: "p1", pane_name: "Login" }];
+  test("uses pane status, core-only children, remote machines, and the deepest live checkout", () => {
+    const listed = [{
+      address: "t1",
+      status: "done",
+      since: 120_000,
+      pane: "p1",
+      pane_name: "Login",
+      space: "s1",
+      space_name: "foreman",
+      tab: "tab-1",
+      tab_name: "author",
+      pinned: true,
+      seq: 7,
+    }];
     const entries = stripAgents(boxes, listed, [
       terminal("t1", "/work/app", { labels: { "fm.task": "ts-a" }, argv: ["codex", "-m", "example-model"] }),
       terminal("t2", "/work/app", { parent: "t1", status: "error" }),
@@ -26,13 +46,25 @@ describe("agent strip", () => {
       terminal("t6", "/work/app", { state: "exited" }),
       terminal("remote/t7", "/work/app"),
     ], [{ terminal: "t1", pane: "p1", cwd: "/work/app" }]);
-    expect(entries.map(({ terminal, project, status }) => [terminal, project, status])).toEqual([
-      ["t1", "app", "done"],
-      ["t2", "app", "blocked"],
-      ["t3", "api", "working"],
-      ["t4", null, "idle"],
+    expect(entries.map(({ terminal, project, machine, status }) => [terminal, project, machine, status])).toEqual([
+      ["t1", "app", null, "done"],
+      ["t2", "app", null, "blocked"],
+      ["t3", "api", null, "working"],
+      ["t4", null, null, "idle"],
+      ["remote/t7", null, "remote", "idle"],
     ]);
-    expect(entries[0]).toMatchObject({ name: "Login", taskTitle: "Fix login", model: "example-model" });
+    expect(entries[0]).toMatchObject({
+      name: "Login",
+      taskTitle: "Fix login",
+      model: "example-model",
+      since: 120_000,
+      spaceName: "foreman",
+      tabName: "author",
+      pinned: true,
+      seq: 7,
+    });
+    expect(agentLocation(entries[0])).toBe("foreman · author");
+    expect(agentWorkLabel(entries[0])).toBe("app · ts-a Fix login");
   });
 
   test("orders live children immediately after the parent within their checkout", () => {
@@ -56,6 +88,64 @@ describe("agent strip", () => {
     expect(stripStatus(null, "done")).toBe("idle");
     expect(stripStatus(null, "error")).toBe("blocked");
     expect(stripStatus(null, "working")).toBe("working");
+  });
+});
+
+describe("agent rail model", () => {
+  test("groups by urgency sections, lifts pinned agents, nests helpers, and emits stepping order", () => {
+    const listed = [
+      { address: "p1", status: "idle", since: 10, space: "s1", space_name: "alpha", pinned: true, seq: 1 },
+      { address: "w1", status: "working", since: 200, space: "s1", space_name: "alpha", seq: 2 },
+      { address: "w2", status: "working", since: 500, space: "s2", space_name: "beta", seq: 3 },
+      { address: "d1", status: "done", since: 300, space: "s2", space_name: "beta", seq: 4 },
+      { address: "i1", status: "idle", since: 400, space: "s1", space_name: "alpha", seq: 5 },
+    ];
+    const entries = stripAgents(boxes, listed, [
+      terminal("p1", "/work/app"),
+      terminal("w1", "/work/app"),
+      terminal("w2", "/work/app"),
+      terminal("h1", "/work/app", { parent: "w1", status: "error" }),
+      terminal("h2", "/work/app", { parent: "h1", status: "working" }),
+      terminal("d1", "/work/app"),
+      terminal("i1", "/work/app"),
+    ], []);
+    const model = agentRailModel(entries, { sort: "status" });
+    // w1 bubbles into Needs you because its helper h1 is blocked.
+    expect(model.groups.map((g) => [g.id, g.label, g.members.map((m) => m.agent.terminal)])).toEqual([
+      ["pinned", "Pinned", ["p1"]],
+      ["status-blocked", "Needs you", ["w1"]],
+      ["status-done", "Done", ["d1"]],
+      ["status-working", "Working", ["w2"]],
+      ["status-idle", "Idle", ["i1"]],
+    ]);
+    expect(model.order).toEqual(["p1", "w1", "d1", "w2", "i1"]);
+    expect(model.count).toBe(7);
+    expect(model.needsCount).toBe(1);
+    const w1 = model.groups[1].members[0];
+    expect(w1.helpers.map((h) => [h.agent.terminal, h.lines])).toEqual([
+      ["h1", ["└"]],
+      ["h2", ["", "└"]],
+    ]);
+  });
+
+  test("groups by space while keeping pinned agents first", () => {
+    const listed = [
+      { address: "a1", status: "working", space: "s1", space_name: "alpha", seq: 1 },
+      { address: "a2", status: "idle", space: "s2", space_name: "beta", seq: 2 },
+      { address: "a3", status: "blocked", space: "s2", space_name: "beta", pinned: true, seq: 3 },
+    ];
+    const entries = stripAgents(boxes, listed, [
+      terminal("a1", "/work/app"),
+      terminal("a2", "/work/app"),
+      terminal("a3", "/work/app"),
+    ], []);
+    const model = agentRailModel(entries, { sort: "space" });
+    expect(model.groups.map((g) => [g.id, g.label, g.members.map((m) => m.agent.terminal)])).toEqual([
+      ["pinned", "Pinned", ["a3"]],
+      ["space-s1", "alpha", ["a1"]],
+      ["space-s2", "beta", ["a2"]],
+    ]);
+    expect(model.order).toEqual(["a3", "a1", "a2"]);
   });
 });
 
