@@ -13,7 +13,7 @@ import { VIEWS } from "./view-names.ts";
  * Bumped whenever a field a reader relies on changes meaning or goes away.
  * The herdr-app Foreman pane (`packages/foreman-herdr/foreman/main.js`) checks it.
  */
-export const PUBLISHED_VERSION = 11;
+export const PUBLISHED_VERSION = 12;
 
 /**
  * The views the file carries: foreman's own. The queue is read on demand, not
@@ -62,6 +62,33 @@ export const PublishedRow = S.Struct({
 export type PublishedRow = typeof PublishedRow.Type;
 
 /**
+ * The stages of a pipeline, in the order work goes through them: the queue
+ * hands work to the author blocks, then review blocks read it, command blocks
+ * prove it, and land and done blocks land it. A block's kind and role name its
+ * stage (`stageOf`); the queue is no block.
+ */
+export const STAGES = ["queue", "author", "review", "proof", "landing"] as const;
+export const Stage = S.Literals(STAGES);
+export type Stage = typeof Stage.Type;
+
+/**
+ * What the dispatcher's plan does with a task it was offered (`stepsOf`):
+ * `moves` this tick, waits with `no-power` on the named accounts until
+ * `freeAt` (ISO, null when no known reset frees it), or is `held` by the
+ * rule `why` names.
+ */
+export const PublishedStep = S.Union([
+  S.Struct({ _tag: S.Literal("moves") }),
+  S.Struct({
+    _tag: S.Literal("no-power"),
+    accounts: S.Array(S.String),
+    freeAt: S.NullOr(S.String),
+  }),
+  S.Struct({ _tag: S.Literal("held"), why: S.String }),
+]);
+export type PublishedStep = typeof PublishedStep.Type;
+
+/**
  * Where one task stands at a block of its project's pipeline. `state` is the
  * run's state at a work block, or `parked` at a park block; `gates` are the
  * gates that hold it before that block, in route order.
@@ -82,6 +109,10 @@ export const PublishedPlacement = S.Struct({
   gates: S.Array(S.Struct({ id: S.String, step: S.String })),
   /** The board column the task shows in (`columnOf`). */
   column: S.Literals(BOARD_COLUMNS),
+  /** The stage of `node`; null for a task parked, idle or whose exit is gone. */
+  stage: S.NullOr(Stage),
+  /** What the plan does with the task this reading; null when it was not offered one. */
+  step: S.NullOr(PublishedStep),
   ...Links,
   /**
    * The hc terminal of the task's live agent: the role its block runs, else
@@ -203,20 +234,10 @@ export const Published = S.Struct({
   ),
   rows: S.Array(PublishedRow),
   /**
-   * The agent blocks that cannot run now: every seat their model rule may
-   * draw is on a spent account (`accounts`, by provider). A block with one seat
-   * that can pay is not listed.
+   * Each live agent of the fleet, one per slot it holds (`freeSlots`): the
+   * task and the role its pane runs.
    */
-  starved: S.Array(
-    S.Struct({
-      project: S.String,
-      node: S.String,
-      role: S.Literals(["author", "review"]),
-      accounts: S.Array(S.String),
-      /** ISO instant the block can run again, or null when a spent window has no known reset. */
-      freeAt: S.NullOr(S.String),
-    }),
-  ),
+  agents: S.Array(S.Struct({ task: S.String, role: S.Literals(["author", "review"]) })),
   /**
    * Each task that stands at a block, in the order the dispatcher placed
    * them: the queue first, in dispatch order. A task outside any pipeline is

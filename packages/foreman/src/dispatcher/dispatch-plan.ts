@@ -14,7 +14,7 @@ import {
 } from "./placement.ts";
 import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
-import { starvedBlocks } from "../starved.ts";
+import { stepsOf } from "./steps.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
 import { idleOf, quotaFreesAt, startableIn } from "./idle.ts";
@@ -351,7 +351,7 @@ export const dispatchFrom = (
     held,
     orphans,
     providers,
-    starved: starvedBlocks(pipelines, seats, providers),
+    steps: stepsOf(plan, landingHolds, seats, providers),
     outOfQuota,
     queue: readyOrder,
     yours,

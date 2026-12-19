@@ -79,6 +79,32 @@ export const fixtureReading = (): Published => {
       fixtureRow("attention", "ts-ask", "needs you  Land the page", ["adopt"]),
       fixtureRow("landed", "ts-old", "Read the store once", []),
     ],
+    // One queued task the plan holds on a spent account, so the floor shows a stall.
+    placements: [
+      {
+        key: "ts-spent",
+        label: "Wait for the account",
+        project: "amux",
+        parent: null,
+        node: "author",
+        stands: "author",
+        via: null,
+        state: "waiting",
+        gates: [],
+        column: "queue",
+        stage: "author",
+        step: {
+          _tag: "no-power",
+          accounts: ["openai subscription"],
+          freeAt: "2026-12-19T03:00:00.000Z",
+        },
+        url: null,
+        pr: null,
+        terminal: null,
+        startedAt: null,
+        runs: [],
+      },
+    ],
   };
 };
 

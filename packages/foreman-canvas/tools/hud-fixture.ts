@@ -123,7 +123,13 @@ const box = (project: string, column: number) => ({
   stopped: [],
   unreachable: null,
   tokens: TOKENS.filter((one) => one.project === project),
-  stalls: { queue: { _tag: "no-input" }, author: { _tag: "no-input" }, review: { _tag: "no-input" } },
+  stalls: {
+    queue: IDLE_STALL,
+    author: IDLE_STALL,
+    review: IDLE_STALL,
+    proof: IDLE_STALL,
+    landing: IDLE_STALL,
+  },
 });
 
 /** The factory reading every plugin that injects `Factory` reads. */
@@ -132,6 +138,7 @@ export const factory: FactoryView = {
   dispatcher: { state: "running" },
   paused: false,
   slots: 3,
+  slotStalls: [],
   running: 2,
   availableMemory: 9.1 * GB,
   power: {
@@ -338,3 +345,5 @@ export const waiting = (now: number): ReadonlyArray<WaitingTerminal> => [
     since: now - 6 * 60_000,
   },
 ];
+
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

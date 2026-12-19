@@ -22,6 +22,7 @@ import {
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { lastPublished, publishedOf, writePublished } from "./published.ts";
+import { factoryOf } from "./factory.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
 import { subcommands } from "./commands.ts";
@@ -4292,6 +4293,78 @@ describe("a spent account and the reviewers", () => {
         expect(world.spawned).toEqual([["ts-reads", "review"]]);
       }),
     );
+
+    describe("the floor's stalls", () => {
+      /** The stage stalls of project `test` and the slots, as the floor and the HUD draw them. */
+      const floorOf = (state: FleetState) => {
+        const published = publishedOf(state, Option.some({ state: "running" }));
+        const factory = factoryOf(published, []);
+        const box = factory.boxes.find((found) => found.project === "test");
+        return { stalls: box?.stalls, slots: factory.slotStalls };
+      };
+
+      it.live(
+        "an author stage on break has no power until the break ends, and the queue's output waits on it",
+        () =>
+          Effect.gen(function* () {
+            const world = new World(item("ts-fresh", "open", []));
+            const state = yield* tickOn(world, weekAt(Date.now, sinceStart(12, 0.055)));
+            const { stalls, slots } = floorOf(state);
+
+            expect(world.spawned).toEqual([]);
+            expect(stalls?.author).toMatchObject({
+              _tag: "no-power",
+              accounts: ["openai subscription", "anthropic subscription"],
+            });
+            const back = stalls?.author._tag === "no-power" ? stalls.author.freeAt : null;
+            expect(Date.parse(back ?? "")).toBeGreaterThan(Date.now());
+            expect(stalls?.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
+            expect(stalls?.review).toEqual({ _tag: "no-input", waiting: 0, why: null });
+            expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
+          }),
+      );
+
+      it.live("a review on the one reviewer, whose account is on break, works", () =>
+        Effect.gen(function* () {
+          // The author's pane has closed, so the review's slot is free in the reading.
+          const world = awaiting("ts-reads");
+          world.workers.delete("ts-reads");
+          usePolicy({ ...ALLOWED, slots: 1 });
+          const state = yield* Dispatcher.use((dispatcher) =>
+            dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+          ).pipe(
+            Effect.provide(
+              layerOn(
+                world,
+                weekAt(Date.now, sinceStart(12, 0.055)),
+                seatsLayer(
+                  [testRung("cheap", { harness: "opencode", model: "openai/gpt" })],
+                  [testReviewer("cheap", { harness: "opencode", model: "openai/gpt" })],
+                ),
+              ),
+            ),
+          );
+          const { stalls, slots } = floorOf(state);
+
+          expect(world.spawned).toEqual([["ts-reads", "review"]]);
+          expect(stalls?.review).toEqual({ _tag: "working" });
+          expect(slots).toEqual([{ task: "ts-reads", stall: { _tag: "working" } }]);
+        }),
+      );
+
+      it.live("an approved task lands while the author stage has no power", () =>
+        Effect.gen(function* () {
+          const world = approved("ts-lands");
+          world.tasks.set("ts-fresh", item("ts-fresh", "open", []));
+          const state = yield* tickOn(world, weekAt(Date.now, sinceStart(12, 0.055)));
+          const { stalls } = floorOf(state);
+
+          expect(world.tasks.get("ts-lands")?.status).toBe("done");
+          expect(stalls?.landing).toEqual({ _tag: "working" });
+          expect(stalls?.author._tag).toBe("no-power");
+        }),
+      );
+    });
 
     describe("foreman queue's line", () => {
       const notes = (quota: Layer.Layer<Quota>) =>

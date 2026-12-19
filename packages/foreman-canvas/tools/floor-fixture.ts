@@ -89,7 +89,13 @@ export const floorFactory: FactoryView = {
     stopped: [],
     unreachable: null,
     tokens: TOKENS.filter((one) => one.project === project),
-    stalls: { queue: { _tag: "no-input" }, author: { _tag: "no-input" }, review: { _tag: "no-input" } },
+    stalls: {
+    queue: IDLE_STALL,
+    author: IDLE_STALL,
+    review: IDLE_STALL,
+    proof: IDLE_STALL,
+    landing: IDLE_STALL,
+  },
   })),
   links: [
     { from: "atlas", to: "fjord", count: 2 },
@@ -148,3 +154,5 @@ export const floorShotFixture = {
   /** The project the hover shot points at: it waits on one project and feeds another. */
   hovered: "cartograph",
 };
+
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

@@ -9,7 +9,7 @@ import { BOARD_COLUMNS } from "./board-columns.ts";
 import { HeavyView } from "./heavy-view.ts";
 import { WireRef } from "./pipeline.ts";
 import { Power } from "./power-view.ts";
-import { DispatcherStatus } from "./published-schema.ts";
+import { DispatcherStatus, Stage } from "./published-schema.ts";
 import { ChangesSummary } from "./task-changes-view.ts";
 
 /** A box's lanes, left to right: tasks a blocker holds, then the board's columns. */
@@ -70,12 +70,9 @@ export const FactoryToken = S.Struct({
 export type FactoryToken = typeof FactoryToken.Type;
 
 /**
- * Why a pipeline stage is not moving, as the floor draws it. `no-power`: every
- * seat the stage's block may use is on a spent account, which `accounts` names
- * and `freeAt` (ISO, or null when unknown) says when it can run again. `no-input`:
- * no task stands at the stage. `output-full`: tasks stand at the stage but the
- * stage after it (`waitsOn`) cannot take them. `working`: a task stands at the
- * stage and it has power.
+ * Why a stage or a slot is or is not moving; `stalls.ts` decides it and
+ * `docs/factory.md` ("Stalls") gives the rules. `waiting` counts the tasks held
+ * at an idle stage, and `why` is the plan's reason for the first of them.
  */
 export const Stall = S.Union([
   S.Struct({ _tag: S.Literal("working") }),
@@ -84,10 +81,24 @@ export const Stall = S.Union([
     accounts: S.Array(S.String),
     freeAt: S.NullOr(S.String),
   }),
-  S.Struct({ _tag: S.Literal("no-input") }),
-  S.Struct({ _tag: S.Literal("output-full"), waitsOn: S.Literals(["author", "review"]) }),
+  S.Struct({ _tag: S.Literal("no-input"), waiting: S.Int, why: S.NullOr(S.String) }),
+  S.Struct({ _tag: S.Literal("output-full"), waitsOn: Stage }),
 ]);
 export type Stall = typeof Stall.Type;
+
+/** One stall per stage, each stage once. */
+export const StageStalls = S.Struct({
+  queue: Stall,
+  author: Stall,
+  review: Stall,
+  proof: Stall,
+  landing: Stall,
+});
+export type StageStalls = typeof StageStalls.Type;
+
+/** One fleet slot: the task whose agent holds it, or null for a free slot, and its stall. */
+export const SlotView = S.Struct({ task: S.NullOr(S.String), stall: Stall });
+export type SlotView = typeof SlotView.Type;
 
 /**
  * One project. `column` and `row` place it on the floor: a box sits one
@@ -104,8 +115,7 @@ export const FactoryBox = S.Struct({
   /** Why the project's tracker did not answer, or null. */
   unreachable: S.NullOr(S.String),
   tokens: S.Array(FactoryToken),
-  /** Why each stage of the project's line stands still (`Stall`). */
-  stalls: S.Struct({ queue: Stall, author: Stall, review: Stall }),
+  stalls: StageStalls,
 });
 export type FactoryBox = typeof FactoryBox.Type;
 
@@ -149,6 +159,8 @@ export const FactoryView = S.Struct({
   dispatcher: S.NullOr(DispatcherStatus),
   paused: S.Boolean,
   slots: S.Int,
+  /** Each slot, held or free, and why (`slotStalls`). */
+  slotStalls: S.Array(SlotView),
   /** Agents running now, against `slots`. */
   running: S.Int,
   availableMemory: S.NullOr(S.Finite),

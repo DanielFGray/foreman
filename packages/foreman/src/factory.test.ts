@@ -56,87 +56,29 @@ describe("factoryOf", () => {
     expect(boxOf(factory, "app").tokens.map((token) => token.changes)).toEqual([summary, null]);
   });
 
-  test("a box lists the agent blocks of its project that are out of quota", () => {
+  test("each box folds its own project's placements into its stage stalls", () => {
     const factory = factoryOf(
       reading({
         projects: ["app", "lib"],
-        starved: [
-          {
-            project: "app",
-            node: "author",
-            role: "author",
-            accounts: ["acct-a", "acct-b"],
-            freeAt: "2026-12-19T01:00:00.000Z",
-          },
+        placements: [
+          placement("ts-a", "app", {
+            stage: "author",
+            step: { _tag: "no-power", accounts: ["acct-a"], freeAt: null },
+          }),
         ],
       }),
       [],
     );
     expect(boxOf(factory, "app").stalls.author).toEqual({
       _tag: "no-power",
-      accounts: ["acct-a", "acct-b"],
-      freeAt: "2026-12-19T01:00:00.000Z",
-    });
-    expect(boxOf(factory, "lib").stalls.author).toEqual({ _tag: "no-input" });
-  });
-
-  test("the author stage says why it stands still, in order: no power, working, no input", () => {
-    const author = (readingOf: Parameters<typeof reading>[0], blocked: BlockedTask[] = []) =>
-      boxOf(factoryOf(reading(readingOf), blocked), "app").stalls.author;
-    const starvedAuthor = {
-      project: "app",
-      node: "author",
-      role: "author" as const,
       accounts: ["acct-a"],
       freeAt: null,
-    };
-    // A starved author block stops the stage whether or not a task waits at it.
-    expect(
-      author({
-        placements: [placement("ts-q", "app", { column: "queue", state: "waiting" })],
-        starved: [starvedAuthor],
-      }),
-    ).toEqual({ _tag: "no-power", accounts: ["acct-a"], freeAt: null });
-    // A starved review block says nothing about the author stage.
-    expect(author({ starved: [{ ...starvedAuthor, node: "review", role: "review" }] })).toEqual({
+    });
+    expect(boxOf(factory, "app").stalls.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
+    expect(boxOf(factory, "lib").stalls.author).toEqual({
       _tag: "no-input",
-    });
-    expect(
-      author({ placements: [placement("ts-r", "app", { column: "authoring", state: "running" })] }),
-    ).toEqual({ _tag: "working" });
-    expect(
-      author({ placements: [placement("ts-q", "app", { column: "queue", state: "waiting" })] }),
-    ).toEqual({ _tag: "working" });
-    // A review task does not feed the author stage.
-    expect(
-      author({ placements: [placement("ts-v", "app", { column: "review", state: "running" })] }),
-    ).toEqual({ _tag: "no-input" });
-  });
-
-  test("the queue is output-full while the author stage has no power; the review stage follows its own block", () => {
-    const stalls = (readingOf: Parameters<typeof reading>[0]) =>
-      boxOf(factoryOf(reading(readingOf), []), "app").stalls;
-    const starvedOf = (role: "author" | "review") => ({
-      project: "app",
-      node: role,
-      role,
-      accounts: ["acct-a"],
-      freeAt: null,
-    });
-    const queued = placement("ts-q", "app", { column: "queue", state: "waiting" });
-    const reviewing = placement("ts-v", "app", { column: "review", state: "running" });
-    expect(stalls({}).queue).toEqual({ _tag: "no-input" });
-    expect(stalls({ placements: [queued] }).queue).toEqual({ _tag: "working" });
-    expect(stalls({ placements: [queued], starved: [starvedOf("author")] }).queue).toEqual({
-      _tag: "output-full",
-      waitsOn: "author",
-    });
-    expect(stalls({}).review).toEqual({ _tag: "no-input" });
-    expect(stalls({ placements: [reviewing] }).review).toEqual({ _tag: "working" });
-    expect(stalls({ starved: [starvedOf("review")] }).review).toEqual({
-      _tag: "no-power",
-      accounts: ["acct-a"],
-      freeAt: null,
+      waiting: 0,
+      why: null,
     });
   });
 
@@ -293,7 +235,6 @@ const reading = (input: {
   readonly landed?: Published["landed"];
   readonly stopped?: Published["stopped"];
   readonly rows?: ReadonlyArray<PublishedRow>;
-  readonly starved?: Published["starved"];
   readonly policyError?: string;
 }): Published => ({
   version: PUBLISHED_VERSION,
@@ -311,7 +252,7 @@ const reading = (input: {
     unreachable: input.unreachable?.[name] ?? null,
   })),
   accounts: [],
-  starved: input.starved ?? [],
+  agents: [],
   rows: input.rows ?? [],
   placements: input.placements ?? [],
   stopped: input.stopped ?? [],
@@ -322,7 +263,7 @@ const reading = (input: {
 const placement = (
   key: string,
   project: string,
-  at: Partial<Pick<PublishedPlacement, "column" | "state">> = {},
+  at: Partial<Pick<PublishedPlacement, "column" | "state" | "stage" | "step">> = {},
 ): PublishedPlacement => ({
   key,
   label: key,
@@ -334,6 +275,8 @@ const placement = (
   state: at.state ?? "waiting",
   gates: [],
   column: at.column ?? "queue",
+  stage: at.stage ?? "author",
+  step: at.step ?? null,
   url: null,
   pr: null,
   terminal: null,

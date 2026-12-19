@@ -10,6 +10,7 @@ describe("ProductionView", () => {
       ...view.steps.map((row) => row.series),
       ...view.models.flatMap((row) => [row.costUsd.series, row.tokens.series, row.minutes.series]),
       view.waste.series,
+      ...Object.values(view.throughput).map((rate) => rate.series),
     ];
     expect(series.every((each) => each.length === BUCKETS)).toBe(true);
   });

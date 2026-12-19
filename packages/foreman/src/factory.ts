@@ -13,14 +13,13 @@ import type { Published } from "./published-schema.ts";
 import type { HeavyView } from "./heavy-view.ts";
 import type { HudView } from "./hud-view.ts";
 import { Tracker } from "./tracker.ts";
+import { slotStalls, stageStalls } from "./stalls.ts";
 import type { ChangesSummary } from "./task-changes-view.ts";
 import {
   FACTORY_LANES,
   type FactoryAlert,
   type FactoryBlocker,
   type FactoryBox,
-  type FactoryLane,
-  type Stall,
   type FactoryLink,
   type FactoryToken,
   type FactoryView,
@@ -123,16 +122,14 @@ export const factoryOf = (
     stopped: [...(reading.stopped.find((stop) => stop.project === project)?.problems ?? [])],
     unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
     tokens: tokens.filter((token) => token.project === project),
-    stalls: stallsOf(
-      reading.starved.filter((block) => block.project === project),
-      tokens.filter((token) => token.project === project),
-    ),
+    stalls: stageStalls(reading.placements.filter((placement) => placement.project === project)),
   }));
   return {
     observedAt: reading.observedAt,
     dispatcher: reading.dispatcher,
     paused: reading.policy.paused,
     slots: reading.policy.slots,
+    slotStalls: [...slotStalls(reading)],
     running: runningOf(reading),
     availableMemory: reading.availableMemory,
     power: reading.power,
@@ -149,44 +146,6 @@ export const factoryOf = (
     heavy: { ...heavy, slots: reading.policy.heavy.slots },
   };
 };
-
-/**
- * Each stage's stall (`Stall`), from the project's starved blocks and its
- * tokens' lanes. The board's review lane covers reviews, checks and landings.
- */
-const stallsOf = (
-  starved: ReadonlyArray<Published["starved"][number]>,
-  tokens: ReadonlyArray<FactoryToken>,
-): FactoryBox["stalls"] => {
-  const author = stageStall(starved, "author", tokens, AUTHOR_LANES);
-  const atQueue = tokens.some((token) => token.lane === "queue");
-  const queue: Stall = !atQueue
-    ? { _tag: "no-input" }
-    : author._tag === "no-power"
-      ? { _tag: "output-full", waitsOn: "author" }
-      : { _tag: "working" };
-  return { queue, author, review: stageStall(starved, "review", tokens, REVIEW_LANES) };
-};
-
-/**
- * An agent stage's stall, first rule that holds: a starved block of its role
- * stops it; no task in its lanes leaves it idle; otherwise it is working.
- */
-const stageStall = (
-  starved: ReadonlyArray<Published["starved"][number]>,
-  role: "author" | "review",
-  tokens: ReadonlyArray<FactoryToken>,
-  lanes: ReadonlySet<FactoryLane>,
-): Stall => {
-  const block = starved.find((found) => found.role === role);
-  if (block !== undefined) {
-    return { _tag: "no-power", accounts: [...block.accounts], freeAt: block.freeAt };
-  }
-  return tokens.some((token) => lanes.has(token.lane)) ? { _tag: "working" } : { _tag: "no-input" };
-};
-
-const AUTHOR_LANES: ReadonlySet<FactoryLane> = new Set(["queue", "authoring", "fixing"]);
-const REVIEW_LANES: ReadonlySet<FactoryLane> = new Set(["review"]);
 
 /**
  * The heads-up view of a reading: the fleet's state, its alerts, its running

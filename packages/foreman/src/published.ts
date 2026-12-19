@@ -13,7 +13,8 @@
 import { protectedHoldOf } from "./protected-hold.ts";
 import { accountView } from "./account.ts";
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
-import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
+import { EMPTY_FLEET, isLive, type FleetState } from "./dispatcher/index.ts";
+import type { Step } from "./dispatcher/steps.ts";
 import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
 import { terminalOf } from "./fleet.ts";
@@ -28,6 +29,8 @@ import {
   Published,
   PublishedPlacement,
   PublishedRow,
+  type PublishedStep,
+  type Stage,
 } from "./published-schema.ts";
 
 /** The status of a dispatcher that is running, read off its last reading's policy. */
@@ -90,13 +93,11 @@ export const publishedOf = (
       rungs: account.rungs,
       reviewers: account.reviewers,
     })),
-    starved: state.starved.map(({ project, node, role, accounts, freeAt }) => ({
-      project,
-      node,
-      role,
-      accounts: [...accounts],
-      freeAt: freeAt?.toISOString() ?? null,
-    })),
+    agents: state.workers.flatMap((worker) =>
+      [...worker.roles].flatMap(([role, pane]) =>
+        isLive(pane) ? [{ task: worker.task, role }] : [],
+      ),
+    ),
     rows: PUBLISHED_VIEWS.flatMap((view) =>
       rowsForView(view, state).map(publishedRow(view, state)),
     ),
@@ -111,6 +112,8 @@ export const publishedOf = (
               parent: Option.getOrNull(task.parent),
               ...placementOf(placement),
               column: columnOf(task, placement, decisionIds.has(task.id)),
+              stage: placement._tag === "At" ? stageOf(placement.node) : null,
+              step: stepOf(state.steps.get(task.id)),
               ...linksOf(state, task.id),
               terminal:
                 terminalOf(
@@ -172,6 +175,35 @@ export const taskRowOf = (state: FleetState, task: string) => {
     detail: published.detail,
     actions: published.actions,
   };
+};
+
+/** The stage a work block belongs to (`STAGES`). */
+const stageOf = (node: Extract<Placement, { readonly _tag: "At" }>["node"]): Stage => {
+  switch (node.kind) {
+    case "agent":
+      return node.role;
+    case "command":
+      return "proof";
+    case "land":
+    case "done":
+      return "landing";
+  }
+};
+
+const stepOf = (step: Step | undefined): PublishedStep | null => {
+  if (step === undefined) return null;
+  switch (step._tag) {
+    case "Moves":
+      return { _tag: "moves" };
+    case "NoPower":
+      return {
+        _tag: "no-power",
+        accounts: [...step.accounts],
+        freeAt: step.freeAt?.toISOString() ?? null,
+      };
+    case "Held":
+      return { _tag: "held", why: step.why };
+  }
 };
 
 const placementOf = (

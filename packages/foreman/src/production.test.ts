@@ -221,6 +221,33 @@ describe("production landed", () => {
   });
 });
 
+describe("production throughput", () => {
+  test("counts every author run however it ended, only returned reviews, and landings, as rates per hour", () => {
+    const view = production(
+      runs(
+        { task: "a", work: "build", ending: Option.some("done"), closed: 10 },
+        { task: "a", work: "build", ending: Option.some("walled"), closed: 10 },
+        { task: "a", work: "correction", ending: Option.some("stopped"), closed: 10 },
+        // Open: no close, so no run of the range.
+        { task: "a", work: "build", ending: Option.none(), closedAt: Option.none() },
+        { task: "a", work: "review", ending: Option.some("returned"), closed: 10 },
+        { task: "a", work: "review", ending: Option.some("approved"), closed: 10 },
+        { task: "b", work: "build", outcome: Option.some("committed"), closed: 5 * HOUR },
+      ),
+      [{ id: "b", project: "p", lastActivityAt: ago(10) }],
+      query({ range: "6h" }),
+      NOW,
+    );
+    const { landings, authorRuns, reviewReturns } = view.throughput;
+    expect([authorRuns.total, reviewReturns.total, landings.total]).toEqual([4, 1, 1]);
+    expect(authorRuns.perHour).toBeCloseTo(4 / 6);
+    // Each bucket is 6 minutes, so one run in it is 10 an hour.
+    expect(reviewReturns.series[BUCKETS - 1]).toBeCloseTo(10);
+    expect(reviewReturns.series.slice(0, -1).every((value) => value === 0)).toBe(true);
+    expect(landings.series[BUCKETS - 1]).toBeCloseTo(10);
+  });
+});
+
 describe("production launcher and project", () => {
   const mixed = () =>
     runs(

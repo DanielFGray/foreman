@@ -7,7 +7,7 @@ import type { SendBack } from "../lap.ts";
 import type { Project } from "../projects.ts";
 import { DEFAULT_POLICY, type Policy } from "../policy.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
-import type { StarvedBlock } from "../starved.ts";
+import type { Step } from "./steps.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { EpicProgress, Item } from "../records.ts";
 import type { ProjectHoldReason, Stale } from "../repository.ts";
@@ -111,8 +111,8 @@ export interface FleetState {
    * numbers it stopped on.
    */
   readonly providers: ReadonlyArray<Provider>;
-  /** The agent blocks that cannot run now because every seat they may use is on a spent account. */
-  readonly starved: ReadonlyArray<StarvedBlock>;
+  /** What the plan does with each task it was offered, by task id (`stepsOf`). */
+  readonly steps: ReadonlyMap<string, Step>;
   /** The operator's policy as this reading found it. */
   readonly policy: Policy;
   /** The fleet's workspaces of known tasks: the roster slots are counted from. */
@@ -463,7 +463,7 @@ export const EMPTY_FLEET: FleetState = {
   orphans: [],
   held: [],
   providers: [],
-  starved: [],
+  steps: new Map(),
   policy: DEFAULT_POLICY,
   workers: [],
   policyError: undefined,
@@ -516,10 +516,29 @@ export interface Plan {
     readonly fallback: boolean;
   }>;
   readonly reviewHolds: ReadonlyMap<string, string>;
+  /**
+   * Why each candidate the plan takes no step for this tick waits, by task
+   * id, at the first rule that stopped it. A candidate the plan starts,
+   * lands or checks has no entry.
+   */
+  readonly waits: ReadonlyMap<string, Wait>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;
   readonly lands: ReadonlyArray<PlannedLanding>;
 }
+
+/**
+ * Why a candidate takes no step: every seat its block may draw is on a spent
+ * account or one on break (`Quota`), or another rule holds it (`Held`).
+ */
+export type Wait =
+  | {
+      readonly _tag: "Quota";
+      readonly task: Item;
+      readonly block: AgentNode | undefined;
+      readonly fallback: boolean;
+    }
+  | { readonly _tag: "Held"; readonly why: string };
 
 /**
  * An agent the plan starts, at the agent block the task waits at.

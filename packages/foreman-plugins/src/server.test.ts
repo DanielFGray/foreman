@@ -25,6 +25,7 @@ const reading = (texts: ReadonlyArray<string>): FactoryView => ({
   dispatcher: null,
   paused: false,
   slots: 1,
+  slotStalls: [],
   running: 0,
   availableMemory: null,
   power: null,

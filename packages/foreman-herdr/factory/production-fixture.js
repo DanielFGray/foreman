@@ -313,4 +313,15 @@ export const PRODUCTION = {
       time: null,
     },
   ],
+  throughput: {
+    // Landings fall in the night while the accounts are on break.
+    landings: rate(24, (i) => (i >= 24 && i < 42 ? 0 : 2.5)),
+    authorRuns: rate(80, (i) => (i >= 24 && i < 42 ? 0.4 : 5)),
+    reviewReturns: rate(25, (i) => (i >= 24 && i < 42 ? 0 : 1.25)),
+  },
 };
+
+// A rate whose 60 buckets of 24 minutes each hold `perBucket(i)` per hour.
+function rate(total, perBucket) {
+  return { total, perHour: total / 24, series: Array.from({ length: 60 }, (_, i) => perBucket(i)) };
+}

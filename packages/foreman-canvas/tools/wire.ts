@@ -54,7 +54,13 @@ const box = (project: string, row: number, tokens: number) => ({
   stopped: [],
   unreachable: null,
   tokens: Array.from({ length: tokens }, (_, i) => token(`${project}-${i}`, project)),
-  stalls: { queue: { _tag: "no-input" }, author: { _tag: "no-input" }, review: { _tag: "no-input" } },
+  stalls: {
+    queue: IDLE_STALL,
+    author: IDLE_STALL,
+    review: IDLE_STALL,
+    proof: IDLE_STALL,
+    landing: IDLE_STALL,
+  },
 });
 
 const factory = (projects: Array<string>) => ({
@@ -62,6 +68,7 @@ const factory = (projects: Array<string>) => ({
   dispatcher: null,
   paused: false,
   slots: 2,
+  slotStalls: [],
   running: 0,
   availableMemory: null,
   power: null,
@@ -228,3 +235,5 @@ try {
   server.stop(true);
 }
 process.exit(failed ? 1 : 0);
+
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

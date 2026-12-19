@@ -1452,6 +1452,8 @@ layer(uiStore, { excludeTestServices: true })((it) => {
           state: "running" as const,
           gates: [],
           column: "authoring" as const,
+          stage: "author" as const,
+          step: null,
           url: null,
           pr: null,
           terminal,

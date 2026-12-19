@@ -29,9 +29,11 @@ const box = (over: Partial<FactoryBox> = {}): FactoryBox => ({
   unreachable: null,
   tokens: [],
   stalls: {
-    queue: { _tag: "no-input" },
-    author: { _tag: "no-input" },
-    review: { _tag: "no-input" },
+    queue: IDLE_STALL,
+    author: IDLE_STALL,
+    review: IDLE_STALL,
+    proof: IDLE_STALL,
+    landing: IDLE_STALL,
   },
   ...over,
 });
@@ -261,3 +263,5 @@ describe("summaryOf", () => {
     expect(summaryOf(cardOf(box(), null))).toBe("0 tasks");
   });
 });
+
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

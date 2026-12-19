@@ -80,17 +80,21 @@ describe("projectFloor", () => {
 });
 
 describe("stallText", () => {
+  const clock = (iso: string) => `at ${iso}`;
   test("says each stall in one line", () => {
-    expect(stallText({ _tag: "working" })).toBe("working");
-    expect(stallText({ _tag: "no-input" })).toBe("no input");
-    expect(stallText({ _tag: "output-full", waitsOn: "author" })).toBe(
-      "output full: waits on author",
+    expect(stallText({ _tag: "working" }, clock)).toBe("working");
+    expect(stallText({ _tag: "no-input", waiting: 0, why: null }, clock)).toBe("no input");
+    expect(stallText({ _tag: "no-input", waiting: 2, why: "no free slot" }, clock)).toBe(
+      "no input: 2 held, no free slot",
     );
-    expect(stallText({ _tag: "no-power", accounts: ["a", "b"], freeAt: null })).toBe(
+    expect(stallText({ _tag: "output-full", waitsOn: "landing" }, clock)).toBe(
+      "output full: waits on landing",
+    );
+    expect(stallText({ _tag: "no-power", accounts: ["a", "b"], freeAt: null }, clock)).toBe(
       "no power: a, b, return unknown",
     );
     expect(
-      stallText({ _tag: "no-power", accounts: ["a"], freeAt: "2026-12-19T03:00:00.000Z" }),
-    ).toBe("no power: a, back 2026-12-19T03:00:00.000Z");
+      stallText({ _tag: "no-power", accounts: ["a"], freeAt: "2026-12-19T03:00:00.000Z" }, clock),
+    ).toBe("no power: a, back at 2026-12-19T03:00:00.000Z");
   });
 });

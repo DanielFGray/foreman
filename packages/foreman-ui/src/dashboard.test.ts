@@ -32,6 +32,8 @@ const placed = (key: string, column: PublishedPlacement["column"]): PublishedPla
   state: "waiting",
   gates: [],
   column,
+  stage: "author",
+  step: null,
   url: null,
   pr: null,
   terminal: null,
