@@ -60,12 +60,19 @@ describe("factoryOf", () => {
     const factory = factoryOf(
       reading({
         projects: ["app", "lib"],
-        starved: [{ project: "app", node: "author", accounts: ["acct-a", "acct-b"] }],
+        starved: [
+          {
+            project: "app",
+            node: "author",
+            accounts: ["acct-a", "acct-b"],
+            freeAt: "2026-12-19T01:00:00.000Z",
+          },
+        ],
       }),
       [],
     );
     expect(boxOf(factory, "app").starved).toEqual([
-      { node: "author", accounts: ["acct-a", "acct-b"] },
+      { node: "author", accounts: ["acct-a", "acct-b"], freeAt: "2026-12-19T01:00:00.000Z" },
     ]);
     expect(boxOf(factory, "lib").starved).toEqual([]);
   });

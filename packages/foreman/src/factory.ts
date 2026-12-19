@@ -123,7 +123,7 @@ export const factoryOf = (
     tokens: tokens.filter((token) => token.project === project),
     starved: reading.starved
       .filter((block) => block.project === project)
-      .map(({ node, accounts }) => ({ node, accounts: [...accounts] })),
+      .map(({ node, accounts, freeAt }) => ({ node, accounts: [...accounts], freeAt })),
   }));
   return {
     observedAt: reading.observedAt,

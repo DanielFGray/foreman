@@ -89,7 +89,9 @@ export const FactoryBox = S.Struct({
    * every seat they may use is on a spent account: the block id and those
    * accounts.
    */
-  starved: S.Array(S.Struct({ node: S.String, accounts: S.Array(S.String) })),
+  starved: S.Array(
+    S.Struct({ node: S.String, accounts: S.Array(S.String), freeAt: S.NullOr(S.String) }),
+  ),
 });
 export type FactoryBox = typeof FactoryBox.Type;
 

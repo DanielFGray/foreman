@@ -207,7 +207,15 @@ export const Published = S.Struct({
    * draw is on a spent account (`accounts`, by provider). A block with one seat
    * that can pay is not listed.
    */
-  starved: S.Array(S.Struct({ project: S.String, node: S.String, accounts: S.Array(S.String) })),
+  starved: S.Array(
+    S.Struct({
+      project: S.String,
+      node: S.String,
+      accounts: S.Array(S.String),
+      /** ISO instant the block can run again, or null when a spent window has no known reset. */
+      freeAt: S.NullOr(S.String),
+    }),
+  ),
   /**
    * Each task that stands at a block, in the order the dispatcher placed
    * them: the queue first, in dispatch order. A task outside any pipeline is

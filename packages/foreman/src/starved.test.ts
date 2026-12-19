@@ -67,13 +67,38 @@ const starved = (
   );
 
 describe("starvedBlocks", () => {
+  test("gives the earliest reset of the spent accounts as when the block can run again", () => {
+    const resetting = (provider: string, usedPercent: number, resetsAt: Date): Provider => ({
+      ...account(provider, usedPercent),
+      allowances: [{ window: "5h", usedPercent, resetsAt }],
+    });
+    expect(
+      starved(
+        [block("author", "author", "ladder")],
+        [
+          resetting("acct-a", 100, new Date("2026-12-19T03:00:00Z")),
+          resetting("acct-b", 100, new Date("2026-12-19T01:30:00Z")),
+        ],
+      ),
+    ).toEqual([
+      {
+        project: "app",
+        node: "author",
+        accounts: ["acct-a key", "acct-b key"],
+        freeAt: new Date("2026-12-19T01:30:00Z"),
+      },
+    ]);
+  });
+
   test("lists a ladder block when every author rung is on a spent account", () => {
     expect(
       starved(
         [block("author", "author", "ladder")],
         [account("acct-a", 100), account("acct-b", 100)],
       ),
-    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a key", "acct-b key"] }]);
+    ).toEqual([
+      { project: "app", node: "author", accounts: ["acct-a key", "acct-b key"], freeAt: null },
+    ]);
   });
 
   test("leaves a block alone while one seat can pay", () => {
@@ -91,7 +116,7 @@ describe("starvedBlocks", () => {
         [block("author", "author", "a1"), block("review", "review", "rb")],
         [account("acct-a", 100), account("acct-b", 10)],
       ),
-    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a key"] }]);
+    ).toEqual([{ project: "app", node: "author", accounts: ["acct-a key"], freeAt: null }]);
   });
 
   test("an unreadable account is never spent", () => {
@@ -113,7 +138,7 @@ describe("starvedBlocks", () => {
     };
     const providers = [account("acct-a", 100), account("acct-b", 0)];
     expect(starved([block("author", "author", "ladder")], providers, seats)).toEqual([
-      { project: "app", node: "author", accounts: ["acct-a key"] },
+      { project: "app", node: "author", accounts: ["acct-a key"], freeAt: null },
     ]);
   });
 
