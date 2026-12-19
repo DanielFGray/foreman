@@ -47,6 +47,12 @@ export const harnessLaunch = (options: {
           "--mode",
           options.role === "review" ? "plan" : "auto",
           "--sandbox",
+          // agy asks before it works in a folder it has not been told to trust,
+          // and a trusted parent does not cover its subfolders, so every new
+          // worktree would wait on the operator. The session-only setting
+          // trusts this one folder without writing agy's settings file.
+          "--settings",
+          JSON.stringify({ trustedWorkspaces: [options.directory] }),
           ...launchArguments(options),
           ...(resume === undefined ? [] : ["--resume", resume]),
           "-i",
