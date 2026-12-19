@@ -12,7 +12,7 @@ A run's world is made by `openWorld` (`packages/foreman/src/test-world.ts`):
 - **An hc core of its own.** `HC_SESSION` names the core a client reaches
   (`test-<id>`). Every `hc` the run starts, and every `hc events` the run
   follows, goes to that core. The operator's core is not reached, so the
-  operator's canvas and the agent-attention notifications, which follow the
+  operator's front ends and the agent-attention notifications, which follow the
   operator's core, see no run terminals. The run's core is stopped at close,
   which ends its terminals.
 - **Scratch for every writable location.** `TMPDIR`, `XDG_CONFIG_HOME`,
@@ -53,14 +53,8 @@ Every step that fails is returned as one line. A leftover makes the run fail.
   5 s), then closes the world. The exit status is the command's; a leftover
   with a passing command makes it 1.
 
-The canvas's `scripts/test` and `scripts/bench` re-run themselves under
-`foreman test-run` when `FOREMAN_TEST_RUN` is not set. Their own scratch
-folders come from `mktemp`, which uses the world's `TMPDIR`.
-
 ## What is not covered
 
-- `scripts/sweep` reads the operator's live floor on purpose, so it is not
-  run in a world.
 - A Docker volume or container created by a process outside the run's
   containers is not attributed to the run. A test must start its Docker
   resources with the run label.
