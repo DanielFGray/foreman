@@ -1,3 +1,5 @@
 square-pen.svg, plus.svg, x.svg, message-square.svg, list-tree.svg and panel-right.svg are Lucide icons
 (ISC licence, https://lucide.dev). The first three were copied from herdr-app's
 workspace-chrome mod.
+split-right.svg, split-down.svg, zoom.svg, unzoom.svg, spinner.svg and search.svg
+were copied from herdr-app's pane and workspace-chrome mods (Apache License 2.0).

@@ -1,6 +1,9 @@
 // Shows a terminal that is not a task's agent. The floor and its menu popup
 // (`menu-view.js`) are separate copies of the mod, so both call these.
-import { layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
+import { agents, layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
+import { chipMenu, menuSize } from "./menu.js";
+import { asksQuestions } from "./question.js";
+import { readAsk } from "./question-send.js";
 import {
   placementOf,
   routeOf,
@@ -56,10 +59,50 @@ export const showInMain = (terminal) => {
   return true;
 };
 
+// Focuses an agent's pane directly in place;
+// falls back to peeking a helper terminal that has no pane.
+export const focusAgent = (agent) => {
+  if (agent.pane) return run("pane.focus", { pane: agent.pane });
+  return run("terminal.peek", { terminal: agent.terminal });
+};
+
 // Shows a terminal in a window, and lists it in the shared
 // `TERMINAL_WINDOWS_KEY` so a tidy finds it (`windows.js`).
 export const windowTerminal = (chip) => {
   const listed = listOf(TERMINAL_WINDOWS_KEY);
   if (!listed.includes(chip.terminal)) setShared(TERMINAL_WINDOWS_KEY, [...listed, chip.terminal]);
   openOverlay(terminalWindowSpec(chip));
+};
+
+// Opens a right-click menu (`menu.js`) as a popup at the pointer; the popup is
+// another copy of this mod (`menu-view.js`).
+export const openMenu = (title, items, url) => {
+  menusAsked += 1;
+  const calls = items.some((item) => item.act.do === "project");
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    props: { part: "menu", title, items, url: calls ? url : undefined },
+    ...menuSize(items.length, calls),
+  });
+};
+
+// Counts menus opened or asked for. Module scope is shared by every copy of
+// this mod, so any later menu, in the rail or the floor, outdates a terminal
+// menu still reading its ask. A count cannot be left set by a read herdr
+// cancels, as a busy flag could.
+let menusAsked = 0;
+
+// Opens the right-click menu of a terminal ({ terminal, name, ... }). An agent
+// that waits on a person (`asksQuestions`) gets its question first, read from
+// hc as the menu opens: the floor, the top bar and the rail all open it this
+// way, so no copy of the mod keeps question state for another to trust. A read
+// that ends after any later menu opens nothing, so a slow read (a remote
+// agent's) cannot open its menu over the newer one. Resolves when done.
+export const openTerminalMenu = async (chip) => {
+  const asked = ++menusAsked;
+  const agent = agents().find((one) => one.address === chip.terminal);
+  const ask =
+    agent !== undefined && asksQuestions(agent) ? await readAsk(chip.terminal).catch(() => null) : null;
+  if (asked === menusAsked) openMenu(chip.name, chipMenu(chip, ask));
 };
