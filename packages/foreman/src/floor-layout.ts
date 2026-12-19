@@ -18,8 +18,8 @@ export const CardPlace = S.Struct({ x: S.Int, y: S.Int });
 export type CardPlace = typeof CardPlace.Type;
 
 /**
- * Where the operator arranged the canvas (the Godot client), in its world
- * units, apart from the factory floor's cards: the two draw at other scales.
+ * Where the operator arranged the floor, in its world units, apart from the
+ * factory floor's cards: the two draw at other scales.
  * A project's place is the origin of its box; a terminal's place is its card's
  * offset from its project's origin, keyed by the terminal's address and
  * creation time (`address@created_ms`), so a later terminal at the same

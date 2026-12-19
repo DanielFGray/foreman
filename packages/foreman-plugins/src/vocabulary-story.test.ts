@@ -6,9 +6,9 @@ import { NO_CANVAS, viewOf } from "./views.ts";
 import { makeWireHost } from "./wire-host.ts";
 import { quiet } from "foreman/test-wait";
 
-/** The canvas's fixture: this view's frames, as the plugin host sends them. */
+/** The fixture: this view's frames, as the plugin host sends them. */
 const fixture = new URL(
-  "../../foreman-canvas/tests/fixtures/plugin-vocabulary.json",
+  "../tests/fixtures/plugin-vocabulary.json",
   import.meta.url,
 );
 

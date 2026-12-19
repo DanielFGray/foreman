@@ -9,11 +9,8 @@
  * default slot after the listed ones. The layout is pure data and the rules are pure functions, so the
  * browser bundle of the contract pulls no file system.
  *
- * The apply rule and the canonical decode exist twice, here and in the
- * canvas's `panel_layout.gd`, because two processes apply an edit: the canvas
- * at once, serve to the saved layout. Both suites read
- * `foreman-canvas/tests/fixtures/panel-layout.json`, so a rule changed in one
- * language fails the other's suite until the fixture changes.
+ * The fixture `tests/fixtures/panel-layout.json` holds the canonical decode
+ * cases and the apply cases; this module's suite is its only reader.
  */
 import { Schema as S, SchemaGetter } from "effect";
 
