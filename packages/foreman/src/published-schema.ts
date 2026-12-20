@@ -13,7 +13,7 @@ import { VIEWS } from "./view-names.ts";
  * Bumped whenever a field a reader relies on changes meaning or goes away.
  * The herdr-app Foreman pane (`packages/foreman-herdr/foreman/main.js`) checks it.
  */
-export const PUBLISHED_VERSION = 11;
+export const PUBLISHED_VERSION = 12;
 
 /**
  * The views the file carries: foreman's own. The queue is read on demand, not
@@ -56,9 +56,37 @@ export const PublishedRow = S.Struct({
   actions: S.Array(S.String),
   /** One-based place in the work queue for a task or epic entry; null for any other row. */
   queued: S.NullOr(S.Number),
+  protectedHold: S.optional(S.String),
   ...Links,
 });
 export type PublishedRow = typeof PublishedRow.Type;
+
+/**
+ * The stages a view groups a pipeline's blocks into, in display order. A
+ * block's kind and role name its stage (`stageOf`), and the queue is the
+ * stage of a source. The order says nothing about a route: a drawing may put
+ * a check before a review or after a land, so which stage hands work to which
+ * comes from the placement (`handedBy`).
+ */
+export const BLOCK_STAGES = ["author", "review", "proof", "landing"] as const;
+export const BlockStage = S.Literals(BLOCK_STAGES);
+export type BlockStage = typeof BlockStage.Type;
+export const STAGES = ["queue", ...BLOCK_STAGES] as const;
+export const Stage = S.Literals(STAGES);
+export type Stage = typeof Stage.Type;
+
+/**
+ * What the dispatcher's plan does with a task it was offered (`stepsOf`):
+ * `moves` this tick, waits with `no-power` on the named accounts until
+ * `freeAt` (ISO, null when no known reset frees it), or is `held` by the
+ * rule `why` names.
+ */
+export const PublishedStep = S.Union([
+  S.TaggedStruct("moves", {}),
+  S.TaggedStruct("no-power", { accounts: S.Array(S.String), freeAt: S.NullOr(S.String) }),
+  S.TaggedStruct("held", { why: S.String }),
+]);
+export type PublishedStep = typeof PublishedStep.Type;
 
 /**
  * Where one task stands at a block of its project's pipeline. `state` is the
@@ -81,6 +109,16 @@ export const PublishedPlacement = S.Struct({
   gates: S.Array(S.Struct({ id: S.String, step: S.String })),
   /** The board column the task shows in (`columnOf`). */
   column: S.Literals(BOARD_COLUMNS),
+  /** The stage of `node`; null for a task parked, idle or whose exit is gone. */
+  stage: S.NullOr(BlockStage),
+  /**
+   * The stage that handed the task on to `node` and waits for it to be taken:
+   * the queue for a task its source took. Null when it was sent back, runs, or
+   * stands at no work block.
+   */
+  handedBy: S.NullOr(Stage),
+  /** What the plan does with the task this reading; null when it was not offered one. */
+  step: S.NullOr(PublishedStep),
   ...Links,
   /**
    * The hc terminal of the task's live agent: the role its block runs, else
@@ -100,7 +138,7 @@ export const PublishedPlacement = S.Struct({
   runs: S.Array(
     S.Struct({
       node: S.NullOr(S.String),
-      role: S.Literals(["author", "review", "check"]),
+      role: S.Literals(["author", "review", "check", "land"]),
       rung: S.NullOr(S.String),
       open: S.Boolean,
       ending: S.NullOr(S.String),
@@ -202,11 +240,10 @@ export const Published = S.Struct({
   ),
   rows: S.Array(PublishedRow),
   /**
-   * The agent blocks that cannot run now: every seat their model rule may
-   * draw is on a spent account (`accounts`, by provider). A block with one seat
-   * that can pay is not listed.
+   * Each live agent of the fleet, one per slot it holds (`freeSlots`): the
+   * task and the role its pane runs.
    */
-  starved: S.Array(S.Struct({ project: S.String, node: S.String, accounts: S.Array(S.String) })),
+  agents: S.Array(S.Struct({ task: S.String, role: S.Literals(["author", "review"]) })),
   /**
    * Each task that stands at a block, in the order the dispatcher placed
    * them: the queue first, in dispatch order. A task outside any pipeline is

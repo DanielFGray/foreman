@@ -6,10 +6,11 @@
  */
 import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
+import { MODES } from "./policy.ts";
 import { HeavyView } from "./heavy-view.ts";
 import { WireRef } from "./pipeline.ts";
 import { Power } from "./power-view.ts";
-import { DispatcherStatus } from "./published-schema.ts";
+import { BlockStage, DispatcherStatus } from "./published-schema.ts";
 import { ChangesSummary } from "./task-changes-view.ts";
 
 /** A box's lanes, left to right: tasks a blocker holds, then the board's columns. */
@@ -70,6 +71,33 @@ export const FactoryToken = S.Struct({
 export type FactoryToken = typeof FactoryToken.Type;
 
 /**
+ * Why a stage or a slot is or is not moving; `stalls.ts` decides it and
+ * `docs/factory.md` ("Stalls") gives the rules. `waiting` counts the tasks held
+ * at an idle stage, and `why` is the plan's reason for the first of them.
+ */
+export const Stall = S.Union([
+  S.TaggedStruct("working", {}),
+  S.TaggedStruct("no-power", { accounts: S.Array(S.String), freeAt: S.NullOr(S.String) }),
+  S.TaggedStruct("no-input", { waiting: S.Int, why: S.NullOr(S.String) }),
+  S.TaggedStruct("output-full", { waitsOn: BlockStage }),
+]);
+export type Stall = typeof Stall.Type;
+
+/** One stall per stage, each stage once. */
+export const StageStalls = S.Struct({
+  queue: Stall,
+  author: Stall,
+  review: Stall,
+  proof: Stall,
+  landing: Stall,
+});
+export type StageStalls = typeof StageStalls.Type;
+
+/** One fleet slot: the task whose agent holds it, or null for a free slot, and its stall. */
+export const SlotView = S.Struct({ task: S.NullOr(S.String), stall: Stall });
+export type SlotView = typeof SlotView.Type;
+
+/**
  * One project. `column` and `row` place it on the floor: a box sits one
  * column right of every box it waits for. Only registered projects have a box.
  */
@@ -84,12 +112,7 @@ export const FactoryBox = S.Struct({
   /** Why the project's tracker did not answer, or null. */
   unreachable: S.NullOr(S.String),
   tokens: S.Array(FactoryToken),
-  /**
-   * The agent blocks of the project's pipeline that cannot run now because
-   * every seat they may use is on a spent account: the block id and those
-   * accounts.
-   */
-  starved: S.Array(S.Struct({ node: S.String, accounts: S.Array(S.String) })),
+  stalls: StageStalls,
 });
 export type FactoryBox = typeof FactoryBox.Type;
 
@@ -112,6 +135,7 @@ export const FactoryAlert = S.Struct({
   text: S.String,
   detail: S.NullOr(S.String),
   actions: S.Array(S.String),
+  protectedHold: S.optional(S.String),
 });
 export type FactoryAlert = typeof FactoryAlert.Type;
 
@@ -130,8 +154,10 @@ export type FactoryMeter = typeof FactoryMeter.Type;
 export const FactoryView = S.Struct({
   observedAt: S.NullOr(S.String),
   dispatcher: S.NullOr(DispatcherStatus),
-  paused: S.Boolean,
+  mode: S.Literals(MODES),
   slots: S.Int,
+  /** Each slot, held or free, and why (`slotStalls`). */
+  slotStalls: S.Array(SlotView),
   /** Agents running now, against `slots`. */
   running: S.Int,
   availableMemory: S.NullOr(S.Finite),

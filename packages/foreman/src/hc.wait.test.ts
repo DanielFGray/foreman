@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
+import { BunFileSystem } from "@effect/platform-bun";
 import { Effect, Layer, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { Fleet } from "./fleet.ts";
@@ -70,87 +71,112 @@ const runWith = <A>(
     );
   });
   const layer = hcFleetOver().pipe(
+    Layer.provide(BunFileSystem.layer),
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
     Layer.provide(Layer.succeed(Repository, {} as Repository["Service"])),
   );
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* use(yield* Fleet);
-    }).pipe(Effect.provide(layer)),
-  ).then((value) => ({ value, waited }));
+  // A layer per call: each test scripts its own hc answers.
+  return Effect.gen(function* () {
+    return yield* use(yield* Fleet);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.map((value) => ({ value, waited })),
+  );
 };
 
 describe("HcFleet.awaitTurn", () => {
-  test("waits on the working terminal through hc wait and returns at the turn end", async () => {
-    const { waited } = await runWith(
-      [terminal("t1", "author", "working")],
-      { t1: { code: 0, stdout: turn("t1", true) } },
-      (fleet) => fleet.awaitTurn("ts-1", undefined),
-    );
-    expect(waited).toEqual([["wait", "t1", "--json"]]);
-  });
-
-  test("returns on a check-in so the caller re-reads the roster", async () => {
-    const { waited } = await runWith(
-      [terminal("t1", "author", "working")],
-      { t1: { code: 0, stdout: turn("t1", false) } },
-      (fleet) => fleet.awaitTurn("ts-1", undefined),
-    );
-    expect(waited).toHaveLength(1);
-  });
-
-  test("does not call hc wait when nothing is working", async () => {
-    const { waited } = await runWith(
-      [terminal("t1", "author", "idle"), terminal("t2", "review", "blocked")],
-      {},
-      (fleet) => fleet.awaitTurn("ts-1", undefined),
-    );
-    expect(waited).toEqual([]);
-  });
-
-  test("waits only on the role asked for", async () => {
-    const { waited } = await runWith(
-      [terminal("t1", "author", "working"), terminal("t2", "review", "working")],
-      { t2: { code: 0, stdout: turn("t2", true) } },
-      (fleet) => fleet.awaitTurn("ts-1", "review"),
-    );
-    expect(waited).toEqual([["wait", "t2", "--json"]]);
-  });
-
-  test("treats a terminal that went away as a check-in", async () => {
-    const stdout = JSON.stringify({ error: { kind: "not_found", message: "no terminal t1" } });
-    await runWith([terminal("t1", "author", "working")], { t1: { code: 3, stdout } }, (fleet) =>
-      fleet.awaitTurn("ts-1", undefined),
-    );
-  });
-
-  test("fails on a turn reply that came with a non-zero exit", async () => {
-    await expect(
-      runWith(
+  it.live("waits on the working terminal through hc wait and returns at the turn end", () =>
+    Effect.gen(function* () {
+      const { waited } = yield* runWith(
         [terminal("t1", "author", "working")],
-        { t1: { code: 2, stdout: turn("t1", true) } },
+        { t1: { code: 0, stdout: turn("t1", true) } },
         (fleet) => fleet.awaitTurn("ts-1", undefined),
-      ),
-    ).rejects.toThrow(/hc wait exited 2/);
-  });
+      );
+      expect(waited).toEqual([["wait", "t1", "--json"]]);
+    }),
+  );
 
-  test("fails on an hc error other than a missing terminal", async () => {
-    const stdout = JSON.stringify({ error: { kind: "internal", message: "boom" } });
-    await expect(
-      runWith([terminal("t1", "author", "working")], { t1: { code: 1, stdout } }, (fleet) =>
-        fleet.awaitTurn("ts-1", undefined),
-      ),
-    ).rejects.toThrow(/boom/);
-  });
+  it.live("returns on a check-in so the caller re-reads the roster", () =>
+    Effect.gen(function* () {
+      const { waited } = yield* runWith(
+        [terminal("t1", "author", "working")],
+        { t1: { code: 0, stdout: turn("t1", false) } },
+        (fleet) => fleet.awaitTurn("ts-1", undefined),
+      );
+      expect(waited).toHaveLength(1);
+    }),
+  );
 
-  test("ends on the first wait to fail while another still blocks", async () => {
-    const stdout = JSON.stringify({ error: { kind: "internal", message: "boom" } });
-    await expect(
-      runWith(
+  it.live("does not call hc wait when nothing is working", () =>
+    Effect.gen(function* () {
+      const { waited } = yield* runWith(
+        [terminal("t1", "author", "idle"), terminal("t2", "review", "blocked")],
+        {},
+        (fleet) => fleet.awaitTurn("ts-1", undefined),
+      );
+      expect(waited).toEqual([]);
+    }),
+  );
+
+  it.live("waits only on the role asked for", () =>
+    Effect.gen(function* () {
+      const { waited } = yield* runWith(
         [terminal("t1", "author", "working"), terminal("t2", "review", "working")],
-        { t1: "hang", t2: { code: 1, stdout } },
-        (fleet) => fleet.awaitTurn("ts-1", undefined),
-      ),
-    ).rejects.toThrow(/boom/);
-  });
+        { t2: { code: 0, stdout: turn("t2", true) } },
+        (fleet) => fleet.awaitTurn("ts-1", "review"),
+      );
+      expect(waited).toEqual([["wait", "t2", "--json"]]);
+    }),
+  );
+
+  it.live("treats a terminal that went away as a check-in", () =>
+    Effect.gen(function* () {
+      const stdout = JSON.stringify({ error: { kind: "not_found", message: "no terminal t1" } });
+      yield* runWith([terminal("t1", "author", "working")], { t1: { code: 3, stdout } }, (fleet) =>
+        fleet.awaitTurn("ts-1", undefined),
+      );
+    }),
+  );
+
+  it.live("fails on a turn reply that came with a non-zero exit", () =>
+    Effect.gen(function* () {
+      expect(
+        (yield* Effect.flip(
+          runWith(
+            [terminal("t1", "author", "working")],
+            { t1: { code: 2, stdout: turn("t1", true) } },
+            (fleet) => fleet.awaitTurn("ts-1", undefined),
+          ),
+        )).message,
+      ).toMatch(/hc wait exited 2/);
+    }),
+  );
+
+  it.live("fails on an hc error other than a missing terminal", () =>
+    Effect.gen(function* () {
+      const stdout = JSON.stringify({ error: { kind: "internal", message: "boom" } });
+      expect(
+        (yield* Effect.flip(
+          runWith([terminal("t1", "author", "working")], { t1: { code: 1, stdout } }, (fleet) =>
+            fleet.awaitTurn("ts-1", undefined),
+          ),
+        )).message,
+      ).toMatch(/boom/);
+    }),
+  );
+
+  it.live("ends on the first wait to fail while another still blocks", () =>
+    Effect.gen(function* () {
+      const stdout = JSON.stringify({ error: { kind: "internal", message: "boom" } });
+      expect(
+        (yield* Effect.flip(
+          runWith(
+            [terminal("t1", "author", "working"), terminal("t2", "review", "working")],
+            { t1: "hang", t2: { code: 1, stdout } },
+            (fleet) => fleet.awaitTurn("ts-1", undefined),
+          ),
+        )).message,
+      ).toMatch(/boom/);
+    }),
+  );
 });

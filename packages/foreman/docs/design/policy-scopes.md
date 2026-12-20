@@ -1,9 +1,9 @@
 # Policy, its scopes and what a started task runs
 
-A task foreman starts runs its whole pipeline — author, review, land (and a
-pull-request landing's publish, review post and merge) — with no asks. The
-policy has no per-step setting and no per-task scope; the work queue and
-`fallback` are the only grant of new work.
+The pipeline runs automatically under the policy. A
+[protected landing](landing.md#protected-paths) waits for the operator's
+decision on its patch. The work queue and `fallback` are the only grant of
+new work.
 
 ## What a task needs to start
 
@@ -14,7 +14,8 @@ take the top of the task list while quota is spare. See `docs/design/queue.md`.
 
 ## What remains in the policy file
 
-- `paused`: the fleet-level stop. A paused tick reads and publishes only.
+- `mode`: the fleet's mode, one of `running`, `draining` or `paused` (see
+  "The fleet's mode" below). One field, so no two flags can disagree.
 - `slots`: how many agents may work at once.
 - `heavy.slots`: how many heavy commands run at once.
 - `fallback`: how many slots fallback may fill.
@@ -31,8 +32,18 @@ no step until resumed. The registration, tracker, `pullRequest` settings,
 pipeline land settings (`how`, `onto`) and the operator's parks still work as
 before.
 
-`modeOf` has two states: `paused` when the fleet is paused, otherwise
-`running`.
+## The fleet's mode
+
+- `running`: every tick step runs and fill starts queued and fallback work.
+- `draining`: fill takes only work already under way: a review to land, a
+  returned task at its author, a claimed task waiting at its block. The queue
+  and fallback start nothing, so the fleet empties and then idles. Settle,
+  tidy, reclaim, recover and the account probes run as in `running`.
+- `paused`: a tick reads and publishes only (`docs/design/tick.md`).
+
+`foreman policy drain` sets `draining`; `foreman policy pause` sets `paused`;
+`foreman policy resume` returns either to `running`. A draining fleet with
+nothing left is idle on purpose, so it raises no idle alarm.
 
 ## Writes and the published shape
 

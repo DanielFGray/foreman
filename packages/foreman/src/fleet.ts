@@ -88,6 +88,19 @@ export class Fleet extends Context.Service<
     ) => Effect.Effect<void, FleetError>;
 
     /**
+     * The harness session id of a role's live agent, read from its terminal and
+     * the harness's own session store; none when the terminal runs no known
+     * harness or its session cannot be told from the others in that folder.
+     *
+     * What a correction round resumes: the author's terminal ends at its
+     * handoff, so the id is read before it does.
+     */
+    readonly sessionOf: (
+      worker: Worker,
+      role: AgentRole,
+    ) => Effect.Effect<Option.Option<string>, FleetError>;
+
+    /**
      * The last `lines` of history above a role's screen, as text, or none when
      * the role has no terminal to read.
      *
@@ -263,6 +276,12 @@ export interface SpawnOptions {
    * name. Absent for an agent no run was recorded for (a diagnostic intervention).
    */
   readonly run?: number | undefined;
+  /** A harness session to resume: `prompt` is its next message. Absent for a fresh start. */
+  readonly resume?: string | undefined;
+  /** The session id foreman chose for a fresh start, for a harness that takes one. */
+  readonly session?: string | undefined;
+  /** The seat's usage account, for a launch-time quota status line. */
+  readonly account?: string | undefined;
 }
 
 /** The agent identity available after it accepts its task. */
@@ -285,8 +304,8 @@ export type AgentRole = Schema.Schema.Type<typeof AgentRole>;
 /**
  * The environment variable that names an agent's role to the commands it runs.
  * Both of a task's agents can be live at once (a reviewer reads while the
- * author's pane answers a correction), and the task's open run is the
- * reviewer's, so a command that acts on "the task's open run" needs the
+ * author's correction round runs), and each has an open run of
+ * its own, so a command that acts on "the task's open run" needs the
  * caller's role to tell whether that run is the caller's own.
  */
 export const ROLE_ENV = "FOREMAN_ROLE";
@@ -306,17 +325,20 @@ export const TASK_ENV = "FOREMAN_TASK";
  * read-only git (`status`, `diff`) from refreshing an index and taking
  * `index.lock`, which collides with a landing in the operator's checkout.
  * `FOREMAN_CHECKOUT` tells a harness adapter's agent rules where that
- * checkout is.
+ * checkout is. `TMPDIR` is the task's temp folder (`scratchIn`), deleted with
+ * the task's workspace.
  */
 export const agentEnv = (
   task: string,
   role: AgentRole,
   run: number | undefined,
   checkout: string | undefined,
+  scratch: string,
 ): Readonly<Record<string, string>> => ({
   [ROLE_ENV]: role,
   [TASK_ENV]: task,
   GIT_OPTIONAL_LOCKS: "0",
+  TMPDIR: scratch,
   // The agent rules refuse the verbs that revert work in this checkout.
   ...(checkout === undefined ? {} : { [CHECKOUT_ENV]: checkout }),
   ...(run === undefined ? {} : { [RUN_ENV]: String(run) }),

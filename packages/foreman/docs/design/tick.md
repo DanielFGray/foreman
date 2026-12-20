@@ -2,21 +2,37 @@
 
 What a tick does, in what order, and what wakes it.
 
-`modeOf` in `src/policy.ts` reads two states out of the policy file (`docs/design/state.md`).
-`paused` is the operator's stop; `running` is every other policy. Only a
-running tick acts: a paused tick reads the world and publishes the reading,
-and writes nothing to the task store, git, hc or the policy file — settle,
-tidy, reclaim and recover wait too. Stopping the fleet must hold the world still
-while the operator looks at it.
+`modeOf` in `src/policy.ts` reads the fleet's mode out of the policy file
+(`docs/design/state.md`, `docs/design/policy-scopes.md`). A `paused` tick reads
+the world and publishes the reading, and writes nothing to the task store, git,
+hc or the policy file — settle, tidy, reclaim and recover wait too. Stopping the
+fleet must hold the world still while the operator looks at it. A `draining`
+tick runs every pass as `running` does, but fill offers only continuing work
+(`planFrom` in `src/dispatcher/plan.ts`).
 
-`dispatchFrom` plans each tick's dispatches, landings, checks and parks
-together, from where each task stands in its project's pipeline. A task foreman
-starts runs its whole pipeline with no asks: there are no step modes at a scope
-and no `foreman approve`. A slot is spent when a step runs. Author work comes
+`dispatchFrom` plans each tick's dispatches, landing results, checks and parks
+together, from where each task stands in its project's pipeline. Steps run
+automatically under the policy and the [landing rules](landing.md).
+A slot is spent when a step runs. Author work comes
 first from the work queue, in the operator's order; only while no queued task
 is ready may fallback fill up to `policy.fallback` slots from the top of the
 task list, and only while the allowance gate says quota is spare. The task
 list itself grants nothing.
+
+Each project has one proving fiber, owned by the dispatcher's scope
+(`DispatcherState.proofs`). A local landing the tick reaches starts the proof
+on that fiber and the tick moves on to the rest of the plan; it never waits
+for a proof. The fiber hands its verdict back by task id and wakes the loop.
+A later tick that lands the same task at the same approved commit reads the
+verdict and acts on it: the hold, the return to the author, the completion.
+While a project's fiber runs, no other landing of that project starts and
+none of its check blocks run: they share the project's proving ground. The
+proof's verification takes a heavy-queue slot. A
+verdict for another commit, or for a task the plan no longer lands, is
+dropped; the proof applies by compare-and-swap, so work that went in
+unread is found in the target by the next landing. The queue, proof and
+landing rules are in `docs/design/landing.md`. Batching is not built yet: a
+proof takes one task.
 
 The plan takes continuing work near the end of its pipeline first (fewest work
 blocks left), then new work: the work queue in the operator's order, then
@@ -58,8 +74,8 @@ delay, never correctness.
 
 ## Order inside a tick
 
-Settle (it lands, then runs checks), tidy, reclaim, recover, fire schedules,
-then fill — and **continuing work nearest the end is filled first**: the fewest
+Settle (it applies completed landing results, then runs checks), tidy, reclaim,
+recover, fire schedules, then fill — and **continuing work nearest the end is filled first**: the fewest
 work blocks left among tasks already under way (landings, reviews, a returned
 task's next block), then queued work in the operator's order, then fallback in
 the task list's score order. A task awaiting review is nearly finished and is
@@ -130,14 +146,11 @@ name renews `from`, so a changed cadence waits for its own next slot instead
 of reading the old rows as missed ones. `from` is required, so a clock
 schedule written by hand states when it starts.
 
-An unfinished row never holds: one serve holds the serve lock and the
-dispatcher's one fiber runs ticks serially, so while a tick reads, no row
-anywhere can be mid-run — an unfinished row can only be a claim whose
-outcome write the store refused, or a run whose process died before recording
-one. A boot can hand the dead process's pid number to another process, and the
-ledger outlives the boot, so the pid's liveness proves nothing: a claim
-is proven done only by its recorded outcome, and the next tick runs the
-command once more. That is at-least-once by choice: a firing that ran but
+An unfinished schedule-firing row has no recorded outcome. A boot can hand the
+dead process's pid number to another process, and the ledger outlives the boot,
+so the pid's liveness proves nothing: a firing is proven done only by its
+recorded outcome, and the next tick runs the command once more. That is
+at-least-once by choice: a firing that ran but
 never proved it ran cannot be told from one that never ran, and skipping
 either would let a firing vanish without a trace, which a cadence the
 operator set must not do.
@@ -159,3 +172,43 @@ schedule ride along, and the row records the task the report landed on.
 
 The same pass asks a project that keeps no `scripts/verify` for one, once, by
 filing a task labeled `setup:verify` (docs/design/checkout.md).
+
+## An idle fleet
+
+A tick whose plan starts, lands and checks nothing, with no agent holding a
+slot and the fleet not paused, finds the fleet idle (`idleOf` in
+`src/dispatcher/idle.ts`). Every live agent holds a slot, including an agent
+waiting at its prompt. A landing its last attempt held (`landingHolds`) is
+tried again each tick but lands nothing until someone acts, so it does not
+count as a landing (`startableIn`). The reason is one of three:
+
+- queue empty: no live work-queue entry, no fallback work, and no task under
+  way;
+- nothing startable: something waits and the plan starts none of it. That is a
+  live queue entry no ready task answers for (blocked, parked, failed or
+  onboarding), a queued or fallback task the plan holds back, or a task under
+  way that waits: a review held by a target error, or by a stale branch for the
+  reading alone (settle returns it to its author the same tick,
+  `docs/design/review-gate.md`), or a task between two blocks. A fallback task
+  routed to a park block counts here while all accounts are spent. When an
+  account has room, the next tick can park it for the operator;
+- eligible accounts on break or spent: quota is the only remaining gate for
+  every waiting task, or the fleet has no work and all accounts are resting or
+  spent. The plan records each step that reaches the quota gate. The dispatcher
+  checks known reset and break times with the same seat selection it uses to
+  dispatch. The row gives the first known time when a waiting step can run, or
+  the first account recovery when no work waits. A spent window with an unknown
+  reset keeps its account walled in this estimate.
+
+A claim made outside foreman waits for no block of foreman's, so it does not
+count as work under way.
+
+The dispatcher remembers when the idleness began (`idleSince` in
+`DispatcherState`) and clears it on the first reading that is not idle.
+Once it has lasted `idleGraceMinutes` (default 10), the reading carries
+`FleetState.idle` and the attention view leads with one fleet-wide `idle` row.
+The web dashboard and Herdr Foreman pane take their first complete reading as
+a baseline. They announce a new idle row or a change in its reason. The row
+label identifies the reason. The detail can change as the clock or queue moves.
+The grace starts over when the dispatcher restarts. One-shot commands have no
+idle start time.

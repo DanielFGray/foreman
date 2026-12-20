@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { expand } from "./composite.ts";
 import { applyChange, applyDefinitionChange, type CompositeChange } from "./pipeline-edit.ts";
 import { type Composites, type Drawing, problemsOf, type SeatOffers } from "./pipeline.ts";
@@ -492,7 +492,13 @@ describe("the written drawing of a multi-entry instance", () => {
       { id: "entry-start", name: "start", target: "authors/entry-start" },
     ]);
     const into = drawing.wires.filter((wire) => wire.to === "authors");
-    expect(into.map((wire) => wire.entry)).toEqual([undefined, undefined, "entry-start"]);
+    // review's `returned` exit rejoins climb, the first entry, so it names none.
+    expect(into.map((wire) => wire.entry)).toEqual([
+      undefined,
+      undefined,
+      "entry-start",
+      undefined,
+    ]);
   });
 });
 

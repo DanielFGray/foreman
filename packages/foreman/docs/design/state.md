@@ -32,7 +32,7 @@ the pipelines file (`src/pipeline-file.ts`), the drafts file beside it
 Schemas and pure rules in `src/command-kinds.ts`) and the instructions files in
 `prompts/` beside them (`src/prompt.ts`) are the only durable things foreman
 holds, because nothing in the world records the operator's intention. The
-policy holds `paused`, `slots`, `fallback` (how many slots may take the top of
+policy holds `mode` (`running`, `draining` or `paused`), `slots`, `fallback` (how many slots may take the top of
 the task list while no queued task is ready and quota is spare), `queue` (the
 work queue: task and epic ids in the operator's order, the only grant of new
 work; the dispatcher drops an entry once its task or epic is done, canceled or
@@ -84,8 +84,9 @@ operator's copy in `prompts/`, which the next dispatch reads.
 **Durable state beyond the policy, pipelines, drafts, commands and instructions
 files and foreman's own records is a wall.** Foreman's own records are what it writes about its
 runs, in its database beside the task store: the runs, the charges (a rung
-charged with failing a task) and the parks (a task waiting for the operator),
-keyed by task id, so a tracker carries only task state; and the heavy runs
+charged with failing a task), the parks (a task waiting for the operator)
+and the fleet events (the feed of what each step did, written with its row and
+never changed, `docs/design/events.md`), keyed by task id, so a tracker carries only task state; and the heavy runs
 (`docs/heavy.md`), keyed by command with an optional task, because a heavy
 command run by hand belongs to no task and its time and peak memory are what
 the queue's estimates read. The runs ledger's commits and model names: docs/design/run-ledger.md. Needing any other state
@@ -106,8 +107,9 @@ registered is not read: its tasks are not queued, and its workers stand
 outside the roster, so foreman neither settles nor stops them. `project
 remove` refuses while work is under way unless `--stop` ends its foreman
 agents or `--drain` marks it. Removal clears only `checkout` and `removing`;
-the tracker, pipeline, schedules and tasks stay. `add` never guesses a
-tracker: `--tracker`, else a GitHub remote, else it refuses. A project's verify command is its own
+the tracker, forge, pipeline, schedules and tasks stay. `add` never guesses a
+tracker: `--tracker`, else a GitHub remote, else it refuses. A project's `forge` names
+a git remote, by name, that a landing pushes its target to (`landing.md`). A project's verify command is its own
 `scripts/verify`, and its preview command is its own `scripts/preview`:
 `foreman preview <task>` runs it in a task's worktree, in the hc terminal
 `preview-<task>`, which carries no fleet label, so the roster never reads it as

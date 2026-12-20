@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { expect, layer } from "@effect/vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
@@ -11,10 +11,7 @@ import { newRunFor } from "./run-record.ts";
 import { type RunEvent, stepOf, type StepRules } from "./run-step.ts";
 import { Tracker } from "./tracker.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
-import { scratchStore, spendsUnder } from "./scratch-store.ts";
-
-const store = scratchStore();
-afterAll(store.cleanup);
+import { ScratchStore, spendsUnder } from "./scratch-store.ts";
 
 // ProjectTracker reads the policy file; a path with no file is the default, every project on tasks.
 process.env["FOREMAN_POLICY"] = join(tmpdir(), "foreman-test-no-policy", "policy.json");
@@ -81,10 +78,10 @@ const fixed = (event: RunEvent) => (): RunEvent => event;
 const conflicted: ReadonlyArray<(id: string) => RunEvent> = [
   authorOn("cheap"),
   fixed({ _tag: "ExitNamed", exit: "done", commit: "c1", notes: Option.none() }),
-  fixed({ _tag: "HandedOff", tip: "c1" }),
+  fixed({ _tag: "HandedOff", role: "author", tip: "c1" }),
   reviewOn("dear", "c1"),
   fixed({ _tag: "ExitNamed", exit: "approved", commit: "c1", notes: Option.none() }),
-  fixed({ _tag: "HandedOff", tip: "c1" }),
+  fixed({ _tag: "HandedOff", role: "review", tip: "c1" }),
   fixed({ _tag: "Conflicted" }),
 ];
 
@@ -92,75 +89,81 @@ const conflicted: ReadonlyArray<(id: string) => RunEvent> = [
 const run = <A, E>(
   f: (records: Records["Service"], tracker: Tracker["Service"]) => Effect.Effect<A, E>,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* f(yield* Records, yield* Tracker);
-    }).pipe(
-      Effect.provide(
-        Records.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(store.layer, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
-          ),
-        ),
-      ),
-    ),
-  );
-
-describe("a task returned by a conflicted landing", () => {
-  test("is listed in the queue, in the same project", async () => {
-    const id = await run((_, tracker) =>
-      tracker.add({ project: "foreman", title: "returned", description: "", labels: [] }),
-    );
-    for (const eventOf of conflicted) {
-      const event = eventOf(id);
-      const stored = await run((records) => records.show(id));
-      const { row } = stepOf(stored, event, rules);
-      await run((records) => records.write({ id, project: "foreman" }, row));
-    }
-
-    const ready = await run((records) => records.ready(Option.some("foreman")));
-    const task = ready.find((item) => item.id === id);
-    expect(task?.status).toBe("open");
-    expect(task?.parked).toBeUndefined();
-
-    const { taskList } = queueFrom({
-      ready,
-      ladder,
-      projects: ["foreman"],
-      epics: [],
-      failed: new Set(),
-      chains: new Map(),
-      now: new Date(),
-    });
-    expect(taskList.map((item) => item.id)).toContain(id);
+  Effect.gen(function* () {
+    return yield* f(yield* Records, yield* Tracker);
   });
-});
 
-describe("the same, after the operator raised the floor", () => {
-  test("is listed in the queue", async () => {
-    const id = await run((_, tracker) =>
-      tracker.add({ project: "foreman", title: "floored", description: "", labels: [] }),
+const recordsLayer = Records.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ScratchStore.connected, Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
+  ),
+);
+
+layer(recordsLayer, { excludeTestServices: true })(
+  "a task returned by a conflicted landing",
+  (it) => {
+    it.effect("is listed in the queue, in the same project", () =>
+      Effect.gen(function* () {
+        const id = yield* run((_, tracker) =>
+          tracker.add({ project: "foreman", title: "returned", description: "", labels: [] }),
+        );
+        for (const eventOf of conflicted) {
+          const event = eventOf(id);
+          const stored = yield* run((records) => records.show(id));
+          const { row } = stepOf(stored, event, rules);
+          yield* run((records) => records.write({ id, project: "foreman" }, row));
+        }
+
+        const ready = yield* run((records) => records.ready(Option.some("foreman")));
+        const task = ready.find((item) => item.id === id);
+        expect(task?.status).toBe("open");
+        expect(task?.parked).toBeUndefined();
+
+        const { taskList } = queueFrom({
+          ready,
+          ladder,
+          projects: ["foreman"],
+          epics: [],
+          failed: new Set(),
+          chains: new Map(),
+          now: new Date(),
+        });
+        expect(taskList.map((item) => item.id)).toContain(id);
+      }),
     );
-    await run((records) => records.markFailure(id, "cheap"));
-    for (const eventOf of conflicted) {
-      const event = eventOf(id);
-      const stored = await run((records) => records.show(id));
-      const { row } = stepOf(stored, event, rules);
-      await run((records) => records.write({ id, project: "foreman" }, row));
-    }
+  },
+);
 
-    const ready = await run((records) => records.ready(Option.some("foreman")));
-    const task = ready.find((item) => item.id === id);
-    expect(task?.parked).toBeUndefined();
-    const { taskList } = queueFrom({
-      ready,
-      ladder,
-      projects: ["foreman"],
-      epics: [],
-      failed: new Set(),
-      chains: new Map(),
-      now: new Date(),
-    });
-    expect(taskList.map((item) => item.id)).toContain(id);
-  });
-});
+layer(recordsLayer, { excludeTestServices: true })(
+  "the same, after the operator raised the floor",
+  (it) => {
+    it.effect("is listed in the queue", () =>
+      Effect.gen(function* () {
+        const id = yield* run((_, tracker) =>
+          tracker.add({ project: "foreman", title: "floored", description: "", labels: [] }),
+        );
+        yield* run((records) => records.markFailure(id, "cheap"));
+        for (const eventOf of conflicted) {
+          const event = eventOf(id);
+          const stored = yield* run((records) => records.show(id));
+          const { row } = stepOf(stored, event, rules);
+          yield* run((records) => records.write({ id, project: "foreman" }, row));
+        }
+
+        const ready = yield* run((records) => records.ready(Option.some("foreman")));
+        const task = ready.find((item) => item.id === id);
+        expect(task?.parked).toBeUndefined();
+        const { taskList } = queueFrom({
+          ready,
+          ladder,
+          projects: ["foreman"],
+          epics: [],
+          failed: new Set(),
+          chains: new Map(),
+          now: new Date(),
+        });
+        expect(taskList.map((item) => item.id)).toContain(id);
+      }),
+    );
+  },
+);

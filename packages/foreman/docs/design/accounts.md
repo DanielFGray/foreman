@@ -1,8 +1,9 @@
 # Accounts: what a seat spends, and the allowance gate
 
 A seat (a ladder rung or a reviewer) spends an account. Foreman derives that
-account from the login its harness holds. Nobody types it. The quota gate, the
-usage walls and the quota view all key on the derived account.
+account from the login its harness holds. Nobody types it. The quota gate and
+quota view key on the derived account. A usage wall stops that account for a
+metered seat, or the unmetered workspace pool for a promotional seat.
 
 Code: `src/account.ts` (the model and the pure derivation), `src/logins.ts`
 (the `Logins` service that runs the status commands), and `usageSourceOf` in
@@ -27,23 +28,14 @@ asks it.
 An account is a vendor and a kind of login (`Account` in `src/account.ts`).
 Each vendor lists only the kinds it has, so an impossible pair does not decode:
 
-| Vendor           | Login kinds                 |
-| ---------------- | --------------------------- |
-| `anthropic`      | `subscription`, `key`       |
-| `openai`         | `subscription`, `key`       |
-| `opencode`       | `go`, `zen`                 |
-| `github-copilot` | `subscription`              |
-| `openrouter`     | `key`                       |
-| `zai`            | `coding-plan`, `key`        |
-| `cursor`         | `subscription`              |
-| `other`          | `key`, `oauth`, by provider |
+Vendor and login kinds: `Account` in `src/account.ts`.
 
 `other` holds a provider id that opencode connects and foreman has no name for.
 It refuses an id that is a named vendor, so one account has one spelling.
 
 The account's name is `<vendor> <login>`, such as `anthropic subscription` or
-`opencode go`. That name is the key of the quota reading, of `walledBy` and of
-the published quota view.
+`opencode go`. That name is the key of the quota reading and published quota
+view. Metered usage walls use the same account name.
 
 ## The route: who holds the login
 
@@ -54,6 +46,8 @@ the published quota view.
 | `claude`                        | the claude login                             |
 | `codex`                         | the codex login                              |
 | `cursor`                        | the cursor login                             |
+| `antigravity`, `claude-*`/`gpt-*` | the antigravity login (`google claude-gpt`) |
+| `antigravity`, any other model  | the antigravity login (`google gemini`)      |
 | `opencode`, `claude-agent/...`  | the claude login                             |
 | `opencode`, any other `p/...`   | opencode's connection for provider id `p`    |
 | `opencode`, no `provider/` part | none: no connection is named                 |
@@ -72,6 +66,7 @@ command is the program's own answer about which login it will use.
 | claude   | `claude auth status --json`         |
 | codex    | `codex login status`                |
 | cursor   | `cursor-agent status --format json` |
+| antigravity | `agy login --status` (exit code only) |
 | opencode | `opencode auth list --format json`  |
 
 - **Only the fields the derivation needs are decoded.** `claude auth status`
@@ -82,7 +77,10 @@ command is the program's own answer about which login it will use.
   string. A token is never printed, logged or stored.
 - **Each command has 30 seconds**, as a quota probe has. The tick waits for the
   logins before it reads the seats, so one command that never answers would
-  stop the fleet. A timeout reads as unread and transient.
+  stop the fleet. A timeout reads as unread and transient, unless the program
+  answered before: then the tick reads the login it last gave (`keepAnswered`).
+  The account's name keys its break and its walls, so a slow command must not
+  rename an account on break to its holder and read it as room.
 - **One reading per tick.** The reading is held until the tick that reads the
   quota expires it, so every seat and both observations of a tick share one
   answer, and a one-shot command reads once.
@@ -107,24 +105,19 @@ the tick's spread still group them.
 
 `permanent` is true when only the operator can fix the read: signed out, no
 status command, no connection for the provider. It is false when the next tick
-may read it: a timeout, or an answer in a new shape. As with a quota probe,
+may read it: a timeout, an answer in a new shape, or a program that cannot be
+started, which a CLI's own updater causes while it swaps its binary. As with a quota probe,
 only a transient failure is worth a log line.
 
 An unread login is not a spent account. The gate reads it as room, so a login
-foreman cannot read never stops the fleet.
+foreman cannot read never stops the fleet. A transient failure of a program
+that answered before is not unread: it keeps the last login (Reading a login).
 
 ## Account to probe
 
-The account chooses how its allowance is read (`usageSourceOf`):
-
-| Account                                                                 | Usage source                  |
-| ----------------------------------------------------------------------- | ----------------------------- |
-| `anthropic subscription`                                                | the claude probe              |
-| `openai subscription`                                                   | the codex probe               |
-| `opencode go`                                                           | the go probe                  |
-| `cursor subscription`                                                   | the cursor probe              |
-| any key, `opencode zen`, `github-copilot`, `openrouter`, `zai`, `other` | none: unreadable, permanent   |
-| an unread login                                                         | none, with the login's reason |
+The account, not the harness, chooses how its allowance is read
+(`usageSourceOf` in `src/quota.ts`). An account with no probe reads as
+unreadable for good, and an unread login as unreadable with the login's reason.
 
 So an opencode `claude-agent/opus` seat reads the claude probe, and the
 Anthropic subscription's break holds it like any claude seat.
@@ -141,17 +134,22 @@ the ordinary rung is chosen again once the account resets.
 
 - **Unreadable is not spent.** An account foreman could not read, or a login it
   could not read, is carried to the quota view with `unreadable` set and empty
-  `allowances`, so the operator
-  sees why the account is absent while the gate reads it as neither spent nor a
-  wall — treating silence as a wall would stop the fleet on foreman's own
-  network trouble, which is the opposite of what the gate is for. A read that
-  only the operator can fix — no usage source, a missing key, an expired token —
-  is `permanent`, and is never logged; only a transient failure is worth a line
-  (the same rule as for an unread login).
+  `allowances`, so the operator sees why the account is absent. The gate does
+  not treat silence as a spent allowance. It does keep a previously read break
+  active until that break's end, so a failed read cannot turn a known break into
+  room. When there is no active remembered break, unreadable means unknown room.
+  A read that only the operator can fix — no usage source, a missing key, an
+  expired token — is `permanent`, and is never logged; only a transient failure
+  is worth a line (the same rule as for an unread login).
 - **An account ahead of its clock is on break.** A window is over pace when
-  `usedPercent > max(elapsedPercent, 10)`, with the elapsed share counted from
-  the window's start: the first 10% of an allowance is free, and after that
-  pace applies from the start. Every window the provider reports counts
+  `usedPercent > max(elapsedPercent + marginPercent, freeSharePercent)`, with
+  the elapsed share counted from the window's start: the first
+  `freeSharePercent` of an allowance is free, and after that pace applies from
+  the start, with `marginPercent` points of slack. The defaults are 10 and 0.
+  Both are the `pacing` setting in the config file: `pacing.default` covers
+  every account, and `pacing.accounts` overrides either number for one account,
+  keyed by its name (`anthropic subscription`). The margin moves only the start
+  of a break: a break still ends when the clock catches the spend. Every window the provider reports counts
   (`five_hour` and `seven_day`), and the reading is the whole account, so the
   operator's own sessions count too. An account with an over-pace window is on
   break until the latest end over those windows, and a window's end is derived:
@@ -164,11 +162,11 @@ the ordinary rung is chosen again once the account resets.
   passes over a reviewer on break while another can read, because a review
   finishes work already paid for. A break is the account's own pace, not
   evidence about a model, so the task records nothing. A window whose length
-  neither its endpoint nor its provider's stated plan page gives has no pace,
-  and neither has an unreadable account: unknown room stays room. A usage wall
-  is still a wall. The break is
-  read once per tick with the allowances (`breakOf`, `pacedSeats` in
-  `src/quota.ts`; `Provider.onBreak`) and passed like `walled`. It is
+  neither its endpoint nor its provider's stated plan page gives has no pace.
+  An unreadable account has no break unless its last readable break is still
+  active; that break remains in force until its own end. The break is read once
+  per tick with the allowances (`breakOf`, `pacedSeats` in
+  `src/quota.ts`; `Provider.onBreak`; the pace comes from `Settings.paceOf`) and passed like `walled`. It is
   published on each account (`onBreak`), the quota column shows "on break
   until <time>" with the windows behind it, and `foreman queue` prints the
   line when the break holds the next author back.
@@ -179,10 +177,32 @@ the ordinary rung is chosen again once the account resets.
   is not asked again for two minutes, so a rate-limited endpoint is not hit on
   every tick; a login command past its limit reads as an unread login, the same
   way.
-- **Read once per tick and handed to both observations.** A tick observes twice
-  — before it acts and again before it fills — while an allowance moves on the
-  order of hours, so a probe per observation is a request every few seconds for
-  a number that cannot have changed between them.
+- **Claude reports its usage through agent status lines.** Each Claude launch
+  adds a status-line wrapper through that launch's settings. The wrapper records
+  `rate_limits.five_hour` and `rate_limits.seven_day` for the account, then
+  passes the same input to the operator's configured status-line command. A
+  session's record changes only when its figures change, so an idle session
+  cannot replace a newer reading. Serve uses the newest changed record and
+  drops windows after `resets_at`. If no agent reported figures within five
+  minutes, serve uses the Anthropic usage endpoint as a fallback. It keeps a
+  successful, non-spent fallback reading for five minutes and applies the
+  two-minute refusal hold.
+- **Serve owns Claude's endpoint fallback.** One-shot commands read serve's
+  published account while its lock is held and never probe Anthropic. Claude is
+  unreadable to a one-shot command when serve is absent or its published reading
+  is missing or stale. Other providers keep their direct one-shot probes when
+  serve is not running.
+- **One reading per tick.** A tick observes twice — before it acts and again
+  before it fills — and both observations use the same account reading. Serve
+  republishes the latest status-line data or cached endpoint fallback.
+- **google (antigravity) splits one login into two paced accounts.**
+  `agy usage --json` reports two separate quota groups ("Gemini Models" and
+  "Claude and GPT models"), each with a 5-hour (300 min) and weekly (10080 min)
+  `remaining_fraction` and an optional `reset_time` (omitted while unused at
+  100% remaining). Foreman routes Gemini models to `google gemini` and
+  third-party Claude/GPT models to `google claude-gpt`, sharing one cached
+  `agy usage --json` call across both accounts within a tick so spending one
+  group never blocks the other.
 - **openai is asked through `codex app-server`.** There is no endpoint to call:
   chatgpt.com refuses a plain request for a plan's remaining allowance, and the
   app server is the signed-in client that will answer. It reads EOF on stdin as
@@ -206,24 +226,26 @@ the ordinary rung is chosen again once the account resets.
   holds for every key account, `github-copilot`, `openrouter` and `zai`:
   foreman reads no allowance for them.
 - **A rung the allowance does not describe is marked `unmetered`.** A model on
-  promotional access draws on a pool the account's percentage does not measure,
-  so walling it on that percentage is the one false wall there is: work the
-  account can still pay for gets passed over, and the task waits for a reset
-  that was never going to matter. `rungsOn` leaves those rungs off the wall and
-  `accountsOf` stops asking about an account whose every seat is such a one,
-  which is a request saved per tick. Stated rather than derived, because only
-  the operator knows what a provider is currently sponsoring — and a wrong flag
-  is the safe error, since a metered rung left unmarked meets the wall itself. A
-  config field the schema does not name is dropped in silence, so the flag is
-  covered by a test that decodes a config and reads the rung back.
+  promotional access draws on a pool the account's percentage does not measure.
+  A usage wall on an unmetered seat stops every unmetered seat in that account's
+  workspace pool, while a metered rung such as OpenCode Go stays available. The
+  dispatcher can take that next rung in the same tick. A metered seat's wall
+  still stops its account. `rungsOn` leaves unmetered rungs out of account
+  allowance walls, and `accountsOf` stops asking about an account whose every
+  seat is such a one, which saves a request each tick. The flag is stated
+  rather than derived, because only the operator knows what a provider is
+  sponsoring. A wrong flag is the safe error: a metered rung left unmarked meets
+  its wall itself. A config field the schema does not name is dropped in
+  silence, so a test decodes the config and reads the rung back.
 - **Fallback starts only while quota is spare.** `quotaSpare` in `src/quota.ts`
   is true when at least one account the ladder draws on is neither spent nor
   on break. When it is false, fallback starts no task from the task list; the
   work queue still runs through each seat's own allowance gate.
-- **`foreman quota` and the published quota view are two callers of one
-  reading.** The view shows the accounts, which is what an operator can act
-  on; the command answers the same question without a running dispatcher.
-  The gate reads the same reading folded onto the tasks fill would have started.
+- **The quota command and view use the same account reading.** A one-shot
+  command reads serve's published account, as the view does. Without serve, it
+  probes providers other than Anthropic directly; Claude quota is unreadable
+  until serve publishes a status-line or fallback reading. The dispatcher folds
+  its own live reading onto the work its fill would have started.
 
 ## What each output shows
 

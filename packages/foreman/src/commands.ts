@@ -1,3 +1,4 @@
+import { protectedHoldOf } from "./protected-hold.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   Clock,
@@ -16,6 +17,7 @@ import {
   performClose,
   performComplete,
   performDescend,
+  performProtectionDecision,
   performFocus,
   performIntervene,
   performKill,
@@ -32,12 +34,12 @@ import {
   Dispatcher,
   type FleetState,
   freeSlots,
+  noFreeSlot,
   notAuthored,
   waitStepOf,
 } from "./dispatcher/index.ts";
 import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
 import { callerRun, fencedOut, refuseFenced } from "./fenced-write.ts";
-import { roundsOf } from "./lap.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import {
@@ -58,7 +60,7 @@ import { Tracker } from "./tracker.ts";
 import { prose, type RunRecord } from "tasks";
 import { Refused } from "./errors.ts";
 import { taskShow } from "./store-commands.ts";
-import { QUEUE } from "./pipeline.ts";
+import { exitsOf, QUEUE } from "./pipeline.ts";
 import { storeSignals } from "./signals.ts";
 
 /**
@@ -212,6 +214,15 @@ export const taskIntervene = (input: {
     performIntervene(dispatcher, row, input.how, Option.getOrUndefined(input.rung)),
   );
 
+export const taskProtectionDecision = (input: {
+  readonly id: string;
+  readonly decision: "approve" | "return";
+  readonly hold: string;
+}) =>
+  runAction(input.decision, input.id, (dispatcher, row) =>
+    performProtectionDecision(dispatcher, row, input.decision, input.hold),
+  );
+
 /** Take back the last recorded failure, moving the task one rung down. */
 export const taskDescend = (input: { readonly id: string }) =>
   runAction("descend", input.id, performDescend);
@@ -298,6 +309,23 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return keyOnly(taskTakeOver);
     case "focus":
       return keyOnly(taskFocus);
+    case "approve":
+    case "return":
+      return finish(
+        Command.make(
+          commandName(action),
+          {
+            id,
+            hold: Flag.String("hold").pipe(
+              Flag.withDescription("The identifier in the attention row"),
+            ),
+          },
+          (args) =>
+            taskProtectionDecision({ ...args, decision: action }).pipe(
+              Effect.andThen(printDone(action, args.id)),
+            ),
+        ),
+      );
     case "descend":
       return keyOnly(taskDescend);
     case "unassign":
@@ -352,7 +380,11 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
  * operator to `foreman queue -p`, which lists the task.
  */
 export const notQueued = (id: string, state: Pick<FleetState, "projects" | "yours">): string => {
-  if (state.yours.some((parked) => parked.id === id))
+  const parked = state.yours.find((task) => task.id === id);
+  if (protectedHoldOf(parked?.parked) !== undefined) {
+    return `${id} has protected changes waiting for a decision. See foreman status.`;
+  }
+  if (parked !== undefined)
     return `${id} is parked for you: write the decision into the task, then foreman descend ${id}`;
   const taking = state.projects
     .filter((project) => !project.removing)
@@ -360,16 +392,6 @@ export const notQueued = (id: string, state: Pick<FleetState, "projects" | "your
   return `${id} is not in the queue, which holds ready tasks of the registered projects (${
     taking.length > 0 ? taking.join(", ") : "none"
   }). If it is ready and its project is not listed, register its checkout with foreman project add.`;
-};
-
-/**
- * Why a dispatch found no slot. A hand dispatch counts against the same
- * limit as the tick, so the operator's `slots` bounds every agent foreman
- * starts, not only the ones it starts by itself.
- */
-export const noFreeSlot = (state: Pick<FleetState, "workers" | "policy">): string => {
-  const busy = state.policy.slots - freeSlots(state);
-  return `no free slot: ${busy} agent${busy === 1 ? " is" : "s are"} busy and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
 };
 
 /** Refuses a caller that runs inside a fleet worker's terminal. */
@@ -579,36 +601,44 @@ const say = Command.make("say", { id, role: sayRole, text }, (args) =>
   ),
 );
 
-/**
- * One correction round to the author, counted on the author's run.
- *
- * A review allows `MAX_ROUNDS`: an author that cannot act on clear mechanical
- * findings by then is telling the reviewer its rung is too low, and only a
- * returned task records that. So a further round is refused here rather than
- * asked of the reviewer in prose.
- */
-const MAX_ROUNDS = 2;
-
 const correct = Command.make("correct", { id, text }, (args) =>
   Effect.gen(function* () {
-    const records = yield* Records;
-    if (roundsOf(yield* records.show(args.id)) >= MAX_ROUNDS) {
+    const sent = yield* (yield* Dispatcher).correct(args.id, yield* prose(args.text));
+    if (sent._tag === "NoReview") {
+      return yield* new Refused({ detail: `${args.id} has no open review to send a round from` });
+    }
+    if (sent._tag === "Limit") {
       return yield* new Refused({
-        detail: `${args.id} already had ${MAX_ROUNDS} correction rounds; return the task with foreman exit ${args.id} returned instead`,
+        detail: `${args.id} already had ${sent.max} correction rounds; return the task with foreman exit ${args.id} returned instead`,
       });
     }
-    yield* (yield* Fleet).say(yield* workerOf(args.id), "author", yield* prose(args.text));
-    yield* records.countRound(args.id);
-    yield* Console.log(`${args.id}: round sent; run foreman wait ${args.id} --role author`);
+    if (sent._tag === "Full") {
+      return yield* new Refused({
+        detail: `no free slot for a correction round, and the reviewer holds no slot to give; return the task with foreman exit ${args.id} returned and include the findings in the exit notes`,
+      });
+    }
+    if (sent._tag === "RoundOpen") {
+      return yield* new Refused({
+        detail: `${args.id} has a correction round still open; foreman wait ${args.id} --role author first`,
+      });
+    }
+    if (sent._tag === "NoAuthor") {
+      return yield* new Refused({ detail: `${args.id} has no author to send a round to` });
+    }
+    yield* Console.log(
+      `${args.id}: round sent${sent.fresh ? " to a fresh session" : ""}; run foreman wait ${args.id} --role author`,
+    );
   }),
 ).pipe(
   Command.withDescription(
-    "Send the author one round of mechanical findings, and count it; two rounds at most",
+    "Start an author run for mechanical findings; with no free slot it takes the reviewer's slot. Two rounds at most",
   ),
 );
 
 const exitName = Argument.String("exit").pipe(
-  Argument.withDescription("The exit to name, one the block of the task's open run declares"),
+  Argument.withDescription(
+    "The exit to name: one the block of the task's open run declares, or blocked-<reason> (decision, prerequisite, stale-brief, environment)",
+  ),
 );
 
 const exitNotes = Argument.String("notes").pipe(
@@ -644,13 +674,23 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
         detail: `${named.block} declares no exit ${args.name}; its exits are ${named.declared.join(", ")}`,
       });
     }
+    if (named._tag === "NoBlocker") {
+      return yield* new Refused({
+        detail: `no open task blocks ${args.id}, so ${args.name} would leave it ready at once. ${named.reason === "decision" ? `File the question first (foreman add "<question>" -p ${named.project} -l question), then run foreman blocks <question id> ${args.id}` : `Run foreman blocks <prerequisite id> ${args.id} first`}`,
+      });
+    }
+    if (named._tag === "Conflicts") {
+      return yield* new Refused({
+        detail: `${args.id}'s branch no longer merges into its target: merging conflicts in ${named.paths.join(", ")}. Merge the target in, resolve those paths and commit before you name ${args.name}`,
+      });
+    }
     yield* Console.log(
       `${args.id}: ${args.name} at ${named.block}${named.commit ? ` on ${named.commit}` : ""}`,
     );
   }),
 ).pipe(
   Command.withDescription(
-    "End your run by naming one of the exits your block declares; a second exit in the same run replaces the first",
+    "End your run by naming one of the exits your block declares, or a blocked-<reason>; a second exit in the same run replaces the first",
   ),
 );
 
@@ -878,9 +918,7 @@ const watchLine = (
   const running = history.findLast((run) => Option.isNone(run.closedAt));
   const exitId = last === undefined ? Option.none() : last.ending;
   const exit = Option.isSome(exitId)
-    ? drawing?.nodes
-        .flatMap((candidate) => ("exits" in candidate ? candidate.exits : []))
-        .find((candidate) => candidate.id === exitId.value)
+    ? drawing?.nodes.flatMap(exitsOf).find((candidate) => candidate.id === exitId.value)
     : undefined;
   return {
     task: task.id,
@@ -970,6 +1008,29 @@ const watch = Command.make("watch", { id, json, interval }, (args) =>
   ),
 );
 
+const submit = Command.make(
+  "submit",
+  {
+    branch: Argument.String("branch"),
+    task: Flag.String("task").pipe(Flag.withDescription("Use an existing task"), Flag.optional),
+    review: Flag.Boolean("review").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Send the patch through review before landing"),
+    ),
+  },
+  (args) =>
+    Effect.gen(function* () {
+      const dispatcher = yield* Dispatcher;
+      const id = yield* dispatcher.submit(
+        process.cwd(),
+        args.branch,
+        Option.getOrUndefined(args.task),
+        args.review ? "review" : "land",
+      );
+      yield* Console.log(id);
+    }),
+).pipe(Command.withDescription("Submit a local branch for landing, with optional review"));
+
 /**
  * Every one-shot command, each given the services it reads. Provided per
  * command rather than around the whole program, so `foreman --skill` and the
@@ -983,6 +1044,7 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(wall, services),
   Command.provide(usage, services),
   Command.provide(dispatch, services),
+  Command.provide(submit, services),
   Command.provide(add, services),
   Command.provide(prompt, services),
   Command.provide(wait, services),

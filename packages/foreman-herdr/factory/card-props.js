@@ -10,7 +10,8 @@ import { ageText } from "./menu.js";
 // project's terminals (`handsOf`); `isLit(...ids)` is the floor filter, null
 // when none applies; `badges` maps a terminal to its RAM badge; `glance(terminal)`
 // is the screen text a hover shows; `menu` is the open start menu's agents when
-// this card's "+" is open, else null; `themed` counts theme changes.
+// this card's "+" is open, else null; `themed` counts theme changes; `tabs`
+// is the expanded card's tabs (`card-tabs-view.js`), null on any other card.
 export const cardPropsOf = ({
   box,
   data,
@@ -24,7 +25,10 @@ export const cardPropsOf = ({
   now,
   menu,
   zoom,
+  width = null,
   themed,
+  mode = "overview",
+  tabs = null,
 }) => {
   const lit = isLit ?? (() => true);
   const terminals = chips.map((chip) => chip.terminal);
@@ -32,9 +36,12 @@ export const cardPropsOf = ({
     project: box.project,
     directory: box.directory,
     data,
+    mode,
+    tabs,
     chips,
     spaceIds,
     zoom,
+    width,
     themed,
     menu,
     mark,

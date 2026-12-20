@@ -1,7 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Option, Schema as S } from "effect";
 import type { Run } from "tasks";
-import { authorDone, authorRun, charged, checkRun, reviewRun, stoppedRun } from "./task-fixture.ts";
+import {
+  approvalOf,
+  authorDone,
+  authorRun,
+  charged,
+  checkRun,
+  landRun,
+  reviewRun,
+  stoppedRun,
+} from "./task-fixture.ts";
 import { expand } from "./composite.ts";
 import { type CommandKinds, kindsOf, CommandKindsFile } from "./command-kinds.ts";
 import {
@@ -22,6 +31,10 @@ import {
   routeWorkspace,
   targetsOf,
   EMPTY_PIPELINE,
+  LANDED_EXIT,
+  looseEnds,
+  handsOn,
+  returnsToAuthor,
   toMermaid,
   warningsOf,
 } from "./pipeline.ts";
@@ -1089,6 +1102,7 @@ describe("exits", () => {
             { id: "approved", name: "approved", to: "queue" },
             { id: "Bad_Name", name: "Bad_Name", to: "land-gate" },
             { id: "stopped", name: "stopped", to: "land-gate" },
+            { id: "blocked-decision", name: "blocked-decision", to: "land-gate" },
             { id: "loose", name: "loose", to: "nowhere" },
           ]),
         ),
@@ -1102,6 +1116,7 @@ describe("exits", () => {
       "review: the exit Bad_Name is not lower-case words and hyphens",
       'review: the exit Bad_Name has the id "Bad_Name", not lower-case letters and hyphens',
       "review: stopped is how a run stops with no exit, not an exit",
+      "review: blocked-decision is a blocked ending every agent has, not a drawn exit",
     ]);
   });
 
@@ -1404,5 +1419,183 @@ describe("a command block's command", () => {
         COMMAND_KINDS,
       ),
     ).toEqual({ _tag: "Stopped", problems: expanded.problems });
+  });
+});
+
+describe("a route that goes on past its land", () => {
+  // The worktree example, with its land going on to a check of the landed
+  // commit, and a done that ends the route once the check passes.
+  const past: Pipeline = {
+    nodes: [
+      ...EXAMPLE_PIPELINES.worktree.nodes.map((node): PipelineNode =>
+        node.kind === "land" ? { ...node, exits: [{ ...LANDED_EXIT, to: "smoke" }] } : node,
+      ),
+      {
+        kind: "command",
+        id: "smoke",
+        of: "check",
+        set: { command: "./scripts/smoke" },
+        exits: [
+          { id: "passed", name: "passed", to: "finished" },
+          { id: "failed", name: "failed", to: "held" },
+        ],
+      },
+      { kind: "done", id: "finished" },
+      { kind: "park", id: "held" },
+    ],
+  };
+  const swapped = (...nodes: ReadonlyArray<PipelineNode>): Pipeline => ({
+    nodes: [
+      ...past.nodes.map((node) => nodes.find((other) => other.id === node.id) ?? node),
+      ...nodes.filter((node) => !past.nodes.some((other) => other.id === node.id)),
+    ],
+  });
+  const placed = (runs: ReadonlyArray<Run>, tip: string | undefined, pipeline = past) => {
+    const placement = place(
+      pipeline,
+      factsOf(
+        {
+          status: "in_progress",
+          priority: 1,
+          parent: Option.none(),
+          labels: [],
+          runs: [authorDone("cheap", "c1"), approvalOf("sharp", "c1"), ...runs],
+          charges: [],
+          tip,
+        },
+        pipeline,
+      ),
+    );
+    return placement._tag === "At"
+      ? `${placement.node.id} ${placement.state} ${placement.ahead}`
+      : placement._tag;
+  };
+
+  test("is valid: the blocks after a land need no gate", () => {
+    expect(problemsOf(past, OFFERS, COMMAND_KINDS)).toEqual([]);
+  });
+
+  test("a land with no exits ends the route, with no loose end", () => {
+    const land = EXAMPLE_PIPELINES.worktree.nodes.find((node) => node.id === "land")!;
+    expect(looseEnds(land)).toEqual([]);
+    expect(looseEnds({ ...land, kind: "land", exits: [LANDED_EXIT] } as PipelineNode)).toEqual([
+      "exit landed",
+    ]);
+  });
+
+  test("the approved task waits at the land, with the blocks after it counted ahead", () => {
+    expect(placed([], "c1")).toBe("land waiting 2");
+  });
+
+  test("the landing places the task at the block after the land, bound to the landed commit", () => {
+    expect(placed([landRun("land", "m1")], "m1")).toBe("smoke waiting 1");
+    expect(placed([landRun("land", "m1"), checkRun("smoke", "m1", "passed")], "m1")).toBe(
+      "finished waiting 0",
+    );
+    expect(placed([landRun("land", "m1"), checkRun("smoke", "m1", "failed")], "m1")).toBe("Parked");
+  });
+
+  test("a loose landed exit leaves the landed task idle at the land", () => {
+    const loose = swapped({
+      ...(past.nodes.find((node) => node.id === "land") as PipelineNode & { kind: "land" }),
+      exits: [LANDED_EXIT],
+    });
+    expect(problemsOf(loose, OFFERS, COMMAND_KINDS)).toEqual([]);
+    expect(placed([landRun("land", "m1")], "m1", loose)).toBe("Idle");
+  });
+
+  test("refuses a land exit other than landed", () => {
+    const renamed = swapped({
+      ...(past.nodes.find((node) => node.id === "land") as PipelineNode & { kind: "land" }),
+      exits: [{ id: "landed", name: "shipped", to: "smoke" }],
+    });
+    expect(problemsOf(renamed, OFFERS, COMMAND_KINDS)).toContain(
+      "land: a land declares no exit, or only landed, with no charge or claim",
+    );
+  });
+
+  test("refuses work after a land, and a way back to the queue", () => {
+    const backToQueue = swapped({
+      kind: "command",
+      id: "smoke",
+      of: "check",
+      set: { command: "./scripts/smoke" },
+      exits: [
+        { id: "passed", name: "passed", to: "finished" },
+        { id: "failed", name: "failed", to: QUEUE },
+      ],
+    });
+    expect(problemsOf(backToQueue, OFFERS, COMMAND_KINDS)).toContain(
+      "smoke returns to the queue after land: a landed task cannot go back",
+    );
+    const authorAfter = swapped({
+      kind: "command",
+      id: "smoke",
+      of: "check",
+      set: { command: "./scripts/smoke" },
+      exits: [
+        { id: "passed", name: "passed", to: "finished" },
+        { id: "failed", name: "failed", to: "climb" },
+      ],
+    });
+    expect(problemsOf(authorAfter, OFFERS, COMMAND_KINDS)).toContain(
+      "a route from land reaches author: the work has already landed",
+    );
+  });
+
+  test("a branch still reaches a done only through a land", () => {
+    const skipsLand = swapped({ kind: "gate", id: "land-gate", step: "land", next: "finished" });
+    expect(problemsOf(skipsLand, OFFERS, COMMAND_KINDS)).toContain(
+      "a route from branch ends at finished: work on this branch never lands",
+    );
+  });
+});
+
+describe("handsOn", () => {
+  const checkout = EXAMPLE_PIPELINES.checkout;
+  const exitOf = (pipeline: Pipeline, block: string, id: string): Exit => {
+    const node = pipeline.nodes.find((candidate) => candidate.id === block);
+    const exit = node?.kind === "agent" ? node.exits.find((one) => one.id === id) : undefined;
+    if (exit === undefined) throw new Error(`no exit ${id} at ${block}`);
+    return exit;
+  };
+
+  test("an author's done reaches a review, through its gate", () => {
+    expect(handsOn(checkout, exitOf(checkout, "author", "done"))).toBe(true);
+  });
+
+  test("a return to the queue hands nothing on", () => {
+    expect(handsOn(checkout, { id: "back", name: "back", to: QUEUE })).toBe(false);
+  });
+
+  test("a park behind a router hands nothing on, and a route past an author stops there", () => {
+    const pipeline: Pipeline = {
+      nodes: [
+        ...checkout.nodes,
+        { kind: "router", id: "triage", routes: [{ when: "failed", to: "climb" }], else: "hold" },
+        { kind: "park", id: "hold" },
+      ],
+    };
+    expect(handsOn(pipeline, { id: "stuck", name: "stuck", to: "triage" })).toBe(false);
+  });
+});
+
+describe("returnsToAuthor", () => {
+  const worktree = EXAMPLE_PIPELINES.worktree;
+
+  test("an exit wired to an author through a gate returns, whatever it charges", () => {
+    expect(returnsToAuthor(worktree, { id: "back", name: "back", to: "climb" })).toBe(true);
+  });
+
+  test("a charge on the author or a return to the queue needs no drawing", () => {
+    expect(returnsToAuthor(undefined, { id: "no", name: "no", to: "x", fails: "author" })).toBe(
+      true,
+    );
+    expect(returnsToAuthor(undefined, { id: "back", name: "back", to: QUEUE })).toBe(true);
+  });
+
+  test("an exit that goes on to a review or a land does not return", () => {
+    expect(returnsToAuthor(worktree, { id: "on", name: "on", to: "review-gate" })).toBe(false);
+    expect(returnsToAuthor(worktree, { id: "ok", name: "ok", to: "land-gate" })).toBe(false);
   });
 });

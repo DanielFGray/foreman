@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,7 +12,7 @@ describe("ui-contract browser bundle", () => {
     const outdir = mkdtempSync(join(tmpdir(), "ui-contract-"));
     try {
       const result = await Bun.build({
-        entrypoints: [join(import.meta.dir, "ui-contract.ts")],
+        entrypoints: [join(import.meta.dirname, "ui-contract.ts")],
         target: "browser",
         outdir,
       });

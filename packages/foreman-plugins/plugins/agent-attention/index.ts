@@ -6,10 +6,8 @@
  * lists them beside foreman's alerts.
  *
  * It lives in the plugin host, which runs once per machine, so one process
- * notifies once however many canvases are open, and notifies with no canvas
- * open. The canvas draws the marks on cards and lots, hides settled cards and
- * binds the J key itself (`src/attention.gd`). Desktop alerts follow the live
- * options in `options.json`.
+ * notifies once however many clients are connected, and notifies with none.
+ * Desktop alerts follow the live options in `options.json`.
  */
 import { Effect, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";

@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, layer, test } from "@effect/vitest";
 import { Effect, Schema as S } from "effect";
 import { HEAVY } from "foreman-herdr/heavy-fixture";
 import { recentHeavyRuns, recordHeavyRun } from "./heavy-records.ts";
 import { HeavyView } from "./heavy-view.ts";
 import { Policy } from "./policy.ts";
-import { scratchStore } from "./scratch-store.ts";
+import { ScratchStore } from "./scratch-store.ts";
 import {
   heavyRow,
   cpusForSlot,
@@ -185,6 +185,7 @@ describe("heavyRow", () => {
       argv: ["bun", "run", "test"],
       label: null,
       tree: null,
+      prefix: "",
     });
     expect(row).toEqual({
       startedAt: "2026-12-08T10:00:00.000Z",
@@ -199,6 +200,7 @@ describe("heavyRow", () => {
       command: "bun run test",
       label: null,
       tree: null,
+      prefix: "",
       reused: false,
     });
   });
@@ -217,6 +219,7 @@ const run = (over: Partial<HeavyRunRow>): HeavyRunRow => ({
   command: "scripts/verify",
   label: null,
   tree: null,
+  prefix: null,
   reused: false,
   ...over,
 });
@@ -300,23 +303,16 @@ describe("the floor's view", () => {
   });
 });
 
-describe("heavy_runs", () => {
-  test("a recorded run reads back, and only the newest of a command are read", async () => {
-    const scratch = scratchStore();
-    try {
+layer(ScratchStore.connected, { excludeTestServices: true })("heavy_runs", (it) => {
+  it.effect("a recorded run reads back, and only the newest of a command are read", () =>
+    Effect.gen(function* () {
       const rows = Array.from({ length: 3 }, (_, i) =>
         run({ endedAt: `2026-12-08T10:0${i}:00.000Z`, wallMinutes: i + 1, peakBytes: 100 * i }),
       );
-      const read = await Effect.runPromise(
-        Effect.gen(function* () {
-          for (const row of rows) yield* recordHeavyRun(row);
-          return yield* recentHeavyRuns(2);
-        }).pipe(Effect.provide(scratch.layer)),
-      );
+      for (const row of rows) yield* recordHeavyRun(row);
+      const read = yield* recentHeavyRuns(2);
       expect(read.map((row) => row.wallMinutes)).toEqual([3, 2]);
       expect(read[0]).toEqual(rows[2]!);
-    } finally {
-      scratch.cleanup();
-    }
-  });
+    }),
+  );
 });

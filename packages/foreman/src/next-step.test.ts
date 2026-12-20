@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
 import type { Run } from "tasks";
@@ -154,13 +154,6 @@ const PHASES: ReadonlyArray<{
   {
     phase: "ReviewWaiting",
     after: "the author's run closed handed off",
-    task: task("in_progress", {}, [authorDone("cheap", "c1")]),
-    step: "review",
-    at: "review waiting via review-gate",
-  },
-  {
-    phase: "ReviewExpired",
-    after: "the author's pane stopped",
     task: task("in_progress", {}, [authorDone("cheap", "c1")]),
     step: "review",
     at: "review waiting via review-gate",

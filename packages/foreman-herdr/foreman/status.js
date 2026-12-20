@@ -16,8 +16,8 @@ const WAITING = {
   github: "waits for a merge on GitHub",
 };
 
-// What the dispatcher is doing, as the file names it: running, paused or
-// failed (its host is starting it again). A file
+// What the dispatcher is doing, as the file names it: running, draining, paused
+// or failed (its host is starting it again). A file
 // a one-shot `foreman status` wrote names no dispatcher, and a reading older
 // than STALE_MS is stale. `age` is in milliseconds, or null with no reading.
 export const dispatcherState = (published, now) => {

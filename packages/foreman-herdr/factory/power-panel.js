@@ -46,10 +46,6 @@ export const meterView = (t, meter) =>
     )
     .when(meter.load !== null, (el) => el.child(div().ml(4).text_color(t.muted).child(meter.load)));
 
-/**
- * The power tab. `panel` is `panelOf`, `power` the reading, `state` is
- * `{ level, armed }` and `on` has `level(index, cx)` and `end(leftover, cx)`.
- */
 export const powerPanel = (t, panel, power, state, on) => {
   const levels = power.history.map((one) => levelName(one.stepMs));
   return v_flex()
@@ -64,7 +60,7 @@ export const powerPanel = (t, panel, power, state, on) => {
             on.level(levels.indexOf(name), cx),
           ),
         )
-        .child(graph(t, power, state.level)),
+        .child(graph(t, power, state.level, state.width ?? GRAPH_W)),
     )
     .child(
       panel.leftovers.length === 0 && panel.hidden === 0
@@ -189,7 +185,7 @@ const leftoverRow = (t, one, armed, on) => {
 
 // Used memory (accent, scaled to the machine's RAM) and the `some` pressure
 // (red, scaled to 100%) over one history level.
-const graph = (t, power, level) => {
+const graph = (t, power, level, width) => {
   const points = power.history[level]?.points ?? [];
   const lines = [
     [points.map((p) => p.used), power.machine.total, t.accent],
@@ -197,13 +193,13 @@ const graph = (t, power, level) => {
   ];
   return div()
     .relative()
-    .w(GRAPH_W)
+    .w(width)
     .h(GRAPH_H)
     .border_b(1)
     .border_color(t.border)
     .children(
       lines.map(([series, max, colour]) =>
-        strokeOf(seriesPoints(series, GRAPH_W, GRAPH_H, max), 1.5, colour),
+        strokeOf(seriesPoints(series, width, GRAPH_H, max), 1.5, colour),
       ),
     );
 };

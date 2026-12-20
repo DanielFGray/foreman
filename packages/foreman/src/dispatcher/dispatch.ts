@@ -11,7 +11,7 @@ import { pacedSeats, walledSeats } from "../quota.ts";
 import { Repository } from "../repository.ts";
 import { type Seats } from "../reviewers.ts";
 import { Tracker } from "../tracker.ts";
-import { instrumentRun, openRunStarted, runFor, spawnAs } from "./agents.ts";
+import { freshSession, instrumentRun, openRunStarted, runFor, spawnAs } from "./agents.ts";
 import type { Dispatchable } from "./dispatch-plan.ts";
 import { DispatcherState, makeFailures } from "./state.ts";
 import { type Authored, breakEndFor, noAuthorBlock, noSeat, type Park } from "./model.ts";
@@ -68,6 +68,7 @@ export const makeDispatch = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       yield* Effect.forEach(current.parks, park, { discard: true });
+      yield* Effect.forEach(current.unblocks, unblock, { discard: true });
       // A task whose dispatch has failed twice is held out of the plan.
       // Its failure is a fact about the world, so a third attempt would
       // repeat the second; the operator clears the cause and retries.
@@ -109,6 +110,19 @@ export const makeDispatch = Effect.gen(function* () {
       yield* tracker.log(task.id, `foreman: ${task.id} is yours now: ${why}`);
       yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${why}`);
     }).pipe(Effect.catch((error) => Effect.logWarning(`parking ${task.id} failed: ${error}`)));
+
+  /**
+   * Clears the park of a blocked run whose blocker closed (`unblockedOf` in
+   * `run-step.ts`), so the next reading queues the task.
+   */
+  const unblock = ({ task, park: parked }: { readonly task: Item; readonly park: string }) =>
+    Effect.gen(function* () {
+      yield* record(task, { _tag: "Unblocked", park: parked }, undefined);
+      yield* tracker.log(
+        task.id,
+        `foreman: the task that blocked ${task.id} closed, so its park is cleared and it is queued again.`,
+      );
+    }).pipe(Effect.catch((error) => Effect.logWarning(`unblocking ${task.id} failed: ${error}`)));
 
   /**
    * The seat `block` runs this task on now, or why none can.
@@ -231,9 +245,10 @@ export const makeDispatch = Effect.gen(function* () {
     // A task on the operator's branch has no branch to diff against, so its
     // author run records where the checkout stood when it started.
     const base = workspace === "none" ? yield* repository.head(project.directory) : undefined;
+    const session = freshSession(rung);
     yield* record(
       task,
-      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base) },
+      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base, session) },
       undefined,
     );
     const run = yield* openRunStarted(records, task.id, "author");
@@ -242,7 +257,7 @@ export const makeDispatch = Effect.gen(function* () {
       rung,
       "author",
       seats.ladder,
-      fleet.spawn(worker, spawnAs(rung, prompt, "author", run)).pipe(
+      fleet.spawn(worker, spawnAs(rung, prompt, "author", { run, session })).pipe(
         // The agent never started, so the claim would strand the task until
         // the stale sweep noticed, and its run never happened. Hand both back
         // immediately instead.
@@ -316,7 +331,7 @@ export const makeDispatch = Effect.gen(function* () {
       "review",
       seats.ladder,
       fleet
-        .spawn(worker, spawnAs(rung, prompt, "review", run))
+        .spawn(worker, spawnAs(rung, prompt, "review", { run }))
         .pipe(Effect.tapError(() => records.abandon(task, "review"))),
     );
     yield* tracker.log(task.id, agentLog("review", rung, agent));
@@ -373,9 +388,10 @@ export const makeDispatch = Effect.gen(function* () {
     const base =
       (yield* routeOf(task)) === "none" ? yield* repository.head(project.directory) : undefined;
 
+    const session = freshSession(rung);
     yield* record(
       task,
-      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base) },
+      { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base, session) },
       undefined,
     );
     const run = yield* openRunStarted(records, task.id, "author");
@@ -385,7 +401,7 @@ export const makeDispatch = Effect.gen(function* () {
       "author",
       seats.ladder,
       fleet
-        .spawn(worker, spawnAs(rung, prompt, "author", run))
+        .spawn(worker, spawnAs(rung, prompt, "author", { run, session }))
         .pipe(Effect.tapError(() => records.abandon(task, "author"))),
     );
     yield* tracker.log(task.id, agentLog("author", rung, agent));

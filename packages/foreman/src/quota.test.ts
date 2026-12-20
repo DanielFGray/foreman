@@ -1,21 +1,22 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { type Spends, spendsAccount } from "./account.ts";
-import { Duration, Effect, Exit, Fiber, Ref } from "effect";
+import { Clock, Duration, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import {
+  antigravityUsageFrom,
   boundedBy,
   claudeUsageFrom,
   exhausted,
   freeAt,
   breakOf,
+  activeBreak,
   goUsageFrom,
   pacedSeats,
-  PACE_FLOOR_PERCENT,
+  DEFAULT_PACE,
   windowBreak,
-  heldWhileSpent,
   QuotaError,
-  backedOffAfterFailure,
-  type Spent,
+  cachedFor,
+  makeUsageCache,
   type Allowance,
   type Usage,
   windowName,
@@ -66,6 +67,17 @@ describe("exhausted", () => {
 });
 
 describe("freeAt", () => {
+  test("cannot give a reset while a spent window has no reset time", () => {
+    expect(
+      freeAt(
+        usage([
+          { window: "weekly", usedPercent: 100, resetsAt: new Date("2026-12-16T00:00:00Z") },
+          { window: "monthly", usedPercent: 100, resetsAt: undefined },
+        ]),
+      ),
+    ).toBeUndefined();
+  });
+
   test("waits out the last window to reset, not the first", () => {
     // Room returns only when every spent window has reset. Reporting the
     // earliest would promise a fleet that is still stopped.
@@ -112,94 +124,32 @@ describe("windowName", () => {
 });
 
 describe("boundedBy", () => {
-  test("a probe that never answers fails as unreadable once its time is up", async () => {
-    const exit = await Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(
-        boundedBy(
-          Duration.seconds(30),
-          () => Effect.never,
-        )(spendsAccount({ vendor: "openai", login: "subscription" })),
-      );
-      yield* TestClock.adjust(Duration.seconds(30));
-      return yield* Fiber.await(fiber);
-    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
-    expect(exit).toEqual(
-      Exit.fail(
-        new QuotaError({
-          account: "openai subscription",
-          detail: "no answer in 30s",
-          permanent: false,
-        }),
-      ),
-    );
-  });
-});
-
-describe("heldWhileSpent", () => {
-  const probeCounting = (readings: ReadonlyArray<Usage>) => {
-    let calls = 0;
-    const probe = () =>
-      Effect.sync(() => {
-        const reading = readings[Math.min(calls, readings.length - 1)];
-        calls += 1;
-        return reading as Usage;
-      });
-    return { probe, calls: () => calls };
-  };
-
-  const spent = (resetsAt: Date) =>
-    usage([
-      { window: "rolling", usedPercent: 0, resetsAt: at("2026-08-20T17:30:00Z") },
-      { window: "monthly", usedPercent: 100, resetsAt },
-    ]);
-
-  const healthy = usage([
-    { window: "monthly", usedPercent: 29, resetsAt: at("2036-01-01T00:00:00Z") },
-  ]);
-
-  const readAll = (probe: () => Effect.Effect<Usage>, times: number) =>
+  it.live("a probe that never answers fails as unreadable once its time is up", () =>
     Effect.gen(function* () {
-      const held = yield* Ref.make(new Map<string, Spent>());
-      const read = heldWhileSpent(probe, held);
-      const seen: Array<Usage> = [];
-      for (let i = 0; i < times; i += 1) seen.push(yield* read(GO));
-      return seen;
-    }).pipe(Effect.runPromise);
-
-  test("a spent account is probed once and held until the reset it named", async () => {
-    // The provider said the monthly window does not reset until 2036. Nothing
-    // can make it have room before then, so asking again buys the same answer.
-    const { probe, calls } = probeCounting([spent(at("2036-01-01T00:00:00Z"))]);
-    const seen = await readAll(probe, 5);
-    expect(calls()).toBe(1);
-    expect(seen.every(exhausted)).toBe(true);
-  });
-
-  test("a reset already past is probed again, because the hold has expired", async () => {
-    const { probe, calls } = probeCounting([spent(at("2020-01-01T00:00:00Z"))]);
-    await readAll(probe, 4);
-    expect(calls()).toBe(4);
-  });
-
-  test("an account with room is never held, because spending moves it", async () => {
-    // The gate has to watch a healthy account reach the wall, and only the
-    // provider can say it has.
-    const { probe, calls } = probeCounting([healthy]);
-    await readAll(probe, 3);
-    expect(calls()).toBe(3);
-  });
-
-  test("a held account probes again once its reset passes, and then has room", async () => {
-    const { probe, calls } = probeCounting([spent(at("2020-01-01T00:00:00Z")), healthy]);
-    const seen = await readAll(probe, 2);
-    expect(calls()).toBe(2);
-    expect(exhausted(seen[0] as Usage)).toBe(true);
-    expect(exhausted(seen[1] as Usage)).toBe(false);
-  });
+      const exit = yield* Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          boundedBy(
+            Duration.seconds(30),
+            () => Effect.never,
+          )(spendsAccount({ vendor: "openai", login: "subscription" })),
+        );
+        yield* TestClock.adjust(Duration.seconds(30));
+        return yield* Fiber.await(fiber);
+      }).pipe(Effect.provide(TestClock.layer()));
+      expect(exit).toEqual(
+        Exit.fail(
+          new QuotaError({
+            account: "openai subscription",
+            detail: "no answer in 30s",
+            permanent: false,
+          }),
+        ),
+      );
+    }),
+  );
 });
 
-describe("backedOffAfterFailure", () => {
-  const INTERVAL = Duration.minutes(2);
+describe("quota probe cache", () => {
   const healthy = usage([
     { window: "monthly", usedPercent: 29, resetsAt: at("2036-01-01T00:00:00Z") },
   ]);
@@ -227,50 +177,109 @@ describe("backedOffAfterFailure", () => {
   };
 
   const reads = (
-    probe: () => Effect.Effect<Usage, QuotaError>,
+    probe: (spends: Spends) => Effect.Effect<Usage, QuotaError>,
     steps: ReadonlyArray<{ readonly account?: Spends; readonly after: Duration.Duration }>,
   ) =>
     Effect.gen(function* () {
-      const read = backedOffAfterFailure(INTERVAL, probe, yield* Ref.make(new Map()));
+      const cache = yield* makeUsageCache((_name, account) =>
+        probe(
+          account === "openai subscription"
+            ? spendsAccount({ vendor: "openai", login: "subscription" })
+            : GO,
+        ),
+      );
+      const read = cachedFor(cache);
       const seen: Array<Exit.Exit<Usage, QuotaError>> = [];
       for (const step of steps) {
         seen.push(yield* Effect.exit(read(step.account ?? GO)));
         yield* TestClock.adjust(step.after);
       }
       return seen;
-    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+    }).pipe(Effect.provide(TestClock.layer()));
 
   const tick = { after: Duration.seconds(10) };
 
-  test("a refused provider is not asked again until the interval has passed", async () => {
-    const { probe, calls } = counting([Effect.fail(refusal)]);
-    const seen = await reads(probe, [tick, tick, tick]);
-    expect(calls()).toBe(1);
-    expect(seen).toEqual([Exit.fail(refusal), Exit.fail(refusal), Exit.fail(refusal)]);
-  });
+  it.live("a refused provider is not asked again until the interval has passed", () =>
+    Effect.gen(function* () {
+      const { probe: next, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
+      const probe = () => next();
+      const seen = yield* reads(probe, [tick, tick, tick]);
+      expect(calls()).toBe(1);
+      expect(seen).toEqual([Exit.fail(refusal), Exit.fail(refusal), Exit.fail(refusal)]);
+    }),
+  );
 
-  test("asks again once the interval has passed", async () => {
-    const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
-    const seen = await reads(probe, [{ after: Duration.minutes(2) }, tick]);
-    expect(calls()).toBe(2);
-    expect(seen[1]).toEqual(Exit.succeed(healthy));
-  });
+  it.live("asks again once the interval has passed", () =>
+    Effect.gen(function* () {
+      const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
+      const seen = yield* reads(probe, [{ after: Duration.minutes(2) }, tick]);
+      expect(calls()).toBe(2);
+      expect(seen[1]).toEqual(Exit.succeed(healthy));
+    }),
+  );
 
-  test("a provider that answers is asked every time, because spending moves it", async () => {
-    const { probe, calls } = counting([Effect.succeed(healthy)]);
-    await reads(probe, [tick, tick, tick]);
-    expect(calls()).toBe(3);
-  });
+  it.live("a healthy reading stays cached until its interval expires", () =>
+    Effect.gen(function* () {
+      const { probe, calls } = counting([Effect.succeed(healthy)]);
+      yield* reads(probe, [tick, tick, tick]);
+      expect(calls()).toBe(1);
+    }),
+  );
 
-  test("a refusal holds only the account that was refused", async () => {
-    const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
-    const seen = await reads(probe, [
-      tick,
-      { account: spendsAccount({ vendor: "openai", login: "subscription" }), after: tick.after },
-    ]);
-    expect(calls()).toBe(2);
-    expect(seen[1]).toEqual(Exit.succeed(healthy));
-  });
+  it.live("a successful reading is kept for its interval", () =>
+    Effect.gen(function* () {
+      const { probe, calls } = counting([Effect.succeed(healthy)]);
+      const seen = yield* Effect.gen(function* () {
+        const cache = yield* makeUsageCache((_name, _account) => probe());
+        const cached = cachedFor(cache);
+        const first = yield* cached(GO);
+        yield* TestClock.adjust(Duration.minutes(4));
+        const second = yield* cached(GO);
+        yield* TestClock.adjust(Duration.minutes(1));
+        const third = yield* cached(GO);
+        return [first, second, third];
+      }).pipe(Effect.provide(TestClock.layer()));
+      expect(calls()).toBe(2);
+      expect(seen[0]).toEqual(seen[1]);
+      expect(seen[1]).toEqual(seen[2]);
+    }),
+  );
+
+  it.live("a spent reading stays cached only until its provider reset", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const { result, calls: total } = yield* Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const spent = usage([
+          { window: "monthly", usedPercent: 100, resetsAt: new Date(now + 60_000) },
+        ]);
+        const cache = yield* makeUsageCache(() =>
+          Effect.sync(() => (++calls === 1 ? spent : healthy)),
+        );
+        const read = cachedFor(cache);
+        const first = yield* read(GO);
+        yield* TestClock.adjust(Duration.seconds(59));
+        const second = yield* read(GO);
+        yield* TestClock.adjust(Duration.seconds(1));
+        const third = yield* read(GO);
+        return { result: [first, second, third], calls };
+      }).pipe(Effect.provide(TestClock.layer()));
+      expect(total).toBe(2);
+      expect(result.map(exhausted)).toEqual([true, true, false]);
+    }),
+  );
+
+  it.live("a refusal holds only the account that was refused", () =>
+    Effect.gen(function* () {
+      const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
+      const seen = yield* reads(probe, [
+        tick,
+        { account: spendsAccount({ vendor: "openai", login: "subscription" }), after: tick.after },
+      ]);
+      expect(calls()).toBe(2);
+      expect(seen[1]).toEqual(Exit.succeed(healthy));
+    }),
+  );
 });
 
 describe("pace", () => {
@@ -284,7 +293,7 @@ describe("pace", () => {
     resetsAt: new Date(now.getTime() + hours * HOUR * (1 - elapsed)),
   });
 
-  const over = (allowance: Allowance) => windowBreak(allowance, now) !== undefined;
+  const over = (allowance: Allowance) => windowBreak(allowance, now, DEFAULT_PACE) !== undefined;
 
   test("a window spending faster than the clock is over pace", () => {
     expect(over(window(5, 0.5, 60))).toBe(true);
@@ -296,7 +305,7 @@ describe("pace", () => {
   });
 
   test("the first 10% of an allowance is free whatever the clock says", () => {
-    expect(PACE_FLOOR_PERCENT).toBe(10);
+    expect(DEFAULT_PACE).toEqual({ freeSharePercent: 10, marginPercent: 0 });
     // 5% of the window has passed: 9% used is inside the floor, 12% is over it.
     expect(over(window(168, 0.05, 9))).toBe(false);
     expect(over(window(168, 0.05, 10))).toBe(false);
@@ -321,10 +330,10 @@ describe("pace", () => {
   test("the break ends when the elapsed fraction reaches the used fraction", () => {
     const week = window(168, 0.05, 12);
     const start = (week.resetsAt as Date).getTime() - 168 * HOUR;
-    expect(windowBreak(week, now)?.until.getTime()).toBe(start + 0.12 * 168 * HOUR);
+    expect(windowBreak(week, now, DEFAULT_PACE)?.until.getTime()).toBe(start + 0.12 * 168 * HOUR);
     // At that instant the window is on pace again.
     const later = new Date(start + 0.12 * 168 * HOUR);
-    expect(windowBreak(week, later)).toBeUndefined();
+    expect(windowBreak(week, later, DEFAULT_PACE)).toBeUndefined();
   });
 
   test("over pace exactly when usage exceeds the elapsed fraction, across windows", () => {
@@ -342,18 +351,45 @@ describe("pace", () => {
   test("an account is on break until the latest end over its windows that are over pace", () => {
     const short = window(5, 0.5, 60);
     const long = window(168, 0.5, 80);
-    const found = breakOf(usage([short, long, window(24, 0.5, 20)]), now);
+    const found = breakOf(usage([short, long, window(24, 0.5, 20)]), now, DEFAULT_PACE);
     expect(found?.windows).toHaveLength(2);
-    expect(found?.until).toEqual(windowBreak(long, now)?.until);
-    expect(breakOf(usage([window(5, 0.5, 10), window(168, 0.5, 20)]), now)).toBeUndefined();
+    expect(found?.until).toEqual(windowBreak(long, now, DEFAULT_PACE)?.until);
+    expect(
+      breakOf(usage([window(5, 0.5, 10), window(168, 0.5, 20)]), now, DEFAULT_PACE),
+    ).toBeUndefined();
+  });
+
+  test("a margin keeps an account a few points over its clock off break", () => {
+    // Half through the window, 53% used: 3 points over pace.
+    const spend = window(5, 0.5, 53);
+    expect(windowBreak(spend, now, DEFAULT_PACE)).toBeDefined();
+    expect(windowBreak(spend, now, { ...DEFAULT_PACE, marginPercent: 3 })).toBeUndefined();
+    expect(windowBreak(spend, now, { ...DEFAULT_PACE, marginPercent: 2 })).toBeDefined();
+    // The break still ends when the clock catches the spend, margin or not.
+    expect(windowBreak(spend, now, { ...DEFAULT_PACE, marginPercent: 2 })?.until).toEqual(
+      windowBreak(spend, now, DEFAULT_PACE)?.until,
+    );
+  });
+
+  test("a larger free share lets an early burst through", () => {
+    const burst = window(168, 0.05, 20);
+    expect(windowBreak(burst, now, DEFAULT_PACE)).toBeDefined();
+    expect(windowBreak(burst, now, { ...DEFAULT_PACE, freeSharePercent: 25 })).toBeUndefined();
   });
 
   test("an unreadable account (no windows) is not on break", () => {
-    expect(breakOf(usage([]), now)).toBeUndefined();
+    expect(breakOf(usage([]), now, DEFAULT_PACE)).toBeUndefined();
+  });
+
+  test("an unreadable reading carries a previously known break only until its end", () => {
+    const known = breakOf(usage([window(5, 0.5, 80)]), now, DEFAULT_PACE);
+    expect(activeBreak(known, now)).toEqual(known);
+    expect(activeBreak(known, new Date(now.getTime() + 8 * 24 * 60 * 60_000))).toBeUndefined();
+    expect(activeBreak(undefined, now)).toBeUndefined();
   });
 
   test("pacedSeats collects the seats of accounts on break only", () => {
-    const onBreak = breakOf(usage([window(5, 0.5, 80)]), now);
+    const onBreak = breakOf(usage([window(5, 0.5, 80)]), now, DEFAULT_PACE);
     const hot = { onBreak, rungs: ["a"], reviewers: ["ra"] };
     const cool = { onBreak: undefined, rungs: ["b"], reviewers: ["rb"] };
     expect(pacedSeats([hot, cool])).toEqual({ author: new Set(["a"]), review: new Set(["ra"]) });
@@ -369,76 +405,157 @@ describe("goUsageFrom", () => {
     },
   };
 
-  const read = (body: unknown) => Effect.runPromise(goUsageFrom("opencode go", body));
+  const read = (body: unknown) => goUsageFrom("opencode go", body);
 
-  test("today's reading puts the monthly window about 23% into its 31-day cycle, on break", async () => {
-    // The window is the month from 7 Dec 16:33:50Z to 7 Jan 16:33:50Z; at
-    // 22:52:58Z on 14 Dec about 23% of it has passed, while 58% is spent.
-    const found = breakOf(await read(goReading), new Date("2026-12-14T22:52:58Z"));
-    const monthly = found?.windows.find((one) => one.window === "monthly");
-    expect(monthly?.usedPercent).toBe(58);
-    expect(monthly?.elapsedPercent).toBeCloseTo(23.43, 1);
-  });
+  it.live("today's reading puts the monthly window about 23% into its 31-day cycle, on break", () =>
+    Effect.gen(function* () {
+      // The window is the month from 7 Dec 16:33:50Z to 7 Jan 16:33:50Z; at
+      // 22:52:58Z on 14 Dec about 23% of it has passed, while 58% is spent.
+      const found = breakOf(yield* read(goReading), new Date("2026-12-14T22:52:58Z"), DEFAULT_PACE);
+      const monthly = found?.windows.find((one) => one.window === "monthly");
+      expect(monthly?.usedPercent).toBe(58);
+      expect(monthly?.elapsedPercent).toBeCloseTo(23.43, 1);
+    }),
+  );
 
-  test("every window carries the length opencode's Go page states", async () => {
-    expect((await read(goReading)).allowances.map((one) => [one.window, one.minutes])).toEqual([
-      ["rolling", 300],
-      ["weekly", 10080],
-      ["monthly", 31 * 24 * 60],
-    ]);
-  });
+  it.live("every window carries the length opencode's Go page states", () =>
+    Effect.gen(function* () {
+      expect((yield* read(goReading)).allowances.map((one) => [one.window, one.minutes])).toEqual([
+        ["rolling", 300],
+        ["weekly", 10080],
+        ["monthly", 31 * 24 * 60],
+      ]);
+    }),
+  );
 
-  test("the monthly length follows the billing month, not a fixed 30 days", async () => {
-    // 7 Feb to 7 Mar is 28 days, so the same percent spent is a different pace.
-    const february = {
-      usage: {
-        monthly: { status: "ok", percent: 58, resetsAt: "2027-03-07T16:33:50.000Z" },
-      },
-    };
-    expect((await read(february)).allowances[0]?.minutes).toBe(28 * 24 * 60);
-  });
+  it.live("the monthly length follows the billing month, not a fixed 30 days", () =>
+    Effect.gen(function* () {
+      // 7 Feb to 7 Mar is 28 days, so the same percent spent is a different pace.
+      const february = {
+        usage: {
+          monthly: { status: "ok", percent: 58, resetsAt: "2027-03-07T16:33:50.000Z" },
+        },
+      };
+      expect((yield* read(february)).allowances[0]?.minutes).toBe(28 * 24 * 60);
+    }),
+  );
 
-  test("a window whose length opencode does not state stays unpaced", async () => {
-    const unknown = {
-      usage: { daily: { status: "ok", percent: 90, resetsAt: "2026-12-15T00:00:00.000Z" } },
-    };
-    const found = await read(unknown);
-    expect(found.allowances[0]?.minutes).toBeUndefined();
-    expect(breakOf(found, new Date("2026-12-14T22:52:58Z"))).toBeUndefined();
-  });
+  it.live("a window whose length opencode does not state stays unpaced", () =>
+    Effect.gen(function* () {
+      const unknown = {
+        usage: { daily: { status: "ok", percent: 90, resetsAt: "2026-12-15T00:00:00.000Z" } },
+      };
+      const found = yield* read(unknown);
+      expect(found.allowances[0]?.minutes).toBeUndefined();
+      expect(breakOf(found, new Date("2026-12-14T22:52:58Z"), DEFAULT_PACE)).toBeUndefined();
+    }),
+  );
 });
 
 describe("claudeUsageFrom", () => {
   const read = (status: number, body: unknown) =>
-    Effect.runPromise(Effect.exit(claudeUsageFrom("anthropic", "max", status, body)));
+    Effect.exit(claudeUsageFrom("anthropic", "max", status, body));
 
-  test("a reply with windows reads as the account's allowances", async () => {
-    const exit = await read(200, {
-      five_hour: { utilization: 32, resets_at: "2036-01-01T00:00:00Z" },
-      seven_day: { utilization: 12, resets_at: null },
-    });
-    expect(Exit.isSuccess(exit) && exit.value.allowances.map((one) => one.window)).toEqual([
-      "five_hour",
-      "seven_day",
-    ]);
-  });
+  it.live("a reply with windows reads as the account's allowances", () =>
+    Effect.gen(function* () {
+      const exit = yield* read(200, {
+        five_hour: { utilization: 32, resets_at: "2036-01-01T00:00:00Z" },
+        seven_day: { utilization: 12, resets_at: null },
+      });
+      expect(Exit.isSuccess(exit) && exit.value.allowances.map((one) => one.window)).toEqual([
+        "five_hour",
+        "seven_day",
+      ]);
+    }),
+  );
 
-  test("a reply with no window is a transient failure, not room", async () => {
-    for (const body of [{}, { five_hour: null, seven_day: null }, { error: "overloaded" }]) {
-      const exit = await read(200, body);
-      expect(Exit.isFailure(exit) && String(exit.cause)).toContain("no windows");
-    }
-  });
+  it.live("a reply with no window is a transient failure, not room", () =>
+    Effect.gen(function* () {
+      for (const body of [{}, { five_hour: null, seven_day: null }, { error: "overloaded" }]) {
+        const exit = yield* read(200, body);
+        expect(Exit.isFailure(exit) && String(exit.cause)).toContain("no windows");
+      }
+    }),
+  );
 
-  test("an error status is a transient failure that names the status", async () => {
-    const exit = await read(429, { five_hour: { utilization: 1 } });
-    expect(Exit.isFailure(exit) && String(exit.cause)).toContain("answered 429");
-  });
+  it.live("an error status is a transient failure that names the status", () =>
+    Effect.gen(function* () {
+      const exit = yield* read(429, { five_hour: { utilization: 1 } });
+      expect(Exit.isFailure(exit) && String(exit.cause)).toContain("answered 429");
+    }),
+  );
 
-  test("an expired token is permanent", async () => {
-    const failure = await Effect.runPromise(
-      Effect.flip(claudeUsageFrom("anthropic", "max", 401, {})),
-    );
-    expect(failure).toMatchObject({ _tag: "QuotaError", permanent: true });
-  });
+  it.live("an expired token is permanent", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(claudeUsageFrom("anthropic", "max", 401, {}));
+      expect(failure).toMatchObject({ _tag: "QuotaError", permanent: true });
+    }),
+  );
+});
+
+describe("antigravityUsageFrom", () => {
+  const sample = {
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              {
+                id: "gemini-weekly",
+                window: "weekly",
+                remaining_fraction: 0.98,
+                reset_time: "2026-12-26T15:49:44Z",
+              },
+              {
+                id: "gemini-5h",
+                window: "5h",
+                remaining_fraction: 0.93,
+                reset_time: "2026-12-19T20:49:44Z",
+              },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { id: "3p-weekly", window: "weekly", remaining_fraction: 1 },
+              { id: "3p-5h", window: "5h", remaining_fraction: 1 },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  it.live("maps each quota group independently with weekly and 5h window lengths", () =>
+    Effect.gen(function* () {
+      const gemini = yield* antigravityUsageFrom("google gemini", "gemini", sample);
+      expect(gemini.allowances.map((one) => one.window)).toEqual(["weekly", "5h"]);
+      expect(gemini.allowances.map((one) => one.minutes)).toEqual([10080, 300]);
+      expect(gemini.allowances[0]?.usedPercent).toBeCloseTo(2, 5);
+      expect(gemini.allowances[0]?.resetsAt).toEqual(new Date("2026-12-26T15:49:44Z"));
+      expect(gemini.allowances[1]?.usedPercent).toBeCloseTo(7, 5);
+
+      const thirdParty = yield* antigravityUsageFrom("google claude-gpt", "claude-gpt", sample);
+      expect(thirdParty.allowances).toEqual([
+        { window: "weekly", minutes: 10080, usedPercent: 0, resetsAt: undefined },
+        { window: "5h", minutes: 300, usedPercent: 0, resetsAt: undefined },
+      ]);
+      // Unused buckets omit reset_time and never put the account on break.
+      expect(breakOf(thirdParty, new Date("2026-12-19T16:00:00Z"), DEFAULT_PACE)).toBeUndefined();
+    }),
+  );
+
+  it.live("fails transiently when the requested group is absent", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        antigravityUsageFrom("google claude-gpt", "claude-gpt", {
+          command: { name: "usage", data: { groups: [] } },
+        }),
+      );
+      expect(failure).toMatchObject({ _tag: "QuotaError", permanent: false });
+    }),
+  );
 });

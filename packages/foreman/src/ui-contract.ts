@@ -50,7 +50,7 @@ import { HudView } from "./hud-view.ts";
 import { FleetEvent } from "./fleet-events.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
 import { TaskChangesView, TaskDiffView } from "./task-changes-view.ts";
-import { CanvasEdit, FloorLayout, PlacedCard } from "./floor-layout.ts";
+import { CanvasEdit, FloorLayout } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
 const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as const)));
@@ -119,15 +119,15 @@ export const AgentHistory = Rpc.make("AgentHistory", {
   success: S.NullOr(AgentHistoryView),
 });
 
-/** Where the operator placed each project's card on the floor: pushed at once and after each change. */
+/** The floor's card order and the canvas's places: pushed at once and after each change. */
 export const FloorLayoutStream = Rpc.make("FloorLayout", {
   success: FloorLayout,
   stream: true,
 });
 
-/** Saves the places of the cards one drop moved: the dragged card and those it pushed aside. */
-export const FloorPlace = Rpc.make("FloorPlace", {
-  payload: { places: S.Array(PlacedCard) },
+/** Saves the floor's whole card order, as a drop leaves it. */
+export const FloorOrder = Rpc.make("FloorOrder", {
+  payload: { order: S.Array(S.String) },
   success: FloorLayout,
   error: S.Union([RewriteError]),
 });
@@ -256,6 +256,12 @@ export const PolicyResume = Rpc.make("PolicyResume", {
   error: S.Union([PolicyError]),
 });
 
+export const PolicyDrain = Rpc.make("PolicyDrain", {
+  payload: {},
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
 export const PolicySlots = Rpc.make("PolicySlots", {
   payload: { count: S.Int.check(S.isGreaterThan(0)) },
   success: Policy,
@@ -321,6 +327,8 @@ export const ProjectRemove = Rpc.make("ProjectRemove", {
  * except for a review, the rung.
  */
 export const RowAction = S.Union([
+  S.TaggedStruct("approve", { hold: S.String }),
+  S.TaggedStruct("return", { hold: S.String }),
   S.TaggedStruct("complete", { reason: S.String }),
   S.TaggedStruct("kill", { reason: S.OptionFromOptional(S.String) }),
   S.TaggedStruct("intervene", {
@@ -411,7 +419,7 @@ export const UiContract = RpcGroup.make(
   Doctor,
   AgentHistory,
   FloorLayoutStream,
-  FloorPlace,
+  FloorOrder,
   CanvasPlace,
   Pipeline,
   Queue,
@@ -430,6 +438,7 @@ export const UiContract = RpcGroup.make(
   ModelsWrite,
   PolicyPause,
   PolicyResume,
+  PolicyDrain,
   PolicySlots,
   QueueAdd,
   QueueMove,

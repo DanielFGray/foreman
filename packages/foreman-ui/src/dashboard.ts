@@ -43,7 +43,7 @@ export interface ProjectLine {
  */
 export type DispatcherLine =
   | {
-      readonly state: "running" | "paused" | "stale" | "none" | "starting";
+      readonly state: "running" | "draining" | "paused" | "stale" | "none" | "starting";
       readonly age: number | null;
     }
   | { readonly state: "failed"; readonly age: number | null; readonly detail: string };

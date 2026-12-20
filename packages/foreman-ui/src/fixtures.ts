@@ -12,6 +12,7 @@ import { EMPTY_FLEET } from "../../foreman/src/dispatcher/index.ts";
 import { Fleet, type Worker } from "../../foreman/src/fleet.ts";
 import { FleetError } from "../../foreman/src/errors.ts";
 import { Settings } from "../../foreman/src/config.ts";
+import { DEFAULT_PACE } from "../../foreman/src/quota.ts";
 import { publishedOf } from "../../foreman/src/published.ts";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import { Records } from "../../foreman/src/records.ts";
@@ -19,7 +20,9 @@ import { Paths } from "../../foreman/src/paths.ts";
 import { Drawing } from "../../foreman/src/pipeline.ts";
 import checkoutBlueprint from "../../foreman/examples/blueprints/checkout.json" with { type: "json" };
 import { Repository } from "../../foreman/src/repository.ts";
-import { scratchStore, seed } from "../../foreman/src/scratch-store.ts";
+import { seed, testLoginsLayer } from "../../foreman/src/scratch-store.ts";
+import { Registry } from "../../foreman/src/registry.ts";
+import { connectionAt } from "tasks";
 import { ReadingsRef, serveGate, uiServerOn, type UiServerOptions } from "foreman/ui-server";
 import { offlineHost } from "../../foreman/src/offline-host.ts";
 import { ModelCatalog } from "../../foreman/src/model-candidates.ts";
@@ -76,6 +79,33 @@ export const fixtureReading = (): Published => {
       fixtureRow("attention", "ts-ask", "needs you  Land the page", ["adopt"]),
       fixtureRow("landed", "ts-old", "Read the store once", []),
     ],
+    // One queued task the plan holds on a spent account, so the floor shows a stall.
+    placements: [
+      {
+        key: "ts-spent",
+        label: "Wait for the account",
+        project: "amux",
+        parent: null,
+        node: "author",
+        stands: "author",
+        via: null,
+        state: "waiting",
+        gates: [],
+        column: "queue",
+        stage: "author",
+        handedBy: "queue",
+        step: {
+          _tag: "no-power",
+          accounts: ["openai subscription"],
+          freeAt: "2026-12-19T03:00:00.000Z",
+        },
+        url: null,
+        pr: null,
+        terminal: null,
+        startedAt: null,
+        runs: [],
+      },
+    ],
   };
 };
 
@@ -108,6 +138,7 @@ const fakeFleet = Layer.succeed(
     roster: Effect.succeed([] as ReadonlyArray<Worker>),
     awaitTurn: () => Effect.void,
     terminals: Effect.succeed([]),
+    sessionOf: () => Effect.succeedNone,
     say: () => Effect.void,
     screen: () => Effect.succeedNone,
     preview: () => Effect.succeed("preview"),
@@ -128,10 +159,11 @@ const testSettings = Layer.succeed(
     debounce: 200,
     minGap: 1000,
     staleAfter: 24,
-    coachWindow: 60,
     stallGrace: 5,
+    idleGrace: 10,
     landedWindow: 7,
     attemptsPerLevel: 2,
+    paceOf: () => DEFAULT_PACE,
   }),
 );
 
@@ -166,7 +198,8 @@ export const startFixtureServer = async (options?: {
   process.env["XDG_CONFIG_HOME"] = folder;
   process.env["FOREMAN_POLICY"] = join(folder, "policy.json");
 
-  const store = scratchStore();
+  // The store lives in the fixture folder, so `cleanup` removes it with the rest.
+  const store = connectionAt(join(folder, "store.db"));
   await Effect.runPromise(
     seed(`
       -- Two levels of enabled rungs with a disabled one between them, one
@@ -212,7 +245,7 @@ export const startFixtureServer = async (options?: {
         CASE WHEN i % 3 = 0 THEN NULL ELSE 1000 + (i * 31) % 9000 END,
         CASE WHEN i % 4 = 0 THEN 0.05 + ((i * 13) % 40) / 100.0 ELSE NULL END
       FROM n;
-    `).pipe(Effect.provide(store.layer)),
+    `).pipe(Effect.provide(store)),
   );
 
   const reading = options?.reading ?? fixtureReading();
@@ -227,7 +260,9 @@ export const startFixtureServer = async (options?: {
   ).pipe(
     Layer.provideMerge(Paths.layer),
     Layer.provideMerge(BunServices.layer),
-    Layer.provideMerge(store.registry),
+    Layer.provideMerge(
+      Registry.layerSql.pipe(Layer.provideMerge(store), Layer.provideMerge(testLoginsLayer)),
+    ),
   );
   const handlers = Layer.mergeAll(readings, services);
 
@@ -254,10 +289,7 @@ export const startFixtureServer = async (options?: {
     await new Promise((ready) => setTimeout(ready, 100));
   }
 
-  const cleanup = () => {
-    store.cleanup();
-    rmSync(folder, { recursive: true, force: true });
-  };
+  const cleanup = () => rmSync(folder, { recursive: true, force: true });
   return {
     port,
     url,

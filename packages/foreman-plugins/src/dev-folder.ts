@@ -25,7 +25,7 @@ export class PluginLoadError extends Schema.TaggedError<PluginLoadError>()("Plug
 }
 
 /** The host's package folder, whose `node_modules` a plugin's imports resolve to. */
-const hostPackage = `${import.meta.dir}/..`;
+const hostPackage = `${import.meta.dirname}/..`;
 const SHARED_PACKAGES = ["effect", "@effect", "foreman"] as const;
 
 /** Where a plugin lives under the development folder: its name and its files. */

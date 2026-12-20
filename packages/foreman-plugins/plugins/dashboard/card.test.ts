@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import type { FactoryBox, FactoryToken } from "foreman/factory-view";
 import { beltOf, cardOf, formatAge, formatBytes, lightOf, summaryOf } from "./card.ts";
 
@@ -28,7 +28,13 @@ const box = (over: Partial<FactoryBox> = {}): FactoryBox => ({
   stopped: [],
   unreachable: null,
   tokens: [],
-  starved: [],
+  stalls: {
+    queue: IDLE_STALL,
+    author: IDLE_STALL,
+    review: IDLE_STALL,
+    proof: IDLE_STALL,
+    landing: IDLE_STALL,
+  },
   ...over,
 });
 
@@ -257,3 +263,5 @@ describe("summaryOf", () => {
     expect(summaryOf(cardOf(box(), null))).toBe("0 tasks");
   });
 });
+
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

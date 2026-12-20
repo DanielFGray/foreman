@@ -5,8 +5,12 @@ author-on and funded then — `authorFor` in `src/ladder.ts`. What the task
 durably carries is evidence: a charge per rung that was tried and was not
 enough (`failuresOf`). The ladder is an ordered list of levels, and the rungs
 of one level are peers: one charge on any of them puts the whole level below
-the task. The author comes from the lowest level above every charged level,
-and inside it the available author-on rung whose last run started longest ago
+the task. A task starts at the bottom level when its `size:N` is 1 or 2; a
+larger task, or one with no size label, starts at the lowest level above the
+bottom that has an enabled rung able to author, so the bottom rungs see only
+small work (`startFloorFor`). With no such level, every task starts at the
+bottom. The author comes from the lowest level above every charged level and
+at or above that start, and inside it the available author-on rung whose last run started longest ago
 takes the turn, so peers share the work. The last starts are read from the
 runs once per tick, per role, and each dispatch of the tick counts as a start,
 so one tick's free slots spread over the level and over the reviewers. The
@@ -36,8 +40,8 @@ which stays true however the ladder is edited afterwards.
   there is derived, so it clears itself when a rung is added or an account
   resets. `descend` takes back the park, and in the same call the charges at
   the highest charged level when those would still leave the task in the
-  operator's column; after that it takes back one level per call. That is how
-  the operator's column is left without an answer action. Work that is not ready for an agent is a `draft`, not a park.
+  operator's column; after that it takes back one level per call. A [protected landing](landing.md#protected-paths) takes approval or
+  return because the operator decides on a specific patch. Work that is not ready for an agent is a `draft`, not a park.
 - **Every label foreman reads is `<kind>:<value>`** (`size:N`,
   `diagnosing:<intent>`). Rung names contain hyphens, so only a separator no
   name holds can be split without guessing. `kindOf` and `valueOf` in

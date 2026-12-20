@@ -23,6 +23,8 @@ const APPS: Record<string, SourceName> = {
   "cursor-agent": "cursor",
   cursor: "cursor",
   opencode: "opencode",
+  antigravity: "antigravity",
+  agy: "antigravity",
 };
 
 /** The harness a terminal runs: its app name, else the program in its argv. */
@@ -34,7 +36,7 @@ export function harnessOf(launch: Pick<Launch, "app" | "argv">): SourceName | nu
 }
 
 const SESSION_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|ses_\w+)$/i;
-const ID_FLAGS = new Set(["--resume", "-r", "--session-id", "--session", "-s"]);
+const ID_FLAGS = new Set(["--resume", "-r", "--conversation", "--session-id", "--session", "-s"]);
 
 /**
  * The session id the launch line names: the value of `--resume`,

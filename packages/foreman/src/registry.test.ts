@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Option } from "effect";
@@ -8,7 +8,7 @@ import {
   addAlias,
   addModel,
   addRow,
-  poolOf,
+  seatsNamed,
   moveRow,
   parseRows,
   readLadder,
@@ -21,33 +21,36 @@ import { accountsOf, seatsOn } from "./ladder.ts";
 import { spendsName } from "./account.ts";
 import { withStore } from "./scratch-store.ts";
 
-const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "utf8");
+const rig = readFileSync(join(import.meta.dirname, "..", "e2e", "registry.sql"), "utf8");
 
 describe("the registry ladder", () => {
-  test("a seat spends the account its harness's login holds, whatever the model's catalog provider", () =>
-    withStore(
-      rig,
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        // The catalog names the model's maker; only the codex login says which
-        // account a codex run spends.
-        yield* sql`INSERT INTO pools(pool, harness, provider_default) VALUES ('GPT', 'codex', 'openai')`;
-        yield* sql`INSERT INTO models(model, provider, pool, harness, limit_scope)
-          VALUES ('bare', 'openai', 'GPT', 'codex', 'pool')`;
-        yield* sql`UPDATE ladder SET model = 'bare' WHERE rung = 'cheap'`;
-        yield* sql`INSERT INTO reviewers(reviewer, model) VALUES ('check', 'bare')`;
-        const ladder = yield* readLadder;
-        const reviewers = yield* readReviewers;
-        expect(accountsOf(ladder, reviewers).map(spendsName)).toEqual([
-          "openai subscription",
-          "opencode zen",
-        ]);
-        expect(seatsOn(ladder, "openai subscription")).toEqual(["cheap"]);
-        expect(seatsOn(reviewers, "openai subscription")).toEqual(["check"]);
-      }),
-    ));
+  it.live(
+    "a seat spends the account its harness's login holds, whatever the model's catalog provider",
+    () =>
+      withStore(
+        rig,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          // The catalog names the model's maker; only the codex login says which
+          // account a codex run spends.
+          yield* sql`INSERT INTO pools(pool, harness, provider_default) VALUES ('GPT', 'codex', 'openai')`;
+          yield* sql`INSERT INTO models(model, provider, pool, harness, limit_scope)
+      VALUES ('bare', 'openai', 'GPT', 'codex', 'pool')`;
+          yield* sql`UPDATE ladder SET model = 'bare' WHERE rung = 'cheap'`;
+          yield* sql`INSERT INTO reviewers(reviewer, model) VALUES ('check', 'bare')`;
+          const ladder = yield* readLadder;
+          const reviewers = yield* readReviewers;
+          expect(accountsOf(ladder, reviewers).map(spendsName)).toEqual([
+            "openai subscription",
+            "opencode zen",
+          ]);
+          expect(seatsOn(ladder, "openai subscription")).toEqual(["cheap"]);
+          expect(seatsOn(reviewers, "openai subscription")).toEqual(["check"]);
+        }),
+      ),
+  );
 
-  test("reads rungs cheapest first with the model's harness and the rung's thinking level", () =>
+  it.live("reads rungs cheapest first with the model's harness and the rung's thinking level", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -55,9 +58,10 @@ describe("the registry ladder", () => {
         expect(ladder.map((rung) => rung.name)).toEqual(["cheap", "strong", "promo"]);
         expect(ladder[0]).toMatchObject({ harness: "opencode", thinking: "medium" });
       }),
-    ));
+    ),
+  );
 
-  test("a rung whose model is retired reads as disabled, so dispatch never picks it", () =>
+  it.live("a rung whose model is retired reads as disabled, so dispatch never picks it", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -70,9 +74,10 @@ describe("the registry ladder", () => {
           ["promo", true],
         ]);
       }),
-    ));
+    ),
+  );
 
-  test("an unmetered flag round-trips through the store, true and false", () =>
+  it.live("an unmetered flag round-trips through the store, true and false", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -86,9 +91,10 @@ describe("the registry ladder", () => {
         expect(flipped.find((rung) => rung.name === "cheap")?.unmetered).toBe(true);
         expect(flipped.find((rung) => rung.name === "promo")?.unmetered).toBe(false);
       }),
-    ));
+    ),
+  );
 
-  test("an edit round-trips through its text, and moving a block re-ranks it", () =>
+  it.live("an edit round-trips through its text, and moving a block re-ranks it", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -101,9 +107,10 @@ describe("the registry ladder", () => {
         expect(after.map((row) => row.rung)).toEqual(["strong", "promo", "cheap"]);
         expect(after[1]?.unmetered).toBe(true);
       }),
-    ));
+    ),
+  );
 
-  test("an edit keeps each rung's thinking level, and an absent one stays absent", () =>
+  it.live("an edit keeps each rung's thinking level, and an absent one stays absent", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -118,9 +125,10 @@ describe("the registry ladder", () => {
           ["promo", null],
         ]);
       }),
-    ));
+    ),
+  );
 
-  test("a new rung goes in at its place, not on top of the ladder", () =>
+  it.live("a new rung goes in at its place, not on top of the ladder", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -146,9 +154,10 @@ describe("the registry ladder", () => {
             .detail,
         ).toMatch(/no rung nope/);
       }),
-    ));
+    ),
+  );
 
-  test("a rung added into a level joins its rungs, last in rank, and moves no level", () =>
+  it.live("a rung added into a level joins its rungs, last in rank, and moves no level", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -162,9 +171,10 @@ describe("the registry ladder", () => {
           ...before.slice(2).map((r) => [r.rung, r.level]),
         ]);
       }),
-    ));
+    ),
+  );
 
-  test("a moved rung keeps its row and takes its new place", () =>
+  it.live("a moved rung keeps its row and takes its new place", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -182,9 +192,10 @@ describe("the registry ladder", () => {
           /no rung nope/,
         );
       }),
-    ));
+    ),
+  );
 
-  test("a bad edit changes nothing", () =>
+  it.live("a bad edit changes nothing", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -200,9 +211,10 @@ describe("the registry ladder", () => {
         );
         expect((yield* readRows).map((row) => row.rung)).toEqual(["cheap", "strong", "promo"]);
       }),
-    ));
+    ),
+  );
 
-  test("a write that fails part way leaves the ladder as it was", () =>
+  it.live("a write that fails part way leaves the ladder as it was", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -212,42 +224,46 @@ describe("the registry ladder", () => {
         yield* Effect.flip(writeRows(broken));
         expect((yield* readRows).map((row) => row.rung)).toEqual(["cheap", "strong", "promo"]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("model aliases", () => {
   const spelling = "opencode/sonnet-5.5";
   const target = "opencode/claude-sonnet-5";
 
-  test("files the runs of a spelling under the model, keeps the spelling, and folds its row", () =>
-    withStore(
-      rig,
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const runs = yield* Runs;
-        yield* sql`INSERT INTO models(model, provider, pool, harness, limit_scope)
-          VALUES (${spelling}, 'opencode', 'OpenCode Zen', 'opencode', 'pool')`;
-        yield* runs.openRun({
-          project: "p",
-          task: "ts-1",
-          slice: "a slice",
-          kind: "opencode",
-          pool: "OpenCode Zen",
-          model: spelling,
-          rung: "strong",
-          node: "author",
-          work: "build",
-        });
-        const rewritten = yield* addAlias(spelling, target);
-        const filed = yield* sql`SELECT model, raw_model FROM runs`;
-        const listed = yield* sql`SELECT model FROM models WHERE model = ${spelling}`;
-        expect(rewritten.rewritten).toBe(1);
-        expect(filed).toEqual([{ model: target, raw_model: spelling }]);
-        expect(listed).toEqual([]);
-      }),
-    ));
+  it.live(
+    "files the runs of a spelling under the model, keeps the spelling, and folds its row",
+    () =>
+      withStore(
+        rig,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const runs = yield* Runs;
+          yield* sql`INSERT INTO models(model, provider, pool, harness, limit_scope)
+      VALUES (${spelling}, 'opencode', 'OpenCode Zen', 'opencode', 'pool')`;
+          yield* runs.openRun({
+            project: "p",
+            task: "ts-1",
+            slice: "a slice",
+            kind: "opencode",
+            pool: "OpenCode Zen",
+            model: spelling,
+            rung: "strong",
+            node: "author",
+            work: "build",
+          });
+          const rewritten = yield* addAlias(spelling, target);
+          const filed = yield* sql`SELECT model, raw_model FROM runs`;
+          const listed = yield* sql`SELECT model FROM models WHERE model = ${spelling}`;
+          expect(rewritten.rewritten).toBe(1);
+          expect(filed).toEqual([{ model: target, raw_model: spelling }]);
+          expect(listed).toEqual([]);
+        }),
+      ),
+  );
 
-  test("refuses a spelling a rung still launches, an unlisted target, and itself", () =>
+  it.live("refuses a spelling a rung still launches, an unlisted target, and itself", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -258,26 +274,30 @@ describe("model aliases", () => {
         const same = yield* Effect.flip(addAlias("x", "x"));
         expect(same.detail).toMatch(/itself/);
       }),
-    ));
+    ),
+  );
 
   const listed = (sql: SqlClient.SqlClient, model: string, over = "") =>
     sql.unsafe(`INSERT INTO models(model, provider, pool, harness, limit_scope${over ? ", models_dev" : ""})
       VALUES ('${model}', 'opencode', 'OpenCode Zen', 'opencode', 'pool'${over ? `, '${over}'` : ""})`);
 
-  test("an alias answers for the model it spells, so a terminal launched under it still resolves", () =>
-    withStore(
-      rig,
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* listed(sql, spelling);
-        yield* addAlias(spelling, target);
-        const row = yield* poolOf(spelling);
-        expect(row).toEqual(yield* poolOf(target));
-        expect(Option.isSome(row)).toBe(true);
-      }),
-    ));
+  it.live(
+    "an alias answers for the model it spells, so a terminal launched under it still resolves",
+    () =>
+      withStore(
+        rig,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* listed(sql, spelling);
+          yield* addAlias(spelling, target);
+          const seats = yield* seatsNamed(spelling);
+          expect(seats).toEqual(yield* seatsNamed(target));
+          expect(seats).toEqual([{ harness: "opencode", pool: "OpenCode Zen" }]);
+        }),
+      ),
+  );
 
-  test("carries the catalog identity, notes and price the target lacks, and says so", () =>
+  it.live("carries the catalog identity, notes and price the target lacks, and says so", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -292,9 +312,10 @@ describe("model aliases", () => {
         expect(priced).toEqual([{ model: target }]);
         expect(moved.carried.join("; ")).toMatch(/catalog identity.*notes.*price/);
       }),
-    ));
+    ),
+  );
 
-  test("refuses two different catalog identities or prices, and changes nothing", () =>
+  it.live("refuses two different catalog identities or prices, and changes nothing", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -310,9 +331,10 @@ describe("model aliases", () => {
         expect(yield* sql`SELECT model FROM aliases`).toEqual([]);
         expect((yield* sql`SELECT model FROM models WHERE model = ${spelling}`).length).toBe(1);
       }),
-    ));
+    ),
+  );
 
-  test("a name is a model or an alias, never both", () =>
+  it.live("a name is a model or an alias, never both", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -329,5 +351,60 @@ describe("model aliases", () => {
         );
         expect(refused.detail).toMatch(/alias of opencode\/claude-sonnet-5/);
       }),
-    ));
+    ),
+  );
+
+  it.live(
+    "one model reached through two harnesses: an alias in one harness does not claim the name in another",
+    () =>
+      withStore(
+        rig,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const runs = yield* Runs;
+          yield* addModel({
+            model: "opus",
+            harness: "claude",
+            provider: "anthropic",
+            pool: "Claude Max",
+            limitScope: "pool",
+            modelsDev: Option.none(),
+          });
+          yield* addAlias("claude-opus-5-5", "opus");
+          yield* addModel({
+            model: "claude-opus-5-5",
+            harness: "antigravity",
+            provider: "google",
+            pool: "Google AI Pro Claude",
+            limitScope: "pool",
+            modelsDev: Option.some("anthropic/claude-opus-5-5"),
+          });
+          // The alias answers for claude's opus; antigravity's row of the same name is its own seat.
+          const seats = [...(yield* seatsNamed("claude-opus-5-5"))].sort((a, b) =>
+            a.harness.localeCompare(b.harness),
+          );
+          expect(seats).toEqual([
+            { harness: "antigravity", pool: "Google AI Pro Claude" },
+            { harness: "claude", pool: "Claude Max" },
+          ]);
+          for (const kind of ["claude", "antigravity"]) {
+            yield* runs.openRun({
+              project: "p",
+              task: `ts-${kind}`,
+              slice: "a slice",
+              kind,
+              pool: kind === "claude" ? "Claude Max" : "Google AI Pro Claude",
+              model: "claude-opus-5-5",
+              node: "author",
+              work: "build",
+            });
+          }
+          const filed = yield* sql`SELECT kind, model, raw_model FROM runs ORDER BY kind`;
+          expect(filed).toEqual([
+            { kind: "antigravity", model: "claude-opus-5-5", raw_model: null },
+            { kind: "claude", model: "opus", raw_model: "claude-opus-5-5" },
+          ]);
+        }),
+      ),
+  );
 });

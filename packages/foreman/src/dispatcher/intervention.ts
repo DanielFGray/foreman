@@ -1,15 +1,18 @@
-import { Effect } from "effect";
+import { Effect, SubscriptionRef } from "effect";
 import { Fleet } from "../fleet.ts";
 import { type Rung } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
 import { type DiagnosticIntent, type Item, Records, failuresOf } from "../records.ts";
 import { Tracker } from "../tracker.ts";
-import { reviewedBy } from "../lap.ts";
+import { reviewedBy, submissionOf } from "../lap.ts";
+import { Refused } from "../errors.ts";
 import { instrumentRun, makeAgents, spawnAs } from "./agents.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { type InterventionTarget } from "./model.ts";
 import { makeReading } from "./reading.ts";
 import { makeWorkspaces } from "./workspaces.ts";
+import { freeSlots, liveAgents, noFreeSlot } from "./placement.ts";
+import { DispatcherState } from "./state.ts";
 
 /**
  * The operator's hand on a task: a diagnostic run, a formal re-review, or a
@@ -24,9 +27,18 @@ export const makeIntervention = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const prompts = yield* Prompts;
   const { seatsNow } = yield* makeReading;
+  const state = (yield* DispatcherState).fleet;
   const { projectFor, workspaceFor, holdsIntervenableWork } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
   const { handAuthor, handReview } = yield* makeDispatch;
+
+  /** An intervention replaces this task's panes before it starts its next agent. */
+  const requireSlot = (target: InterventionTarget) =>
+    Effect.gen(function* () {
+      const current = yield* SubscriptionRef.get(state);
+      if (target.worker && liveAgents(target.worker) > 0) return;
+      if (freeSlots(current) <= 0) return yield* new Refused({ detail: noFreeSlot(current) });
+    });
 
   const dispatchDiagnostic = (
     target: InterventionTarget,
@@ -36,6 +48,7 @@ export const makeIntervention = Effect.gen(function* () {
     Effect.gen(function* () {
       const task = yield* records.show(target.task.id);
       if (task.status === "done" || task.status === "canceled") return;
+      yield* requireSlot(target);
       const project = yield* projectFor(task.project);
       const seats = yield* seatsNow;
       const rung = seats.ladder.find((candidate) => candidate.name === rungName);
@@ -73,6 +86,7 @@ export const makeIntervention = Effect.gen(function* () {
     Effect.gen(function* () {
       const task = yield* records.show(target.task.id);
       if (task.status === "done" || task.status === "canceled") return;
+      yield* requireSlot(target);
       yield* stopAgents(target.worker);
       if (reviewedBy(task) !== undefined) yield* records.endReview(task.id, "released");
       if (task.status !== "in_progress") yield* tracker.claim(task.id);
@@ -107,13 +121,21 @@ export const makeIntervention = Effect.gen(function* () {
     Effect.gen(function* () {
       const task = yield* records.show(target.task.id);
       if (task.status === "done" || task.status === "canceled") return;
+      yield* requireSlot(target);
       const rung = (yield* seatsNow).ladder.find((candidate) => candidate.name === rungName);
       if (!rung) return;
       yield* stopAgents(target.worker);
       yield* records.clearDiagnostic(task.id);
       yield* records.release(task.id);
       yield* raiseFloor(task, rung);
-      yield* handAuthor(yield* records.show(task.id), rung);
+      const started = yield* handAuthor(yield* records.show(task.id), rung);
+      if (
+        started._tag === "Started" &&
+        submissionOf(task) !== undefined &&
+        task.parked !== undefined
+      ) {
+        yield* records.unpark(task.id);
+      }
     });
 
   return { dispatchDiagnostic, dispatchFormalReview, raiseFloor, dispatchContinuation };

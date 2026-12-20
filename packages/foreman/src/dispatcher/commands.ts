@@ -1,17 +1,33 @@
+import {
+  protectedFingerprint,
+  protectedHoldOf,
+  PROTECTION_VERDICT,
+  RETURNED_PROTECTION,
+  type ProtectionDecision,
+} from "../protected-hold.ts";
+import { Refused } from "../errors.ts";
 import { Effect, Option, SubscriptionRef } from "effect";
 import { type AgentRole, type CloseOptions, labelFor, Fleet } from "../fleet.ts";
 import { dispatchable as dispatchableRungs } from "../ladder.ts";
-import { Prompts } from "../prompt.ts";
+import { Prompts, roundPrompt } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
 import { openAgentOf } from "../run-step.ts";
 import { refusalOf } from "../run-fence.ts";
-import { isUnderReview, place } from "../pipeline.ts";
+import { handsOn, isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { reviewedBy } from "../lap.ts";
-import { newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
+import { isRound, lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
+import { blockedReasonOf } from "tasks";
+import { freeSlots, isLive, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
-import { killLogLine, makeAgents, openRunStarted, runFor, spawnAs } from "./agents.ts";
+import {
+  freshSession,
+  killLogLine,
+  makeAgents,
+  openRunStarted,
+  runFor,
+  spawnAs,
+} from "./agents.ts";
 import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -20,6 +36,7 @@ import { makeIntervention } from "./intervention.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeReading } from "./reading.ts";
 import { makeRunActions } from "./run-actions.ts";
+import { makeSubmit } from "./submit.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
 /**
@@ -59,7 +76,11 @@ export const makeCommands = Effect.gen(function* () {
   const { stopAgents } = yield* makeAgents;
   const { seatsNow, readWorld } = yield* makeReading;
 
+  const submit = yield* makeSubmit;
+
   return {
+    submit: (...args: Parameters<typeof submit>) => commanded(submit(...args)),
+
     /** Stops a live attempt, records why, and returns the task unchanged to the queue. */
     kill: (target: InterventionTarget, reason: Option.Option<string>) =>
       commanded(
@@ -140,6 +161,100 @@ export const makeCommands = Effect.gen(function* () {
         });
       }),
 
+    /**
+     * Sends the lap's author one correction round: a run of its own, in a new
+     * terminal that resumes the author's harness session. A harness whose
+     * session could not be found starts fresh and is told to read the
+     * worktree and the task log. The reviewer's run stays open, unless the
+     * fleet is full: then the round takes the reviewer's slot. The round's
+     * exit, stall, wall or vanish is judged as any author run's.
+     */
+    correct: (id: string, findings: string) =>
+      commanded(
+        Effect.gen(function* () {
+          const task = yield* records.show(id);
+          if (reviewedBy(task) === undefined) return { _tag: "NoReview" } as const;
+          if (roundsOf(task) >= MAX_ROUNDS) return { _tag: "Limit", max: MAX_ROUNDS } as const;
+          const { current } = yield* readWorld;
+          const first = Option.getOrUndefined(lapAuthor(task));
+          const pipeline = runningPipeline(current.pipelines, task.project);
+          // One round at a time: a second author terminal would edit over the first.
+          if (openAgentOf(pipeline, task, "author") !== undefined) {
+            return { _tag: "RoundOpen" } as const;
+          }
+          const worker = current.workers.find((candidate) => candidate.task === id);
+          // With no free slot the round takes the reviewer's slot: the reviewer
+          // ends here and a fresh review follows the round. Refused only when
+          // the reviewer holds no slot to give.
+          const reviewer = worker?.roles.get("review");
+          const reviewerLive = reviewer !== undefined && isLive(reviewer);
+          const fullFleet = freeSlots(current) <= 0;
+          if (fullFleet && !reviewerLive) return { _tag: "Full" } as const;
+          const block = pipeline?.nodes.find(
+            (node) => first !== undefined && Option.contains(first.node, node.id),
+          );
+          const seats = yield* seatsNow;
+          const rung = seats.ladder.find(
+            (candidate) => first !== undefined && Option.contains(first.rung, candidate.name),
+          );
+          if (
+            first === undefined ||
+            block?.kind !== "agent" ||
+            rung === undefined ||
+            worker === undefined
+          ) {
+            return { _tag: "NoAuthor" } as const;
+          }
+          const resume = Option.getOrUndefined(first.session);
+          const exit =
+            block.exits.find((candidate) => Option.contains(first.ending, candidate.id)) ??
+            block.exits[0];
+          const prompt = roundPrompt({
+            task: id,
+            findings,
+            exit: exit?.name ?? "done",
+            resumed: resume !== undefined,
+          });
+          // With a full fleet the findings go to the log first: they are the
+          // only copy once the reviewer's pane stops, and a failed log write
+          // here changes nothing else.
+          if (fullFleet) {
+            yield* tracker.log(
+              id,
+              `foreman: no free slot, so correction round ${roundsOf(task) + 1} asks for the reviewer's slot. The reviewer's findings:\n${findings}`,
+            );
+          }
+          const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });
+          // One write opens the round and, on a full fleet, closes the reviewer
+          // as `released`, so no failure leaves a round without its record.
+          yield* record(
+            task,
+            {
+              _tag: "RoundStarted",
+              run: runFor(task, rung, block, undefined, undefined, resume, true),
+              takesReviewSlot: fullFleet,
+            },
+            pipeline,
+          ).pipe(Effect.tapError(() => fleet.stop(worker, "author").pipe(Effect.ignore)));
+          // The reviewer's pane is the caller's terminal, and this command runs
+          // in it, so it stops last: the fleet holds one agent over its slots
+          // until then. Its run is closed by now, so the pane stops whether or
+          // not the count and the log after the write succeed.
+          const stopReviewer = fullFleet ? fleet.stop(worker, "review") : Effect.void;
+          yield* records.countRound(id).pipe(
+            Effect.andThen(
+              tracker.log(
+                id,
+                `foreman: correction round ${roundsOf(task) + 1} sent to ${rung.name} (${agent.model ?? rung.model ?? rung.harness}), ${resume === undefined ? "a fresh session: no session to resume" : "resuming its session"}.`,
+              ),
+            ),
+            Effect.onError(() => Effect.ignore(stopReviewer)),
+          );
+          yield* stopReviewer;
+          return { _tag: "Started", fresh: resume === undefined } as const;
+        }),
+      ),
+
     /** Starts a fresh agent on a task whose worker vanished. */
     retry: (task: Item) =>
       commanded(
@@ -174,17 +289,21 @@ export const makeCommands = Effect.gen(function* () {
           // a retry re-adopts the same directory with its edits instead of
           // losing them.
           const { worker, prompt } = yield* authorWorkspace(task, project, block);
+          const session = freshSession(rung);
           // The vanished author's run is still open until the new one is
           // recorded; the new author starts a new lap. The run is recorded
           // before the spawn, so the agent is launched for its id.
           yield* record(
             task,
-            { _tag: "AuthorReplaced", run: runFor(task, rung, block) },
+            {
+              _tag: "AuthorReplaced",
+              run: runFor(task, rung, block, undefined, undefined, session),
+            },
             undefined,
           );
           const run = yield* openRunStarted(records, task.id, "author");
           const agent = yield* fleet
-            .spawn(worker, spawnAs(rung, prompt, "author", run))
+            .spawn(worker, spawnAs(rung, prompt, "author", { run, session }))
             .pipe(Effect.tapError(() => records.abandon(task, "author")));
           yield* tracker.log(task.id, agentLog("author", rung, agent));
         }),
@@ -268,6 +387,49 @@ export const makeCommands = Effect.gen(function* () {
     continueAt: (target: InterventionTarget, rung: string) =>
       commanded(dispatchContinuation(target, rung)),
 
+    decideProtection: (id: string, decision: ProtectionDecision, holdId: string) =>
+      commanded(
+        Effect.gen(function* () {
+          if (yield* fleet.inWorker) {
+            return yield* new Refused({
+              detail: "only the operator can decide a protected landing",
+            });
+          }
+          const task = yield* records.show(id);
+          const hold = protectedHoldOf(task.parked);
+          if (
+            (task.status !== "open" && task.status !== "in_progress") ||
+            task.parked === undefined ||
+            hold?.id !== holdId
+          ) {
+            return yield* new Refused({
+              detail: "the hold changed; read the current attention row",
+            });
+          }
+          yield* record(
+            task,
+            {
+              _tag: "ProtectedDecided",
+              decision,
+              expectedPark: task.parked,
+              verdict: {
+                project: task.project,
+                task: id,
+                slice: task.title,
+                node: PROTECTION_VERDICT,
+                ending: "released",
+                commit: hold.tip,
+                notes:
+                  decision === "approve"
+                    ? protectedFingerprint(hold.target, hold.patch)
+                    : RETURNED_PROTECTION,
+              },
+            },
+            undefined,
+          );
+        }),
+      ),
+
     /** Moves a task one rung up the ladder for its next dispatch. */
     climb: (task: Climbing) => commanded(record(task, { _tag: "Climbed" }, undefined)),
 
@@ -304,20 +466,35 @@ export const makeCommands = Effect.gen(function* () {
      * The name must be one the block of that run declares; otherwise nothing
      * is written and the answer lists the declared names. The exit records
      * the task's tip as its route reads it (the branch tip, or the checkout's
-     * HEAD on a direct route), so a correction round needs no special case:
-     * the reviewer names its exit after the round, on the tip the round left. The
-     * status move is the one the exit's wire implies: a return to the queue
+     * HEAD on a direct route), so the reviewer's exit after a correction round
+     * is named on the tip the round left. The status move is the one the exit's wire implies: a return to the queue
      * reopens the task, and settle releases it; a wire to another block leaves
      * the status alone — the task stays `in_progress` and placement reads the
      * step from the exit. The notes are stored on the run and replace any the
      * run's earlier exit carried.
      *
-     * An agent names its role, and its exit lands only on the open run of that
-     * role: while a reviewer's run is open, the author's pane answering a
-     * correction round has no open run of its own, and an exit it names must
-     * not end the reviewer's. An agent that also names the run it was launched
-     * for (`run`) exits only that run, and only while it is open; otherwise
-     * the answer is `Fenced`, with the audit line written to the task's log.
+     * An agent names its role, and its exit lands on the newest open run of
+     * that role: a reviewer's run and the author's correction round are open
+     * together, and each ends only with its own exit. A caller with no role
+     * names it on the newest open agent run.
+     *
+     * An agent that also names the run it was launched for (`run`) exits
+     * only that run, and only while it is open; otherwise the answer is
+     * `Fenced`, with the audit line written to the task's log.
+     *
+     * Any agent run but a correction round may also name a blocked ending
+     * (`blocked-<reason>`), which no block declares: it ends the run with no
+     * route, and settle parks the task (`docs/agent-exits.md`, "Blocked").
+     * `decision` and `prerequisite` say another task holds this one, and
+     * their park clears when that task closes, so each is refused while no
+     * open task blocks it: the park would clear at once and the next agent
+     * would meet the same wall.
+     *
+     * An author may not hand on a branch that no longer merges into its
+     * target: an exit whose route reaches a review or a land (`handsOn`) is
+     * refused with the conflicting paths, and nothing is written. The author is still live
+     * and can merge; a review of that branch could never land
+     * (`docs/design/review-gate.md`).
      */
     exit: (
       id: string,
@@ -329,12 +506,12 @@ export const makeCommands = Effect.gen(function* () {
       commanded(
         Effect.gen(function* () {
           const task = yield* records.show(id);
-          yield* readWorld;
+          const { current } = yield* readWorld;
           const pipeline = runningPipeline(
             (yield* SubscriptionRef.get(state)).pipelines,
             task.project,
           );
-          const open = openAgentOf(pipeline, task);
+          const open = openAgentOf(pipeline, task, role);
           // An exit from a run that is no longer open, such as a requeued
           // author's or a settled one's, must not end the run that replaced
           // it: it changes nothing and leaves a line in the task's log.
@@ -342,21 +519,42 @@ export const makeCommands = Effect.gen(function* () {
             tracker.log(task.id, line).pipe(Effect.as({ _tag: "Fenced", line } as const));
           const refusal = run === undefined ? undefined : refusalOf(task.runs, run, "exit");
           if (refusal !== undefined) return yield* fenced(refusal);
-          if (
-            open === undefined ||
-            (role !== undefined && role !== open.run.role) ||
-            (run !== undefined && run !== open.run.id)
-          ) {
+          if (open === undefined || (run !== undefined && run !== open.run.id)) {
             return { _tag: "NoRun" } as const;
           }
           const { block } = open;
-          const exit = block.exits.find((candidate) => candidate.name === name);
+          const blocked = isRound(open.run) ? undefined : blockedReasonOf(name);
+          if (
+            (blocked === "decision" || blocked === "prerequisite") &&
+            !(yield* tracker.blocked(task.id))
+          ) {
+            return {
+              _tag: "NoBlocker",
+              block: block.id,
+              reason: blocked,
+              project: task.project,
+            } as const;
+          }
+          const exit =
+            blocked === undefined
+              ? block.exits.find((candidate) => candidate.name === name)
+              : { id: name, name };
           if (exit === undefined) {
             return {
               _tag: "Undeclared",
               block: block.id,
               declared: block.exits.map((candidate) => candidate.name),
             } as const;
+          }
+          const conflict = current.conflicting.get(task.id);
+          if (
+            open.run.role === "author" &&
+            conflict !== undefined &&
+            pipeline !== undefined &&
+            blocked === undefined &&
+            handsOn(pipeline, exit)
+          ) {
+            return { _tag: "Conflicts", block: block.id, paths: conflict.paths } as const;
           }
           const project = yield* projectFor(task.project);
           const commit = project ? yield* tipOf(task, project) : undefined;
@@ -372,7 +570,7 @@ export const makeCommands = Effect.gen(function* () {
           // run does, and the run that replaced it is left alone.
           const closedSince = yield* record(
             task,
-            { _tag: "ExitNamed", exit: exit.id, commit, notes, range },
+            { _tag: "ExitNamed", exit: exit.id, commit, notes, range, role },
             pipeline,
           ).pipe(
             Effect.as(undefined),

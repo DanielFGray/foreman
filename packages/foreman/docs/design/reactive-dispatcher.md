@@ -79,8 +79,8 @@ overhead.
 What the numbers say:
 
 1. **`repoOf` is the biggest single cost, and it is a bug.** In
-   `src/github-tracker.ts` (`checkoutRepo`), the cache is looked up only after
-   `openCheckouts` and `fleet.roster` have run. `interpret` calls it once for
+   `src/github-tracker.ts` (`checkoutRepos`), the cache is looked up only after
+   `ours` and `fleet.roster` have run. `interpret` calls it once for
    each project, in sequence. That is about 540 `git rev-parse` processes and
    40 `hc connect` processes per tick (sampler counts) for a result that never
    changes for a given checkout. It is about 45% of the tick.
@@ -224,7 +224,7 @@ Rules:
    checkout, the act re-reads `changes` and `isFree` for that one project
    (about 3 ms), because a dispatch needs a clean tree and a stale reading
    could start an agent on a dirty one. Landing already asks the same
-   question again inside `merge`. Quota is the exception (decision 6).
+   question again inside `mergeBatch`. Quota is the exception (decision 6).
 10. A reaction whose recomputed `FleetState` equals the published one publishes
     nothing (see decision 10).
 
@@ -525,7 +525,7 @@ slices, in order. Each is useful alone.
 fixes, not part of the reactive design, and do not wait for its decisions.
 
 - 0a. `repoOf` re-resolves the project set before it checks its cache.
-  About 20 lines in `checkoutRepo` and its caller in `interpret`: check the
+  About 20 lines in `checkoutRepos` and its caller in `interpret`: check the
   per-directory cache first, and resolve the project set once per reading.
   Regression test: the number of `fleet.roster` and `checkoutOf` calls in one
   tick does not grow with the number of projects. Removes about 2.7 s and

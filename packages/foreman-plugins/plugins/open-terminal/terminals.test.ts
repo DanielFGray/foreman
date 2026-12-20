@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, test } from "bun:test";
-import { until } from "foreman/test-wait";
+import { afterAll, describe, expect, it, test } from "@effect/vitest";
+import { Effect } from "effect";
+import { waitFor } from "foreman/test-wait";
 import {
   SHELL,
   exec,
@@ -110,41 +111,49 @@ const labelsOfTerminal = async (address: string): Promise<Record<string, string>
   JSON.parse(await exec(["hc", "get", address, "--json"])).labels;
 
 describe.skipIf(!hcAvailable)("against hc", () => {
-  test("a new terminal carries the space and tab of the project's terminal, and no fm label", async () => {
-    const directory = folder();
-    const project = `opentest-${process.pid}`;
-    const first = JSON.parse(
-      await exec([
-        "hc",
-        "run",
-        "--bg",
-        "--json",
-        "--no-parent",
-        "--cwd",
-        directory,
-        "--label",
-        "herdr.space=spOPENTEST",
-        "--label",
-        "herdr.tab=tbOPENTEST",
-        "--label",
-        `where=${project} / 1`,
-      ]),
-    ).address as string;
-    started.push(first);
-    // `hc run --bg` answers with the address; the listing may not show the
-    // terminal, or its labels, until hc has registered it.
-    await until(
-      async () => (await placementOf(project, directory)) !== undefined,
-      "hc to list the project's terminal",
-    );
+  it.live(
+    "a new terminal carries the space and tab of the project's terminal, and no fm label",
+    () =>
+      Effect.gen(function* () {
+        const directory = folder();
+        const project = `opentest-${process.pid}`;
+        const first = JSON.parse(
+          yield* Effect.promise(() =>
+            exec([
+              "hc",
+              "run",
+              "--bg",
+              "--json",
+              "--no-parent",
+              "--cwd",
+              directory,
+              "--label",
+              "herdr.space=spOPENTEST",
+              "--label",
+              "herdr.tab=tbOPENTEST",
+              "--label",
+              `where=${project} / 1`,
+            ]),
+          ),
+        ).address as string;
+        started.push(first);
+        // `hc run --bg` answers with the address; the listing may not show the
+        // terminal, or its labels, until hc has registered it.
+        yield* waitFor(
+          Effect.promise(async () => (await placementOf(project, directory)) !== undefined),
+          "hc to list the project's terminal",
+        );
 
-    const address = await openTerminal({ project, directory, program: SHELL });
-    started.push(address);
-    const labels = await labelsOfTerminal(address);
-    expect(labels["herdr.space"]).toBe("spOPENTEST");
-    expect(labels["herdr.tab"]).toBe("tbOPENTEST");
-    expect(Object.keys(labels).filter((key) => key.startsWith("fm."))).toEqual([]);
-  });
+        const address = yield* Effect.promise(() =>
+          openTerminal({ project, directory, program: SHELL }),
+        );
+        started.push(address);
+        const labels = yield* Effect.promise(() => labelsOfTerminal(address));
+        expect(labels["herdr.space"]).toBe("spOPENTEST");
+        expect(labels["herdr.tab"]).toBe("tbOPENTEST");
+        expect(Object.keys(labels).filter((key) => key.startsWith("fm."))).toEqual([]);
+      }),
+  );
 
   test("a project with no terminal gets a space and a tab of its own", async () => {
     const address = await openTerminal({

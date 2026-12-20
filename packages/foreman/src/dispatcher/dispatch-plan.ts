@@ -1,14 +1,25 @@
 import { Option } from "effect";
+import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
+import { unblockedOf } from "../run-step.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
-import { authoredBy, directBase, reviewedBy } from "../lap.ts";
-import { dirtyHoldsOf, placementIn, returnedFrom, returnedWhy, workspaceOf } from "./placement.ts";
-import { coveredByQueue, queueFrom } from "../queue.ts";
+import { authoredBy, directBase, landedCommit, reviewedBy, roleAtWork } from "../lap.ts";
+import {
+  dirtyHoldsOf,
+  liveAgents,
+  placementIn,
+  returnedFrom,
+  returnedWhy,
+  workspaceOf,
+} from "./placement.ts";
+import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
-import { starvedBlocks } from "../starved.ts";
+import { stepsOf } from "./steps.ts";
+import { modeOf } from "../policy.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
+import { idleOf, quotaFreesAt, startableIn } from "./idle.ts";
 
 /** What fill decides from: the plan, narrowed to what a dispatch turns on. */
 export type Dispatchable = ReturnType<typeof dispatchFrom>;
@@ -25,6 +36,7 @@ export const dispatchFrom = (
   observation: Observation,
   providers: ReadonlyArray<Provider>,
   failed: ReadonlyArray<readonly [string, DispatchFailure]>,
+  landingHolds: ReadonlyMap<string, string>,
 ) => {
   const {
     taking,
@@ -36,6 +48,7 @@ export const dispatchFrom = (
     reviewing,
     epics,
     queue,
+    onBlocker,
     queueEntries,
     epicChains,
     policy,
@@ -72,21 +85,32 @@ export const dispatchFrom = (
   // review whose branch was merged by hand needs landing, not requeueing.
   // A task on the operator's own branch has no branch of its own: its
   // author wrote something when the tip moved past the commit it started from.
+  // A task that landed on a route that goes on needs no branch either: its
+  // land run records the work in the target.
   const committed = new Set([
     ...branches.filter((entry) => !entry.empty).map((entry) => entry.task),
     ...[...claimed, ...reviewing]
       .filter(
         (task) =>
-          workspaceOf(pipelines, task) === "none" &&
-          task.tip !== undefined &&
-          task.tip !== directBase(task),
+          landedCommit(task) !== undefined ||
+          (workspaceOf(pipelines, task) === "none" &&
+            task.tip !== undefined &&
+            task.tip !== directBase(task)),
       )
       .map((task) => task.id),
   ]);
 
+  // The conflicts of every task branch that no longer merges into its
+  // target, by task. An author may not hand such a branch on, and one that
+  // stops on it parks (`docs/design/review-gate.md`).
+  const conflicting = new Map(
+    branches.flatMap(({ task, stale }) => (stale === undefined ? [] : [[task, stale] as const])),
+  );
+
   // A branch the trunk has overtaken, under a task still in review. The
   // branch cannot land, so the review of it cannot be applied either — the
-  // review pass holds it out and the operator decides instead. Only a task at
+  // review pass holds it out for the tick, and settle returns the task to its
+  // author. Only a task at
   // review surfaces: an open branch reaches this same row when its author
   // hands off, and one an author is working on shows in its own column.
   // Oldest first, the order the fleet spends on them.
@@ -170,7 +194,7 @@ export const dispatchFrom = (
         ownedByTask.get(task.id) ?? {
           task,
           worker: undefined,
-          kind: reviewedBy(task) ?? authoredBy(task),
+          kind: roleAtWork(task) === "review" ? reviewedBy(task) : authoredBy(task),
         },
     );
 
@@ -214,8 +238,8 @@ export const dispatchFrom = (
     ...reviewing,
   ].filter((task) => !queuedIds.has(task.id) && task.parked === undefined).length;
   const fallbackLimit = Math.max(0, policy.fallback - runningFallback);
-  const fallbackOffered =
-    ordered.length === 0 && fallbackLimit > 0 && quotaSpare(providers) ? taskList : [];
+  const spare = quotaSpare(providers);
+  const fallbackOffered = ordered.length === 0 && fallbackLimit > 0 ? taskList : [];
   const reviewingActive = active(reviewing);
   const exitGone = active(claimed).flatMap((row): ReadonlyArray<Active> => {
     const reason = gone.get(row.task.id);
@@ -258,6 +282,7 @@ export const dispatchFrom = (
     reviewing: reviewingActive,
     queue: ordered,
     fallback: fallbackOffered,
+    fallbackOnHold: !spare,
     committed,
     pipelines,
     seats,
@@ -274,6 +299,7 @@ export const dispatchFrom = (
     if (item && targetError !== undefined && workspaceOf(pipelines, item) !== "none")
       branchHolds.set(task, targetError);
   }
+  // Holds the review for the tick the row exists; settle returns the task.
   for (const row of stale) {
     branchHolds.set(row.task.id, `stale branch conflicts in ${row.paths.join(", ")}`);
   }
@@ -284,6 +310,7 @@ export const dispatchFrom = (
       queue: unparked,
       fallback: fallbackUnparked,
       fallbackLimit,
+      fallbackOnHold: !spare,
       held,
       review,
       policy,
@@ -296,7 +323,29 @@ export const dispatchFrom = (
     branchHolds,
   );
 
+  const offered = ordered.length > 0 ? ordered : fallbackOffered;
+  // An outside claim has no Foreman block to advance.
+  const inFlight = [...reviewing, ...claimed.filter(({ id }) => waiting.has(id))];
+  const waitingWork = [...offered, ...inFlight];
+  const noSpare = providers.length > 0 && !spare;
+  const quotaHolds = plan.quotaHolds.filter(
+    ({ task, block, fallback }) =>
+      (!fallback || providers.length > 0) &&
+      (block === undefined || seatAt(seats, block, task, NO_SEATS, NO_SEATS)._tag === "Dispatch"),
+  );
+  const idleness = idleOf({
+    slotInUse: workers.some((worker) => liveAgents(worker) > 0),
+    startable: startableIn(plan, landingHolds),
+    offered: waitingWork.map(({ id }) => id),
+    outOfQuota: new Set(quotaHolds.map(({ task }) => task.id)),
+    unresolved: unansweredEntries(queueEntries, waitingWork, epicChains).length,
+    noSpare,
+    freesAt: () => quotaFreesAt(providers, seats, quotaHolds),
+    stopped: modeOf(policy) !== "running",
+  });
+
   return {
+    idleness,
     projects: everyProject,
     urls,
     pullRequests,
@@ -305,7 +354,7 @@ export const dispatchFrom = (
     held,
     orphans,
     providers,
-    starved: starvedBlocks(pipelines, seats, providers),
+    steps: stepsOf(plan, landingHolds, seats, providers),
     outOfQuota,
     queue: readyOrder,
     yours,
@@ -324,10 +373,16 @@ export const dispatchFrom = (
     ),
     checks: plan.checks,
     parks,
+    // A blocked park whose blocker closed: the store lists the task as ready.
+    unblocks: yours.flatMap((task) => {
+      const park = onBlocker.has(task.id) ? undefined : unblockedOf(task);
+      return park === undefined ? [] : [{ task, park }];
+    }),
     pipelines,
     placed,
     epics,
     committed,
+    conflicting,
     prunable,
     stale,
     // A task whose dispatch failed is that decision, not whatever its

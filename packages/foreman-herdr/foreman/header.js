@@ -1,5 +1,5 @@
 // The Foreman pane's header, over every view: the view switch, the project,
-// what the dispatcher is doing and how old its reading is, pause or resume,
+// what the dispatcher is doing and how old its reading is, fleet controls,
 // the agent limit, and the alerts.
 //
 // Every button runs `foreman policy ...`, and the next reading shows the change.
@@ -31,7 +31,9 @@ export class Header {
           .child(div().text_size(10).text_color(t.dim).child(`${memoryLabel(memory.free)} free · ${memoryLabel(memory.agents)} agents`))
           .when(memory.hint !== null, (row) => row.child(div().text_size(10).text_color(t.blocked).child(memory.hint))))
         .when(policy !== undefined, (el) => el
-          .child(chip(t, policy.paused ? "resume" : "pause", "pause", (cx) => pane.act(["policy", policy.paused ? "resume" : "pause"], cx, notify)))
+          .when(policy.mode === "running", (row) => row.child(chip(t, "drain", "drain", (cx) => pane.act(["policy", "drain"], cx, notify))))
+          .when(policy.mode !== "running", (row) => row.child(chip(t, "resume", "resume", (cx) => pane.act(["policy", "resume"], cx, notify))))
+          .when(policy.mode !== "paused", (row) => row.child(chip(t, "pause", "pause", (cx) => pane.act(["policy", "pause"], cx, notify))))
           .child(h_flex().gap(4).items_center()
             .child(chip(t, "−", "slots-down", (cx) => pane.act(["policy", "slots", String(Math.max(1, policy.slots - 1))], cx, notify)))
             .child(div().text_color(t.muted).child(`${policy.slots} agents`))

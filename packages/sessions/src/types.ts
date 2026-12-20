@@ -33,7 +33,7 @@ export interface Dropped {
   bytes: number;
 }
 
-export type SourceName = "claude" | "codex" | "cursor" | "opencode";
+export type SourceName = "claude" | "codex" | "cursor" | "opencode" | "antigravity";
 
 /** A session that has been located but not read. */
 export interface Found {

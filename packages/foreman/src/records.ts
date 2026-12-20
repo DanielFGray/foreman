@@ -17,7 +17,7 @@ import {
   type Usage,
 } from "tasks";
 import type { AgentIdentity, AgentRole } from "./fleet.ts";
-import { accountOf, type Seat } from "./ladder.ts";
+import { usageWallScopeOf, type Seat, type UsageWallScope } from "./ladder.ts";
 import { seatOf, type Seats } from "./reviewers.ts";
 import type { Row } from "./run-step.ts";
 import { EventKind, oneLine } from "./fleet-events.ts";
@@ -58,6 +58,9 @@ export interface Endings {
   readonly author?: Ending;
   readonly review?: Ending;
 }
+
+/** The statuses of a task released to the queue: `blocked` is a remote tracker's open task with an open blocker. */
+const UNCLAIMED: ReadonlySet<string> = new Set(["open", "blocked"]);
 
 /**
  * Foreman's records of the work: the runs on each task (who worked it, on
@@ -223,6 +226,16 @@ export class Records extends Context.Service<Records>()("Records", {
         together(
           `write ${task}`,
           Effect.gen(function* () {
+            if (row.clearPark !== undefined) {
+              const parks = yield* runs.parksOf([task]);
+              if (parks.get(task) !== row.clearPark) {
+                return yield* new RecordsError({
+                  command: `write ${task}`,
+                  detail: "the park changed; read the current attention row",
+                });
+              }
+              yield* runs.unpark(task);
+            }
             if (row.close !== undefined) yield* runs.closeOpenRuns(task, row.close);
             if (row.exit !== undefined)
               yield* runs.recordExit(task, {
@@ -233,6 +246,8 @@ export class Records extends Context.Service<Records>()("Records", {
                 range: row.exit.range,
               });
             if (row.check !== undefined) yield* runs.recordCheck(row.check);
+            if (row.landing !== undefined) yield* runs.recordLanding(row.landing);
+            if (row.submission !== undefined) yield* runs.recordSubmission(row.submission);
             if (row.verdict !== undefined) yield* runs.recordVerdict(row.verdict);
             for (const rung of row.charges) yield* runs.charge(task, rung);
             if (row.park !== undefined) yield* runs.park(task, row.park);
@@ -240,9 +255,16 @@ export class Records extends Context.Service<Records>()("Records", {
             if (row.land !== undefined) yield* runs.landAuthorRun(task, row.land === "answered");
             for (const line of row.feed) yield* runs.recordEvent({ ...line, task, project });
             if (row.move === "complete") yield* tracker.complete(task);
-            if (row.move === "claim") yield* tracker.claim(task);
+            if (row.move === "claim") {
+              if (row.submission !== undefined) {
+                const item = yield* tracker.lookup(task);
+                if (Option.exists(item, (found) => found.status === "proposed"))
+                  yield* tracker.reopen(task);
+              }
+              yield* tracker.claim(task);
+            }
             if (row.move === "reopen") yield* tracker.reopen(task);
-          }),
+          }).pipe(Effect.asVoid),
         ),
 
       /**
@@ -354,11 +376,50 @@ export class Records extends Context.Service<Records>()("Records", {
         .list({ status: "in_progress", type: "task" })
         .pipe(Effect.flatMap(withRuns)),
 
+      /**
+       * Every unclaimed task with a park: released to the queue and parked, as
+       * a task whose blocked run waits on another task is. The store's `ready`
+       * leaves out a task with an open blocker, so without this read such a
+       * task is on no list while it waits. A remote tracker reports that task
+       * as `blocked`, the tasks store as `open`. A task its tracker will not
+       * read is left out, as `ready` leaves out a project whose tracker does
+       * not answer, so one tracker cannot stop the reading of the others.
+       */
+      parkedOpen: runs.parkedTasks.pipe(
+        Effect.flatMap((ids) =>
+          Effect.forEach(ids, (id) =>
+            tracker
+              .lookup(id)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(`parked ${id} left out: ${error.message}`).pipe(
+                    Effect.as(Option.none<TaskItem>()),
+                  ),
+                ),
+              ),
+          ),
+        ),
+        Effect.map((found) =>
+          found.flatMap((item) =>
+            Option.isSome(item) && UNCLAIMED.has(item.value.status) ? [item.value] : [],
+          ),
+        ),
+        Effect.flatMap(withRuns),
+      ),
+
       children,
 
       /**
-       * Counts one more correction round sent to the current author, and
-       * answers the new count.
+       * Stores the harness session id the lap's author ran in, found after it
+       * started; a correction round resumes it.
+       */
+      recordSession: (task: string, role: AgentRole, session: string) =>
+        runs.recordSession(task, role, session).pipe(as(`record session ${task}`)),
+
+      /**
+       * Counts one more correction round sent to the current author, for the
+       * `rounds` statistic the model views average; the limit reads the
+       * correction runs themselves (`roundsOf`).
        */
       countRound: (task: string) => runs.addRound(task).pipe(as(`count round ${task}`)),
 
@@ -657,7 +718,9 @@ export const callerReference = (labels: ReadonlyArray<string>): string | undefin
 /**
  * How big a slice is, as the coordinator judged it when filing: `size:1` one
  * file or rule, `size:2` one package, `size:3` crosses packages. Larger is
- * allowed. An integer, so the trials record can compare sizes by order.
+ * allowed. An integer, so the trials record can compare sizes by order. A task
+ * with no size label starts above the bottom level (`startFloorFor`), so the
+ * label is read as absent rather than defaulted here.
  */
 export const SIZE = "size";
 
@@ -717,22 +780,28 @@ export const RESEARCH = "research";
  * the seats whose runs ended `walled` since the task last landed, an author's
  * or a reviewer's.
  *
- * A stop on a usage wall names the account, not the model, so the task stays
- * open; the wall only keeps seats on that account off the task's next
- * dispatch. Landing ends it, because the wall describes the account at that
- * time. Only a seat on the list names an account.
+ * A usage wall stops the metered account or the unmetered workspace pool.
+ * Landing ends it because the wall describes current allowance, not evidence
+ * about the task.
  */
 export const walledBy = (
   item: { readonly runs: ReadonlyArray<Run> },
   seats: Seats,
-): ReadonlyArray<string> => {
-  const providers = sinceLanded(item)
+): ReadonlyArray<UsageWallScope> => {
+  const scopes = sinceLanded(item)
     .filter((run) => Option.contains(run.ending, "walled"))
     .flatMap((run) => {
       const seat = seatOf(seats, run);
-      return seat === undefined ? [] : [accountOf(seat)];
+      return seat === undefined ? [] : [usageWallScopeOf(seat)];
     });
-  return [...new Set(providers)];
+  return [
+    ...new Map(
+      scopes.map((scope) => [
+        scope._tag === "Account" ? `account:${scope.account}` : `workspace:${scope.account}`,
+        scope,
+      ]),
+    ).values(),
+  ];
 };
 
 /**

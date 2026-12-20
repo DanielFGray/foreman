@@ -1,3 +1,4 @@
+import { protectedDetails, protectedHoldOf } from "./protected-hold.ts";
 import { DateTime, Match, Option } from "effect";
 import { VIEWS, type Action, type ViewName } from "./view-names.ts";
 import type {
@@ -13,6 +14,7 @@ import type {
 import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";
+import { idleText } from "./dispatcher/idle.ts";
 import { breakLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
 import { askOf, type Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
@@ -40,6 +42,7 @@ const COLUMNS = [
   "orphans",
   "target",
   "quota",
+  "idle",
 ] as const;
 export type ColumnName = (typeof COLUMNS)[number];
 
@@ -150,7 +153,7 @@ export interface ColumnRow {
  * take back. `unassign` only reaches a row whose
  * open review run has no live reviewer behind it.
  *
- * `yours` takes no answer key, and that is the design rather than an omission.
+ * An ordinary park has no answer action. A protected park takes a decision on its patch.
  * A task waits there because a question about it is unanswered, and a single
  * key to put it back would hand the next agent the same unanswered question —
  * the exact failure the column exists to prevent. It leaves when the operator
@@ -165,7 +168,7 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   review: ["focus", "preview", "kill", "intervene", "descend", "release"],
   landed: [],
   decisions: ["retry", "takeOver", "intervene", "release", "close", "unassign"],
-  yours: ["intervene", "descend", "unassign"],
+  yours: ["approve", "return", "intervene", "descend", "unassign"],
   // The fix is reopening a space for the project — an edit outside the
   // screen. Restoring resumes the pipeline as-is because everything is
   // derived from the world.
@@ -184,6 +187,8 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   // rung on another account — which is a key on that task, in the queue, not
   // on the row naming the account.
   quota: [],
+  // The remedy is outside the screen: queue work, unblock it, or wait.
+  idle: [],
 };
 
 /**
@@ -214,6 +219,9 @@ export const actionsFor = (
   row: ColumnRow | undefined,
 ): ReadonlyArray<Action> => {
   if (!row) return [];
+  if (column === "yours" && protectedHoldOf(row.ready?.parked) !== undefined) {
+    return ["approve", "return"];
+  }
   // An epic has no branch and no worker, so every action is meaningless on it.
   if (row.task?.type === "epic") return [];
   const actions =
@@ -228,6 +236,7 @@ export const actionsFor = (
 
   return actions.filter((action) =>
     Match.value(action).pipe(
+      Match.whenOr("approve", "return", () => false),
       Match.when("takeOver", () => row.worker !== undefined),
       Match.when("focus", () => row.worker !== undefined),
       Match.when(
@@ -286,6 +295,7 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
     Match.when("stale", () => state.stale.map(staleRow)),
     Match.when("orphans", () => state.orphans.map(orphanRow)),
     Match.when("target", () => rowsForTarget(state)),
+    Match.when("idle", () => (state.idle === undefined ? [] : [idleRow(state.idle)])),
     // Only the spent accounts and those on break. One with room left is the ordinary case rather
     // than news, and a permanent row per provider would push the work that
     // needs a person down the column.
@@ -312,6 +322,8 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
   if (view === "quota") return state.providers.map(quotaRow);
   if (view !== "attention") return rowsFor(view, state);
   return [
+    // Nothing is running, so nothing below competes with it for the operator.
+    ...rowsFor("idle", state),
     ...rowsFor("decisions", state),
     // A live agent waiting on a person holds its slot until somebody answers.
     ...(["working", "review"] as const).flatMap((column) =>
@@ -406,13 +418,17 @@ const epicRow = ({ epic, children }: EpicProgress): ColumnRow => ({
 // A parked task with a branch behind it is a resumption: the author committed
 // and the task returned. Marked rather than counted, because the commit count
 // is a read per branch per tick to say what "resume" already says.
-const yoursRow = (task: Item, state: FleetState): ColumnRow => ({
-  ...queueRow(task),
-  column: "yours",
-  label: `${task.project}  ${state.resumable.has(task.id) ? "resume  " : ""}${task.title}`,
-  hasWork: state.resumable.has(task.id),
-  committed: state.committed.has(task.id),
-});
+const yoursRow = (task: Item, state: FleetState): ColumnRow => {
+  const hold = protectedHoldOf(task.parked);
+  return {
+    ...queueRow(task),
+    column: "yours",
+    label: `${task.project}  ${state.resumable.has(task.id) ? "resume  " : ""}${task.title}`,
+    detail: hold === undefined ? undefined : protectedDetails(hold),
+    hasWork: state.resumable.has(task.id),
+    committed: state.committed.has(task.id),
+  };
+};
 
 // The kind is shown rather than the project: in the middle columns the question
 // is which model is on the work, and the project is already visible upstream.
@@ -596,8 +612,47 @@ const targetRedRow = (project: string, output: string): ColumnRow => {
   };
 };
 
-const rowsForTarget = (state: FleetState): ReadonlyArray<ColumnRow> =>
-  [...state.targetRed].map(([project, output]) => targetRedRow(project, output));
+/**
+ * The fleet sitting idle, with the reason and what the operator can do.
+ * The row names no task: it is the whole fleet that waits.
+ */
+const idleRow = ({ why, since }: NonNullable<FleetState["idle"]>): ColumnRow => {
+  const { reason, remedy } = idleText(why);
+  return {
+    column: "idle",
+    key: "idle",
+    label: `fleet idle  ${reason}`,
+    detail: `${remedy}  ·  idle ${idleLabel(since, new Date())}`,
+    task: undefined,
+    ready: undefined,
+    worker: undefined,
+    project: undefined,
+    reason: undefined,
+    unreviewed: undefined,
+    stale: undefined,
+    cause: undefined,
+    provider: undefined,
+    preview: undefined,
+    hasWork: false,
+    committed: false,
+  };
+};
+
+/**
+ * One project whose last push to its forge failed. The merge stands; the forge
+ * is behind the landing target until a later landing's push succeeds.
+ */
+const forgeStalledRow = (project: string, reason: string): ColumnRow => ({
+  ...targetRedRow(project, reason),
+  key: `forge ${project}`,
+  label: "forge behind",
+  detail: `${project}: ${reason}`,
+});
+
+const rowsForTarget = (state: FleetState): ReadonlyArray<ColumnRow> => [
+  ...[...state.targetRed].map(([project, output]) => targetRedRow(project, output)),
+  ...[...state.forgeStalled].map(([project, reason]) => forgeStalledRow(project, reason)),
+];
 
 const heldRow = (held: Held): ColumnRow => ({
   column: "held",

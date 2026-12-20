@@ -84,6 +84,11 @@ export interface TrackerBase {
   readonly dependencies: (
     project: string,
   ) => Effect.Effect<ReadonlyArray<TrackedDependency>, TrackerError>;
+  /**
+   * Whether an unfinished task blocks `task`, by the rule `ready` applies, so
+   * a task that answers false would be ready if it were open.
+   */
+  readonly blocked: (task: string) => Effect.Effect<boolean, TrackerError>;
   /** Unblocked, unclaimed tasks, in every project or in one. */
   readonly ready: (project: string | undefined) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
   readonly logs: (task: string) => Effect.Effect<ReadonlyArray<LogEntry>, TrackerError>;
@@ -255,6 +260,7 @@ export const TasksTracker: Effect.Effect<Adapter, never, Tasks> = Effect.gen(fun
     dependencies: (project) =>
       tasks.allDependencies(project).pipe(as(`dependencies of ${project}`)),
     ready: (project) => tasks.ready(project).pipe(as("ready")),
+    blocked: (task) => tasks.blocked(task).pipe(as(`blocked ${task}`)),
     logs: (task) => tasks.logs(task).pipe(as(`show ${task}`)),
     add: (task) => tasks.add(task).pipe(as(`add ${task.title}`)),
     blocks: (first, second) =>
@@ -405,6 +411,7 @@ export const routeByProject = (
       project !== undefined
         ? forProject(project).pipe(Effect.flatMap((tracker) => tracker.ready(project)))
         : everywhere(adapters.tasks.ready(undefined), (tracker, each) => tracker.ready(each)),
+    blocked: byId((tracker, task) => tracker.blocked(task)),
     logs: byId((tracker, task) => tracker.logs(task)),
     add: (task) => forProject(task.project).pipe(Effect.flatMap((tracker) => tracker.add(task))),
     blocks: (first, second) =>

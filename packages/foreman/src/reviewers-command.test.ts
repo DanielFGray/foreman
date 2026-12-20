@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BunServices } from "@effect/platform-bun";
@@ -10,12 +10,12 @@ import { readLadder, readModels, readReviewers, readRows, removeReviewer } from 
 import { reviewersCommand } from "./reviewers-command.ts";
 import { withStore } from "./scratch-store.ts";
 
-const rig = readFileSync(join(import.meta.dir, "..", "e2e", "registry.sql"), "utf8");
+const rig = readFileSync(join(import.meta.dirname, "..", "e2e", "registry.sql"), "utf8");
 
 /** What a command prints, parsed as JSON. */
 const printed = <E, R>(command: Effect.Effect<void, E, R>) =>
   Effect.gen(function* () {
-    const log = spyOn(console, "log").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       yield* command;
       return JSON.parse(log.mock.calls.map((call) => call.join(" ")).join("\n"));
@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe("the reviewers", () => {
-  test("start empty, and add and remove change the list", () =>
+  it.live("start empty, and add and remove change the list", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -46,9 +46,10 @@ describe("the reviewers", () => {
         yield* reviewers("remove", "ox");
         expect((yield* readReviewers).map((one) => one.name)).toEqual(["opencode/claude-sonnet-5"]);
       }),
-    ));
+    ),
+  );
 
-  test("add takes the level given, and none when none is given", () =>
+  it.live("add takes the level given, and none when none is given", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -59,9 +60,10 @@ describe("the reviewers", () => {
           ["opencode/claude-sonnet-5", undefined],
         ]);
       }),
-    ));
+    ),
+  );
 
-  test("thinking sets one reviewer's level, and none clears it", () =>
+  it.live("thinking sets one reviewer's level, and none clears it", () =>
     withStore(
       rig,
       Effect.gen(function* () {
@@ -76,23 +78,27 @@ describe("the reviewers", () => {
         const error = yield* Effect.flip(reviewers("thinking", "nobody", "low"));
         expect(String(error)).toMatch(/no reviewer nobody; reviewers: deep, opencode/);
       }),
-    ));
+    ),
+  );
 
-  test("refuses a model with no row in the models table, a taken name, and an unknown name", () =>
-    withStore(
-      rig,
-      Effect.gen(function* () {
-        const unknown = yield* Effect.flip(reviewers("add", "nobody/none"));
-        expect(String(unknown)).toMatch(/no row in the models table/);
-        yield* reviewers("add", "opencode/claude-sonnet-5");
-        const taken = yield* Effect.flip(reviewers("add", "opencode/claude-sonnet-5"));
-        expect(String(taken)).toMatch(/already listed/);
-        const error = yield* Effect.flip(removeReviewer("nobody"));
-        expect(error.detail).toMatch(/no reviewer nobody; reviewers: opencode\/claude-sonnet-5/);
-      }),
-    ));
+  it.live(
+    "refuses a model with no row in the models table, a taken name, and an unknown name",
+    () =>
+      withStore(
+        rig,
+        Effect.gen(function* () {
+          const unknown = yield* Effect.flip(reviewers("add", "nobody/none"));
+          expect(String(unknown)).toMatch(/no row in the models table/);
+          yield* reviewers("add", "opencode/claude-sonnet-5");
+          const taken = yield* Effect.flip(reviewers("add", "opencode/claude-sonnet-5"));
+          expect(String(taken)).toMatch(/already listed/);
+          const error = yield* Effect.flip(removeReviewer("nobody"));
+          expect(error.detail).toMatch(/no reviewer nobody; reviewers: opencode\/claude-sonnet-5/);
+        }),
+      ),
+  );
 
-  test("--json prints each reviewer with its harness, account and launch arguments", () =>
+  it.live("--json prints each reviewer with its harness, account and launch arguments", () =>
     withStore(
       rig +
         "\nINSERT INTO reviewers (reviewer, model, thinking) VALUES ('sonnet', 'opencode/claude-sonnet-5', 'high');\n",
@@ -108,7 +114,8 @@ describe("the reviewers", () => {
           },
         ]);
       }),
-    ));
+    ),
+  );
 });
 
 /** Two harnesses that take a thinking flag, for rungs whose levels show in their launch. */
@@ -119,25 +126,32 @@ INSERT INTO models(model, provider, pool, harness, limit_scope) VALUES
 `;
 
 /** The argv each enabled rung's harness starts with, by rung name. */
+const withoutSettings = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const settings = argv.indexOf("--settings");
+  return settings === -1 ? argv : [...argv.slice(0, settings), ...argv.slice(settings + 2)];
+};
+
 const launches = readLadder.pipe(
   Effect.map((rungs) =>
     Object.fromEntries(
       rungs.map((rung) => [
         rung.name,
-        harnessLaunch({
-          kind: rung.harness,
-          model: rung.model,
-          thinking: rung.thinking,
-          prompt: "go",
-          directory: "/w",
-        }).argv,
+        withoutSettings(
+          harnessLaunch({
+            kind: rung.harness,
+            model: rung.model,
+            thinking: rung.thinking,
+            prompt: "go",
+            directory: "/w",
+          }).argv,
+        ),
       ]),
     ),
   ),
 );
 
 describe("a rung's thinking level", () => {
-  test("two rungs of one model at different levels launch with different flags", () =>
+  it.live("two rungs of one model at different levels launch with different flags", () =>
     withStore(
       flagged,
       Effect.gen(function* () {
@@ -159,9 +173,10 @@ describe("a rung's thinking level", () => {
         ]);
         expect(argv["sol-high"]).toContain("model_reasoning_effort=high");
       }),
-    ));
+    ),
+  );
 
-  test("a rung with no level passes no thinking flag", () =>
+  it.live("a rung with no level passes no thinking flag", () =>
     withStore(
       flagged,
       Effect.gen(function* () {
@@ -172,9 +187,10 @@ describe("a rung's thinking level", () => {
         expect(argv["opus-plain"]).toEqual(["claude", "--model", "opus", "go"]);
         expect(argv["opus-set"]).toEqual(["claude", "--model", "opus", "go"]);
       }),
-    ));
+    ),
+  );
 
-  test("ladder add takes one place: --level beside its rungs, and refuses two places", () =>
+  it.live("ladder add takes one place: --level beside its rungs, and refuses two places", () =>
     withStore(
       flagged,
       Effect.gen(function* () {
@@ -187,9 +203,10 @@ describe("a rung's thinking level", () => {
         );
         expect(String(error)).toMatch(/give one of --above, --below and --level/);
       }),
-    ));
+    ),
+  );
 
-  test("ladder thinking sets one rung's level and leaves the others", () =>
+  it.live("ladder thinking sets one rung's level and leaves the others", () =>
     withStore(
       flagged,
       Effect.gen(function* () {
@@ -199,11 +216,12 @@ describe("a rung's thinking level", () => {
         const levels = Object.fromEntries((yield* readRows).map((row) => [row.rung, row.thinking]));
         expect(levels).toMatchObject({ "opus-a": "high", "opus-b": "low", cheap: "medium" });
       }),
-    ));
+    ),
+  );
 });
 
 describe("foreman ladder --json", () => {
-  test("prints the rungs in rank order, every model, and the reviewers", () =>
+  it.live("prints the rungs in rank order, every model, and the reviewers", () =>
     withStore(
       rig +
         "\nINSERT INTO reviewers (reviewer, model, thinking) VALUES ('sonnet', 'opencode/claude-sonnet-5', 'high');\n",
@@ -224,5 +242,6 @@ describe("foreman ladder --json", () => {
         expect(document.models).toEqual((yield* readModels).map((model) => ({ ...model })));
         expect(document.reviewers.map((one: { name: string }) => one.name)).toEqual(["sonnet"]);
       }),
-    ));
+    ),
+  );
 });

@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { describe, expect, it, test } from "@effect/vitest";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Effect, FileSystem } from "effect";
+import { BunServices } from "@effect/platform-bun";
+import { gitAnswer } from "./repository.ts";
 import {
   applyEnvironment,
   closeWorld,
@@ -12,6 +14,9 @@ import {
   worldEnvironment,
 } from "./test-world.ts";
 import { runInWorld } from "./test-run-command.ts";
+
+/** A world that closes when the test ends. */
+const scopedWorld = Effect.acquireRelease(Effect.sync(openWorld), (world) => closeWorld(world));
 
 describe("worldEnvironment", () => {
   test("points the core, the XDG folders and TMPDIR at the world's own paths", () => {
@@ -24,6 +29,49 @@ describe("worldEnvironment", () => {
     expect(env.XDG_DATA_HOME).toBe("/s/data");
     expect(env.XDG_STATE_HOME).toBe("/s/state");
   });
+
+  test("gives git a config of the world's own, so the operator's hooks never reach a scratch repo", () => {
+    const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
+    const env = worldEnvironment(world);
+    expect(env.GIT_CONFIG_GLOBAL).toBe("/s/gitconfig");
+    expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
+  });
+
+  it.live(
+    "a scratch repo commits under the world, whatever hook the operator's git config runs",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* scopedWorld;
+        const home = yield* FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "foreman-operator-home-" })),
+        );
+        // The operator's own config: a pre-commit hook that fails, as a scanner
+        // does when it cannot start inside the world, and no identity.
+        writeFileSync(
+          join(home, ".gitconfig"),
+          '[hook "refuse"]\n\tevent = pre-commit\n\tcommand = false\n',
+        );
+        const env = withEnvironment({ HOME: home }, worldEnvironment(world));
+        const repo = join(world.scratch, "tmp", "repo");
+        mkdirSync(repo);
+        yield* gitAnswer(repo, ["init", "-q"], env);
+        // git also inherits this process's own world, so the config it reads is
+        // named here: the inner world's file, not the outer one's.
+        const origin = yield* gitAnswer(
+          repo,
+          ["config", "--show-origin", "--get", "user.email"],
+          env,
+        );
+        expect(origin.stdout).toContain(`file:${join(world.scratch, "gitconfig")}`);
+        const commit = yield* gitAnswer(
+          repo,
+          ["commit", "-q", "--allow-empty", "-m", "first"],
+          env,
+        );
+        expect(commit.stderr).toBe("");
+        expect(commit.exitCode).toBe(0);
+      }).pipe(Effect.provide(BunServices.layer)),
+  );
 
   test("removes the variables that point at the operator's own terminal", () => {
     const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
@@ -67,49 +115,43 @@ describe("dockerRemovalPlan", () => {
 });
 
 describe("openWorld and closeWorld", () => {
-  test("a world's scratch folder exists until it closes, and closing leaves nothing", async () => {
-    const world = openWorld();
-    expect(existsSync(world.scratch)).toBe(true);
-    expect(world.session).toBe(`test-${world.id}`);
-    // A run that never started a core: stop reports nothing to stop, which is clean.
-    expect(await closeWorld(world)).toEqual([]);
-    expect(existsSync(world.scratch)).toBe(false);
-  });
+  it.live("a world's scratch folder exists until it closes, and closing leaves nothing", () =>
+    Effect.gen(function* () {
+      const world = openWorld();
+      expect(existsSync(world.scratch)).toBe(true);
+      expect(world.session).toBe(`test-${world.id}`);
+      // A run that never started a core: stop reports nothing to stop, which is clean.
+      expect(yield* closeWorld(world)).toEqual([]);
+      expect(existsSync(world.scratch)).toBe(false);
+    }),
+  );
 
-  test("closing refuses a session that is not a run's own", async () => {
-    const world = openWorld();
-    try {
-      expect.assertions(1);
-      await closeWorld({ ...world, session: "default" }).catch((cause) => {
-        expect(String(cause)).toContain("refusing");
-      });
-    } finally {
-      await closeWorld(world);
-    }
-  });
+  it.live("closing refuses a session that is not a run's own", () =>
+    Effect.gen(function* () {
+      const world = yield* scopedWorld;
+      const refused = yield* Effect.exit(closeWorld({ ...world, session: "default" }));
+      expect(String(refused)).toContain("refusing");
+    }),
+  );
 });
 
 describe("runInWorld", () => {
-  test("runs the command with the world's environment and returns its status", async () => {
-    const world = openWorld();
-    try {
-      const code = await Effect.runPromise(
-        runInWorld(
-          [
-            "sh",
-            "-c",
-            'test "$HC_SESSION" = "test-$FOREMAN_TEST_RUN" && test "$TMPDIR" = "' +
-              world.scratch +
-              '/tmp" && exit 3',
-          ],
-          world,
-        ),
+  it.live("runs the command with the world's environment and returns its status", () =>
+    Effect.gen(function* () {
+      const world = yield* scopedWorld;
+      const code = yield* runInWorld(
+        [
+          "sh",
+          "-c",
+          'test "$HC_SESSION" = "test-$FOREMAN_TEST_RUN" && test "$TMPDIR" = "' +
+            world.scratch +
+            '/tmp" && exit 3',
+        ],
+        world,
       );
       expect(code).toBe(3);
-    } finally {
-      await closeWorld(world);
-    }
-  });
+    }),
+  );
 });
 
 describe("applyEnvironment", () => {
@@ -131,9 +173,10 @@ describe("a machine without docker or hc", () => {
     try {
       symlinkSync(process.execPath, join(bin, "bun"));
       const script = `
-        const { openWorld, closeWorld } = await import(${JSON.stringify(join(import.meta.dir, "test-world.ts"))});
+        const { Effect } = await import("effect");
+        const { openWorld, closeWorld } = await import(${JSON.stringify(join(import.meta.dirname, "test-world.ts"))});
         const world = openWorld();
-        const problems = await closeWorld(world);
+        const problems = await Effect.runPromise(closeWorld(world));
         console.log(JSON.stringify({ volumesBefore: world.volumesBefore === null, problems, scratch: world.scratch, exists: require("node:fs").existsSync(world.scratch) }));
       `;
       const child = Bun.spawn([process.execPath, "-e", script], {

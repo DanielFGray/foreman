@@ -55,6 +55,12 @@ describe("floorOrder", () => {
     });
     expect(order.map((one) => one.project)).toEqual(["first", "second", "broken", "late", "quiet"]);
   });
+
+  test("the operator's saved order comes first; a saved name with no project is skipped", () => {
+    const boxes = [box("a", 0, 0, [token]), box("b", 0, 1, [token]), box("c", 0, 2, [token])];
+    const order = floorOrder({ boxes }, ["c", "gone", "a"]);
+    expect(order.map((one) => one.project)).toEqual(["c", "a", "b"]);
+  });
 });
 
 describe("agentAt", () => {
@@ -339,6 +345,18 @@ describe("handsOf", () => {
       ["t2"],
     );
     expect(hands.byProject.get("app").map((chip) => chip.terminal)).toEqual(["t1"]);
+  });
+
+  test("strip agents leave their spaces available without adding terminal chips", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app"), space("s2", "/elsewhere")],
+      [pane("t1", "tab-s1"), pane("t2", "tab-s2", { cwd: "/elsewhere" })],
+      ["t1", "t2"],
+    );
+    expect(hands.byProject.size).toBe(0);
+    expect(hands.spaceIds.get("app")).toEqual(["s1"]);
+    expect(hands.unplaced).toMatchObject([{ key: "s2", chips: [] }]);
   });
 
   test("a chip carries program, status and a tooltip of title and folder", () => {

@@ -1,6 +1,6 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
-import { breakOf, Quota } from "../quota.ts";
+import { activeBreak, breakOf, Quota } from "../quota.ts";
 import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
 import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
@@ -27,6 +27,7 @@ import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
 import { dispatchFrom } from "./dispatch-plan.ts";
+import type { Idleness } from "./idle.ts";
 
 /** The tick's ladder and reviewers, or why they cannot dispatch. */
 export type SeatsReading =
@@ -56,6 +57,7 @@ export const makeReading = Effect.gen(function* () {
   const dispatchFailures = dispatcherState.dispatchFailures;
   const landingHolds = dispatcherState.landingHolds;
   const targetRed = dispatcherState.targetRed;
+  const forgeStalled = dispatcherState.forgeStalled;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
   const { eachProject, holdingUncommittedWork } = yield* makeWorkspaces;
@@ -107,8 +109,13 @@ export const makeReading = Effect.gen(function* () {
       const providers = wanted ? yield* Fiber.join(probing) : previous.providers;
 
       const interpreted = yield* interpret(observation, providers);
-      const current =
+      const held =
         reading._tag === "Usable" ? interpreted : withLadderHold(interpreted, reading.reason);
+      const idle = yield* idleAfterGrace(
+        interpreted.idleness,
+        DateTime.toDate(yield* DateTime.now),
+      );
+      const current = { ...held, idle };
       yield* SubscriptionRef.set(state, current);
       // The file may have changed after this reading took its copy, and then
       // this set overwrote the watcher's newer copy, so publish the file again.
@@ -117,13 +124,26 @@ export const makeReading = Effect.gen(function* () {
     });
 
   /**
-   * Whether this tick reads the accounts: while the fleet runs, and once at
-   * the start so the first reading has them. The policy is the previous
-   * reading's, so a pause takes one poll to stop the probes.
+   * The idleness once it has lasted `idleGrace`. The start is remembered
+   * until a reading is not idle; a reason that changes while idle keeps it.
+   */
+  const idleAfterGrace = (why: Idleness | undefined, now: Date) =>
+    Ref.modify(dispatcherState.idleSince, (since) => {
+      if (why === undefined) return [undefined, undefined] as const;
+      const began = since ?? now;
+      const lasted = now.getTime() - began.getTime() >= settings.idleGrace * 60_000;
+      return [lasted ? { why, since: began } : undefined, began] as const;
+    });
+
+  /**
+   * Whether this tick reads the accounts: unless the fleet is paused, and once
+   * at the start so the first reading has them. A draining fleet still needs
+   * them for the work under way. The policy is the previous reading's, so a
+   * pause takes one poll to stop the probes.
    */
   const probeWanted = Effect.gen(function* () {
     const previousPolicy = (yield* SubscriptionRef.get(state)).policy;
-    return modeOf(previousPolicy) === "running" || !(yield* Ref.get(everProbed));
+    return modeOf(previousPolicy) !== "paused" || !(yield* Ref.get(everProbed));
   });
 
   /** A registry that cannot be read refuses as an unusable ladder does, naming the read. */
@@ -196,21 +216,27 @@ export const makeReading = Effect.gen(function* () {
    * agent meets the wall itself.
    */
   const readProviders = (seats: Seats) =>
-    Effect.flatMap(DateTime.now, (stamp) => {
-      const now = DateTime.toDate(stamp);
-      return Effect.forEach(
+    Effect.gen(function* () {
+      const now = DateTime.toDate(yield* DateTime.now);
+      const previous = yield* SubscriptionRef.get(state);
+      const previousByAccount = new Map(
+        previous.providers.map((provider) => [provider.account, provider]),
+      );
+      return yield* Effect.forEach(
         accountsOf(seats.ladder, seats.reviewers),
         (spends) => {
           const provider = spendsName(spends);
+          const rungs = rungsOn(seats.ladder, provider);
+          const reviewers = seatsOn(seats.reviewers, provider);
           return quota.usage(spends).pipe(
             Effect.map((usage): Provider => ({
-              onBreak: breakOf(usage, now),
+              onBreak: breakOf(usage, now, settings.paceOf(provider)),
               account: provider,
               spends,
               plan: usage.plan,
               allowances: usage.allowances,
-              rungs: rungsOn(seats.ladder, provider),
-              reviewers: seatsOn(seats.reviewers, provider),
+              rungs,
+              reviewers,
               unreadable: undefined,
             })),
             Effect.catch((error) =>
@@ -227,10 +253,10 @@ export const makeReading = Effect.gen(function* () {
                   spends,
                   plan: undefined,
                   allowances: [],
-                  rungs: rungsOn(seats.ladder, provider),
-                  reviewers: seatsOn(seats.reviewers, provider),
+                  rungs,
+                  reviewers,
                   unreadable: error.detail,
-                  onBreak: undefined,
+                  onBreak: activeBreak(previousByAccount.get(provider)?.onBreak, now),
                 }),
               ),
             ),
@@ -248,7 +274,7 @@ export const makeReading = Effect.gen(function* () {
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
       return {
-        ...dispatchFrom(yield* observe(seats), providers, failed),
+        ...dispatchFrom(yield* observe(seats), providers, failed, yield* Ref.get(landingHolds)),
         lastStarts,
       };
     });
@@ -264,7 +290,7 @@ export const makeReading = Effect.gen(function* () {
   const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
     Effect.gen(function* () {
       const failed = failedTasks(yield* Ref.get(dispatchFailures));
-      const current = dispatchFrom(observation, providers, failed);
+      const current = dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds));
       const { claimed, reviewing, queue, branches, projects } = observation;
       const { committed } = current;
       const ownedByTask = new Set(current.owned.map((entry) => entry.task.id));
@@ -404,6 +430,7 @@ export const makeReading = Effect.gen(function* () {
         targetRed: new Map(
           [...(yield* Ref.get(targetRed))].map(([project, red]) => [project, red.output]),
         ),
+        forgeStalled: yield* Ref.get(forgeStalled),
         unreviewed,
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.
@@ -413,6 +440,8 @@ export const makeReading = Effect.gen(function* () {
         availableMemory: Option.getOrUndefined(availableMemory),
         power: Option.getOrUndefined(power),
         observedAt: now,
+        // The grace is counted in `read`, which holds the idleness's start.
+        idle: undefined,
       } satisfies Interpretation;
     });
 

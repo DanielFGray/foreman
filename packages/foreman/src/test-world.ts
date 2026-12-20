@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect } from "effect";
 
 /**
  * One test run's world: an hc core of its own, scratch folders for every place
@@ -38,6 +39,7 @@ export const openWorld = (): World => {
   const id = randomBytes(5).toString("hex");
   const scratch = mkdtempSync(join(tmpdir(), `foreman-test-${id}-`));
   for (const dir of ["tmp", "config", "data", "state"]) mkdirSync(join(scratch, dir));
+  writeFileSync(gitConfigOf(scratch), WORLD_GIT_CONFIG);
   return { id, session: `test-${id}`, scratch, volumesBefore };
 };
 
@@ -46,10 +48,47 @@ export const worldEnvironment = (world: World): Environment => ({
   HC_SESSION: world.session,
   FOREMAN_TEST_RUN: world.id,
   TMPDIR: join(world.scratch, "tmp"),
+  TASKS_DB: join(world.scratch, "tasks.db"),
   XDG_CONFIG_HOME: join(world.scratch, "config"),
   XDG_DATA_HOME: join(world.scratch, "data"),
   XDG_STATE_HOME: join(world.scratch, "state"),
+  GIT_CONFIG_GLOBAL: gitConfigOf(world.scratch),
+  GIT_CONFIG_NOSYSTEM: "1",
 });
+
+/**
+ * The only git config a run reads. The operator's global and system configs
+ * can run hooks on every commit (`hook.<name>.event`), and a hook that cannot
+ * start inside the world refuses each commit a test makes. Scratch repos need
+ * only an identity to commit.
+ */
+const WORLD_GIT_CONFIG = "[user]\n\tname = foreman test\n\temail = test@example.com\n";
+
+const gitConfigOf = (scratch: string): string => join(scratch, "gitconfig");
+
+/** The store and config variables a test process must not inherit from the operator. */
+const STORE_VARIABLES = [
+  "FOREMAN_POLICY",
+  "FOREMAN_PIPELINES",
+  "FOREMAN_DRAFTS",
+  "FOREMAN_COMMANDS",
+  "FOREMAN_CONFIG",
+  "FOREMAN_FLOOR_LAYOUT",
+  "FOREMAN_STATE",
+];
+
+/**
+ * Opens a world and makes this process use it: the variables of
+ * `worldEnvironment` are set and the operator's store variables removed. The
+ * bun preload and the vitest global setup both call it, and each process
+ * calls it once.
+ */
+export const enterWorld = (): World => {
+  const world = openWorld();
+  for (const key of STORE_VARIABLES) delete process.env[key];
+  applyEnvironment(worldEnvironment(world));
+  return world;
+};
 
 /** Sets the variables of `env` in this process, removing the ones it marks undefined. */
 export const applyEnvironment = (env: Environment): void => {
@@ -74,41 +113,58 @@ export const withEnvironment = (
  * Stops the run's core and removes what the run left: its labeled Docker
  * containers, networks and volumes, the volumes its containers mounted that
  * did not exist before the run, and its scratch folder. Each step runs even
- * when an earlier one failed. Returns one line per thing it could not remove;
- * an empty list means the run left nothing behind.
+ * when an earlier one failed. The effect's value is one line per thing it
+ * could not remove; an empty list means the run left nothing behind.
  */
-export const closeWorld = async (world: World): Promise<Array<string>> => {
-  const problems: Array<string> = [];
-  const stop = await stopCore(world.session);
-  if (stop !== null) problems.push(stop);
-  if (world.volumesBefore !== null) {
-    problems.push(...(await removeDockerResources(world)));
-  }
-  if (existsSync(world.scratch)) {
-    try {
-      rmSync(world.scratch, { recursive: true, force: true });
-    } catch (cause) {
-      problems.push(`scratch ${world.scratch}: ${String(cause)}`);
+export const closeWorld = (world: World): Effect.Effect<Array<string>> =>
+  Effect.gen(function* () {
+    const problems: Array<string> = [];
+    const stop = yield* stopCore(world.session);
+    if (stop !== null) problems.push(stop);
+    if (world.volumesBefore !== null) {
+      problems.push(...(yield* removeDockerResources(world)));
     }
-    if (existsSync(world.scratch)) problems.push(`scratch ${world.scratch} is still there`);
-  }
-  return problems;
-};
+    problems.push(...(yield* removeScratch(world.scratch)));
+    return problems;
+  });
+
+/**
+ * Removes the scratch folder. A failed removal is one problem, and a folder that
+ * is still there after it is a second: the caller learns both.
+ */
+const removeScratch = (scratch: string): Effect.Effect<Array<string>> =>
+  Effect.gen(function* () {
+    const failure = yield* Effect.tryPromise({
+      try: async () => rmSync(scratch, { recursive: true, force: true }),
+      catch: (cause) => `scratch ${scratch}: ${String(cause)}`,
+    }).pipe(
+      Effect.match({
+        onFailure: (problem): Array<string> => [problem],
+        onSuccess: (): Array<string> => [],
+      }),
+    );
+    if (existsSync(scratch)) return [...failure, `scratch ${scratch} is still there`];
+    return failure;
+  });
 
 /**
  * Stops the core of `session`. A session that never started has no core, and
  * hc reports that as not stopped, which is not a failure. Refuses any name but
  * a run's own, so the operator's core cannot be stopped from here.
  */
-const stopCore = async (session: string): Promise<string | null> => {
-  if (!session.startsWith("test-")) throw new Error(`refusing to stop hc session "${session}"`);
+const stopCore = (session: string): Effect.Effect<string | null> => {
+  if (!session.startsWith("test-"))
+    return Effect.die(new Error(`refusing to stop hc session "${session}"`));
   // Without hc on PATH no core can be running, so there is nothing to stop.
-  if (Bun.which("hc") === null) return null;
+  if (Bun.which("hc") === null) return Effect.succeed(null);
   // Its stdout says `stopped:true` or `stopped:false`; both are success.
-  const result = await hcCommand(session, ["server", "stop"]);
-  if (result.code !== 0)
-    return `hc session ${session}: hc server stop exited ${result.code}: ${result.err.trim()}`;
-  return null;
+  return hcCommand(session, ["server", "stop"]).pipe(
+    Effect.map((result) =>
+      result.code === 0
+        ? null
+        : `hc session ${session}: hc server stop exited ${result.code}: ${result.err.trim()}`,
+    ),
+  );
 };
 
 /**
@@ -141,27 +197,31 @@ type Outcome = { code: number; out: string; err: string };
 
 /**
  * Runs a command to its end. A command that cannot start (not on PATH) gives
- * status 127 and its reason on stderr, so a caller reports it instead of throwing.
+ * status 127 and its reason on stderr, so a caller reports it instead of failing.
  */
-const runCommand = async (
+const runCommand = (
   argv: ReadonlyArray<string>,
   env: Readonly<Record<string, string>> | undefined,
-): Promise<Outcome> => {
-  let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
-  try {
-    child = Bun.spawn([...argv], { env, stdout: "pipe", stderr: "pipe" });
-  } catch (cause) {
-    return { code: 127, out: "", err: String(cause) };
-  }
-  const [code, out, err] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { code, out, err };
-};
+): Effect.Effect<Outcome> =>
+  Effect.tryPromise({
+    try: async (): Promise<Outcome> => {
+      const child = Bun.spawn([...argv], { env, stdout: "pipe", stderr: "pipe" });
+      const [code, out, err] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      return { code, out, err };
+    },
+    catch: (cause) => String(cause),
+  }).pipe(
+    Effect.match({
+      onFailure: (err): Outcome => ({ code: 127, out: "", err }),
+      onSuccess: (outcome): Outcome => outcome,
+    }),
+  );
 
-const hcCommand = (session: string, args: ReadonlyArray<string>): Promise<Outcome> =>
+const hcCommand = (session: string, args: ReadonlyArray<string>): Effect.Effect<Outcome> =>
   runCommand(
     ["hc", ...args],
     withEnvironment(process.env, {
@@ -170,55 +230,59 @@ const hcCommand = (session: string, args: ReadonlyArray<string>): Promise<Outcom
     }),
   );
 
-const docker = (args: ReadonlyArray<string>): Promise<Outcome> =>
+const docker = (args: ReadonlyArray<string>): Effect.Effect<Outcome> =>
   runCommand(["docker", ...args], undefined);
 
 const lines = (text: string): Array<string> => text.split("\n").filter(Boolean);
 
-const removeDockerResources = async (world: World): Promise<Array<string>> => {
-  const problems: Array<string> = [];
-  const label = `label=${RUN_LABEL}=${world.id}`;
-  const listed = async (args: ReadonlyArray<string>) => {
-    const result = await docker(args);
-    if (result.code !== 0) {
-      problems.push(`docker ${args.join(" ")}: ${result.err.trim()}`);
-      return null;
+const removeDockerResources = (world: World): Effect.Effect<Array<string>> =>
+  Effect.gen(function* () {
+    const problems: Array<string> = [];
+    const label = `label=${RUN_LABEL}=${world.id}`;
+    // A listing that fails is one problem, and the step that needed it is skipped.
+    const listed = (args: ReadonlyArray<string>): Effect.Effect<Array<string> | null> =>
+      docker(args).pipe(
+        Effect.map((result) => {
+          if (result.code !== 0) {
+            problems.push(`docker ${args.join(" ")}: ${result.err.trim()}`);
+            return null;
+          }
+          return lines(result.out);
+        }),
+      );
+
+    const containers = yield* listed(["ps", "-aq", "--filter", label]);
+    let mounted: Array<string> = [];
+    if (containers !== null && containers.length > 0) {
+      // The mounts are read before removal: `rm -v` drops only anonymous volumes,
+      // so a named volume the run created needs its name from here.
+      const inspected = yield* docker([
+        "inspect",
+        "-f",
+        '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\\n"}}{{end}}{{end}}',
+        ...containers,
+      ]);
+      if (inspected.code === 0) mounted = lines(inspected.out);
+      else problems.push(`docker inspect: ${inspected.err.trim()}`);
+      const removed = yield* docker(["rm", "-fv", ...containers]);
+      if (removed.code !== 0) problems.push(`docker rm: ${removed.err.trim()}`);
     }
-    return lines(result.out);
-  };
 
-  const containers = await listed(["ps", "-aq", "--filter", label]);
-  let mounted: Array<string> = [];
-  if (containers !== null && containers.length > 0) {
-    // The mounts are read before removal: `rm -v` drops only anonymous volumes,
-    // so a named volume the run created needs its name from here.
-    const inspected = await docker([
-      "inspect",
-      "-f",
-      '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\\n"}}{{end}}{{end}}',
-      ...containers,
-    ]);
-    if (inspected.code === 0) mounted = lines(inspected.out);
-    else problems.push(`docker inspect: ${inspected.err.trim()}`);
-    const removed = await docker(["rm", "-fv", ...containers]);
-    if (removed.code !== 0) problems.push(`docker rm: ${removed.err.trim()}`);
-  }
+    const networks = yield* listed(["network", "ls", "-q", "--filter", label]);
+    if (networks !== null && networks.length > 0) {
+      const removed = yield* docker(["network", "rm", ...networks]);
+      if (removed.code !== 0) problems.push(`docker network rm: ${removed.err.trim()}`);
+    }
 
-  const networks = await listed(["network", "ls", "-q", "--filter", label]);
-  if (networks !== null && networks.length > 0) {
-    const removed = await docker(["network", "rm", ...networks]);
-    if (removed.code !== 0) problems.push(`docker network rm: ${removed.err.trim()}`);
-  }
-
-  const labeledVolumes = await listed(["volume", "ls", "-q", "--filter", label]);
-  const volumes = dockerRemovalPlan({
-    labeledVolumes: labeledVolumes ?? [],
-    mountedVolumes: mounted,
-    volumesBefore: world.volumesBefore ?? new Set(),
+    const labeledVolumes = yield* listed(["volume", "ls", "-q", "--filter", label]);
+    const volumes = dockerRemovalPlan({
+      labeledVolumes: labeledVolumes ?? [],
+      mountedVolumes: mounted,
+      volumesBefore: world.volumesBefore ?? new Set(),
+    });
+    if (volumes.length > 0) {
+      const removed = yield* docker(["volume", "rm", ...volumes]);
+      if (removed.code !== 0) problems.push(`docker volume rm: ${removed.err.trim()}`);
+    }
+    return problems;
   });
-  if (volumes.length > 0) {
-    const removed = await docker(["volume", "rm", ...volumes]);
-    if (removed.code !== 0) problems.push(`docker volume rm: ${removed.err.trim()}`);
-  }
-  return problems;
-};

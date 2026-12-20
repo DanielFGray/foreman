@@ -1,10 +1,11 @@
 // A project's summary card (`cardOf` in `card.js`): header, one line of counts
 // per busy step, then terminals, attention, flow and power. Every project's
-// card has this one shape. A card is CARD_WIDTH wide at zoom 1 so cards wrap
-// into a grid.
+// card has this one shape. On the floor overview a card is as wide as the
+// floor's columns (`width`), at least CARD_WIDTH at zoom 1.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { card, iconButton, tag } from "./parts.js";
+import { cardTabsView } from "./card-tabs-view.js";
 
 export const CARD_WIDTH = 340;
 const STATE_ORDER = ["blocked", "running", "waiting", "parked", "ended", "idle", "gone"];
@@ -15,14 +16,17 @@ const STATE_ORDER = ["blocked", "running", "waiting", "parked", "ended", "idle",
 // task on the floor); `parts` has the
 // elements the floor builds: `badge`, `hands` (the terminal chips, ending in
 // the start button), `alert` (each or null); `colour(t, state)` is a token
-// state's colour; `dim` fades the card.
-export const cardView = (t, data, z, { on, parts, colour, dim }) => {
+// state's colour; `dim` fades the card. An expanded card (the zoomed one)
+// ends in its tabs (`card-tabs-view.js`): `tabs` is its prop, `on.tab` picks
+// one and `parts.alertActions` draws a needs-you alert's actions.
+export const cardView = (t, data, z, { on, parts, colour, dim, mode, tabs, width }) => {
   const id = data.project;
   return card(t, `card-${id}`)
     .flex()
     .flex_col()
     .flex_none()
-    .w(CARD_WIDTH * z)
+    .when(mode === "overview", (el) => el.w(width))
+    .when(mode !== "overview", (el) => el.w_full())
     .gap(6 * z)
     .p(8 * z)
     .text_size(11 * z)
@@ -30,15 +34,20 @@ export const cardView = (t, data, z, { on, parts, colour, dim }) => {
     .when(dim, (el) => el.opacity(0.3))
     .when(parts.measured !== undefined, (el) => el.on_size_change(parts.measured))
     .on_mouse_down("right", (event, cx) => parts.menu?.(event, cx))
-    .child(header(t, data, z, on, parts))
-    .when(data.steps.length > 0, (el) => el.child(stepLine(t, data.steps, z, colour, on)))
-    .child(status(t, data, z, on, parts));
+    .child(header(t, data, z, parts, mode))
+    .when(mode !== "compact", (el) =>
+      el
+        .when(data.steps.length > 0, (row) => row.child(stepLine(t, data.steps, z, colour, on)))
+        .child(status(t, data, z, parts))
+        .child(actions(t, data.project, z, on, parts.hands))
+        .when(mode === "expanded", (row) => row.child(cardTabsView(t, tabs, on, parts))),
+    );
 };
 
 // Everything below the header that is short shares one wrapping row: the
-// terminals, the attention tags, the flow and the cpu. One
+// attention tags, the flow and the cpu. One
 // row each left most of a card's width empty.
-const status = (t, data, z, on, parts) =>
+const status = (t, data, z, parts) =>
   v_flex()
     .gap(2 * z)
     .child(
@@ -46,12 +55,14 @@ const status = (t, data, z, on, parts) =>
         .flex_wrap()
         .items_center()
         .gap(4 * z)
-        .when(parts.hands !== null, (el) => el.child(parts.hands))
         .children(attentionTags(t, data.attention))
         .when(data.flow !== null, (el) => el.child(muted(t, flowText(data.flow))))
         .when(powerText(data.power, parts.badge !== null) !== null, (el) =>
           el.child(muted(t, powerText(data.power, parts.badge !== null))),
         ),
+    )
+    .children(
+      data.stalls.map((line) => div().text_color(line.stopped ? t.blocked : t.muted).child(line.text)),
     )
     .when(data.attention.finding !== null, (el) => el.child(muted(t, data.attention.finding)));
 
@@ -66,14 +77,14 @@ const powerText = (power, badged) => {
   return cpu === null ? `${power.text} ram` : `${power.text} ram · ${cpu}`;
 };
 
-const header = (t, data, z, on, parts) =>
+const header = (t, data, z, parts, mode) =>
   h_flex()
-    .flex_wrap()
+    .when(mode !== "compact", (el) => el.flex_wrap())
     .items_center()
     .gap(8 * z)
     .text_size(12 * z)
     .child(light(t, data.light, z))
-    .child(div().font_semibold().child(data.project))
+    .child(div().min_w(0).truncate().font_semibold().child(data.project))
     .when(parts.alert !== null, (el) => el.child(parts.alert))
     .when(data.tasks > 0, (el) =>
       el.child(
@@ -82,12 +93,18 @@ const header = (t, data, z, on, parts) =>
           .child(`${data.tasks} task${data.tasks === 1 ? "" : "s"}`),
       ),
     )
-    .when(parts.badge !== null, (el) => el.child(parts.badge))
-    .child(div().flex_1())
+    .when(parts.badge !== null, (el) => el.child(parts.badge));
+
+const actions = (t, project, z, on, hands) =>
+  h_flex()
+    .flex_wrap()
+    .items_center()
+    .gap(4 * z)
+    .when(hands !== null, (el) => el.child(hands))
     .child(
       iconButton(
         t,
-        `say-${data.project}`,
+        `say-${project}`,
         "message-square",
         "Add work: tell this project's intake agent what needs doing.",
         (cx) => on.say(cx),
@@ -96,14 +113,14 @@ const header = (t, data, z, on, parts) =>
     .child(
       iconButton(
         t,
-        `tasks-${data.project}`,
+        `tasks-${project}`,
         "list-tree",
         "Open the tasks: what waits for what, and what is in progress.",
         (cx) => on.tasks(cx),
       ),
     )
     .child(
-      iconButton(t, `edit-${data.project}`, "square-pen", "Open the pipeline: its tasks, and editing.", (cx) =>
+      iconButton(t, `edit-${project}`, "square-pen", "Open the pipeline: its tasks, and editing.", (cx) =>
         on.edit(cx),
       ),
     );
@@ -125,7 +142,8 @@ const stepLine = (t, steps, z, colour, on) =>
           .gap(3 * z)
           .cursor_pointer()
           .tooltip(step.tip)
-          .on_click((_event, cx) => on.select(step.first, cx))
+          .when(step.focused !== undefined, (el) => el.rounded(4).px(4 * z).bg(t.raised).border(1).border_color(t.accent))
+          .on_click((_event, cx) => on.select(step.focused ?? step.first, cx))
           .child(
             div()
               .font_semibold()

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, layer, test } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Schema as S } from "effect";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,9 +9,6 @@ import { readCommandKinds, updateCommandKinds } from "./command-kinds-file.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "foreman-kinds-test-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
-
-const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
 
 const notify = {
   command: ["/config/notify-landed.sh"],
@@ -74,72 +71,76 @@ describe("a command entry", () => {
   });
 });
 
-describe("the commands file", () => {
-  test("a missing file holds only the built-in check", async () => {
-    const read = await run(readCommandKinds(join(folder, "missing.json")));
-    expect(read).toEqual({
-      value: { commands: { check: CHECK_COMMAND } },
-      error: undefined,
-      text: undefined,
-    });
-    expect(kindsOf(read.value).check).toEqual(CHECK_COMMAND);
-  });
+layer(BunServices.layer, { excludeTestServices: true })("the commands file", (it) => {
+  it.effect("a missing file holds only the built-in check", () =>
+    Effect.gen(function* () {
+      const read = yield* readCommandKinds(join(folder, "missing.json"));
+      expect(read).toEqual({
+        value: { commands: { check: CHECK_COMMAND } },
+        error: undefined,
+        text: undefined,
+      });
+      expect(kindsOf(read.value).check).toEqual(CHECK_COMMAND);
+    }),
+  );
 
-  test("an entry round-trips through the schema and the file", async () => {
-    const path = join(folder, "round-trip.json");
-    writeFileSync(path, JSON.stringify({ commands: { "notify-landed": notify } }, null, 2));
-    const first = await run(readCommandKinds(path));
-    expect(first.error).toBeUndefined();
-    expect(first.value.commands["notify-landed"]!).toEqual({
-      ...notify,
-      exitFromStatus: false,
-      compareBase: false,
-    });
+  it.effect("an entry round-trips through the schema and the file", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "round-trip.json");
+      writeFileSync(path, JSON.stringify({ commands: { "notify-landed": notify } }, null, 2));
+      const first = yield* readCommandKinds(path);
+      expect(first.error).toBeUndefined();
+      expect(first.value.commands["notify-landed"]!).toEqual({
+        ...notify,
+        exitFromStatus: false,
+        compareBase: false,
+      });
 
-    await run(
-      updateCommandKinds(path, (file) => ({
+      yield* updateCommandKinds(path, (file) => ({
         ...file,
         commands: {
           ...file.commands,
           "notify-landed": { ...file.commands["notify-landed"]!, timeoutMinutes: 3 },
         },
-      })),
-    );
-    const again = await run(readCommandKinds(path));
-    expect(again.value.commands["notify-landed"]?.timeoutMinutes).toBe(3);
-    expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
-  });
+      }));
+      const again = yield* readCommandKinds(path);
+      expect(again.value.commands["notify-landed"]?.timeoutMinutes).toBe(3);
+      expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    }),
+  );
 
-  test("an update writes the file as stored, adding no built-in check", async () => {
-    const path = join(folder, "stored.json");
-    writeFileSync(path, JSON.stringify({ commands: { n: notify } }));
-    await run(
-      updateCommandKinds(path, (file) => ({
+  it.effect("an update writes the file as stored, adding no built-in check", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "stored.json");
+      writeFileSync(path, JSON.stringify({ commands: { n: notify } }));
+      yield* updateCommandKinds(path, (file) => ({
         ...file,
         commands: { ...file.commands, n: { ...file.commands["n"]!, timeoutMinutes: 4 } },
-      })),
-    );
-    const written = JSON.parse(readFileSync(path, "utf8"));
-    expect(Object.keys(written.commands)).toEqual(["n"]);
-    expect(written.commands.check).toBeUndefined();
-    expect(written.commands.n.timeoutMinutes).toBe(4);
+      }));
+      const written = JSON.parse(readFileSync(path, "utf8"));
+      expect(Object.keys(written.commands)).toEqual(["n"]);
+      expect(written.commands.check).toBeUndefined();
+      expect(written.commands.n.timeoutMinutes).toBe(4);
 
-    const read = await run(readCommandKinds(path));
-    expect(read.value.commands.check).toEqual(CHECK_COMMAND);
-    expect(read.value.commands["n"]?.timeoutMinutes).toBe(4);
-  });
+      const read = yield* readCommandKinds(path);
+      expect(read.value.commands.check).toEqual(CHECK_COMMAND);
+      expect(read.value.commands["n"]?.timeoutMinutes).toBe(4);
+    }),
+  );
 
-  test("a file that does not decode says why, and an update refuses it", async () => {
-    const path = join(folder, "broken.json");
-    writeFileSync(path, JSON.stringify({ commands: { bad: { boundary: "sideways" } } }));
-    const read = await run(readCommandKinds(path));
-    expect(read.value).toEqual({ commands: { check: CHECK_COMMAND } });
-    expect(read.error).toContain("does not decode");
+  it.effect("a file that does not decode says why, and an update refuses it", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "broken.json");
+      writeFileSync(path, JSON.stringify({ commands: { bad: { boundary: "sideways" } } }));
+      const read = yield* readCommandKinds(path);
+      expect(read.value).toEqual({ commands: { check: CHECK_COMMAND } });
+      expect(read.error).toContain("does not decode");
 
-    const refused = await run(Effect.flip(updateCommandKinds(path, (file) => file)));
-    expect(refused._tag).toBe("RewriteError");
-    expect(readFileSync(path, "utf8")).toContain("sideways");
-  });
+      const refused = yield* Effect.flip(updateCommandKinds(path, (file) => file));
+      expect(refused._tag).toBe("RewriteError");
+      expect(readFileSync(path, "utf8")).toContain("sideways");
+    }),
+  );
 
   test("an operator's check entry replaces the built-in one", () => {
     const file = S.decodeSync(CommandKindsFile)({

@@ -2,15 +2,16 @@
  * The floor, drawn in the page (docs/design/plugins.md, "The floor becomes a
  * view"): one project's region, its blocks and each task token at its block.
  * The positions come from `projectFloor`, which the page does not compute.
- * The HUD beside it is the plugin host's views (`plugin/hud.ts`).
+ * Above the region: each stage's and each slot's stall (`stalls.ts`). The
+ * HUD beside it is the plugin host's views (`plugin/hud.ts`).
  */
 import { useAtomValue } from "@effect/atom-react";
 import { Effect, Stream } from "effect";
 import { useEffect, useRef } from "react";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type { FactoryBox } from "foreman/factory-view";
-import { projectFloor, type ProjectFloor } from "foreman/floor-view";
+import type { FactoryBox, SlotView, StageStalls } from "foreman/factory-view";
+import { projectFloor, stallText, type ProjectFloor } from "foreman/floor-view";
 import { UiRpc, pageInputsAtom } from "./rpc.ts";
 import { terminalCard } from "./terminal-card.ts";
 
@@ -59,7 +60,12 @@ export const Floor = ({ project }: { readonly project: string | null }) => {
   const boxes = factory.value.boxes;
   const box = boxes.find((one) => one.project === project) ?? boxes[0];
   if (box === undefined) return <p data-testid="floor-empty">No project on the floor.</p>;
-  return <ProjectFloorView box={box} />;
+  return (
+    <>
+      <SlotStrip slots={factory.value.slotStalls} />
+      <ProjectFloorView box={box} />
+    </>
+  );
 };
 
 const ProjectFloorView = ({ box }: { readonly box: FactoryBox }) => {
@@ -76,8 +82,41 @@ const ProjectFloorView = ({ box }: { readonly box: FactoryBox }) => {
       token.terminal === null ? [] : [[token.key, token.terminal] as const],
     ),
   );
-  return <RegionView floor={projectFloor(box, pipeline.value.drawing)} terminals={terminals} />;
+  return (
+    <>
+      <StageStrip stalls={box.stalls} />
+      <RegionView floor={projectFloor(box, pipeline.value.drawing)} terminals={terminals} />
+    </>
+  );
 };
+
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+const StageStrip = ({ stalls }: { readonly stalls: StageStalls }) => (
+  <ul className="floor-stalls" data-testid="floor-stalls">
+    {Object.entries(stalls).map(([stage, stall]) => (
+      <li
+        key={stage}
+        className={`stall-${stall._tag}`}
+        data-testid="floor-stall"
+        data-stage={stage}
+      >
+        <strong>{stage}</strong> {stallText(stall, clock)}
+      </li>
+    ))}
+  </ul>
+);
+
+const SlotStrip = ({ slots }: { readonly slots: ReadonlyArray<SlotView> }) => (
+  <ul className="floor-stalls" data-testid="floor-slots">
+    {slots.map((slot, index) => (
+      <li key={index} className={`stall-${slot.stall._tag}`} data-testid="floor-slot">
+        <strong>slot {index + 1}</strong> {slot.task ?? stallText(slot.stall, clock)}
+      </li>
+    ))}
+  </ul>
+);
 
 /** The region, with its blocks at their drawn rectangles and tokens at their block's centre. */
 const RegionView = ({

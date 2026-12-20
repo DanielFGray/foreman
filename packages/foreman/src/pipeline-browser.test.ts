@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "@effect/vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ describe("pipeline modules browser bundle", () => {
   afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
   test("Bun.build for the browser has no node: or bun: import and no warning", async () => {
-    const here = import.meta.dir;
+    const here = import.meta.dirname;
     const entry = join(folder, "entry.ts");
     writeFileSync(
       entry,

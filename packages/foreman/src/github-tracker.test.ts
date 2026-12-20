@@ -1,11 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Duration, Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import type { GhResult } from "./github.ts";
 import { fakeGh } from "./github-fixture.ts";
 import { checkoutRepos, githubTracker, splitBody, type IssueNode } from "./github-tracker.ts";
-import type { Fleet } from "./fleet.ts";
-import type { Repository } from "./repository.ts";
+
 import { TrackerError } from "./errors.ts";
 
 const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
@@ -124,197 +123,203 @@ describe("githubTracker blocks", () => {
     return ok(JSON.stringify({ data: { repository: { issue: { id: `node-${number}` } } } }));
   };
 
-  test("addBlockedBy names the waiting issue and its blocker by node id", async () => {
-    const gh = fakeGh((args) =>
-      args.some((arg) => arg.includes("addBlockedBy"))
-        ? ok(JSON.stringify({ data: { addBlockedBy: { clientMutationId: null } } }))
-        : args.some((arg) => arg.includes("issue(number: $number) { id }"))
-          ? answerIds(args)
-          : snapshot([node(1), node(2)]),
-    );
-    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
-    await Effect.runPromise(Effect.flatMap(tracker, (t) => t.blocks("beta#1", "beta#2")));
-    const mutation = gh.calls.find((args) => args.some((arg) => arg.includes("addBlockedBy")))!;
-    expect(mutation).toContain("issue=node-2");
-    expect(mutation).toContain("blocker=node-1");
-  });
+  it.live("addBlockedBy names the waiting issue and its blocker by node id", () =>
+    Effect.gen(function* () {
+      const gh = fakeGh((args) =>
+        args.some((arg) => arg.includes("addBlockedBy"))
+          ? ok(JSON.stringify({ data: { addBlockedBy: { clientMutationId: null } } }))
+          : args.some((arg) => arg.includes("issue(number: $number) { id }"))
+            ? answerIds(args)
+            : snapshot([node(1), node(2)]),
+      );
+      const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+      yield* Effect.flatMap(tracker, (t) => t.blocks("beta#1", "beta#2"));
+      const mutation = gh.calls.find((args) => args.some((arg) => arg.includes("addBlockedBy")))!;
+      expect(mutation).toContain("issue=node-2");
+      expect(mutation).toContain("blocker=node-1");
+    }),
+  );
 
-  test("an edge the snapshot already shows is not written again", async () => {
-    const gh = fakeGh(() =>
-      snapshot([
-        node(1),
-        node(3, {
-          blockedBy: {
-            nodes: [{ number: 2, state: "OPEN", repository: { nameWithOwner: "o/r" } }],
-          },
-        }),
-      ]),
-    );
-    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
-    await Effect.runPromise(Effect.flatMap(tracker, (t) => t.blocks("beta#2", "beta#3")));
-    expect(gh.calls.some((args) => args.some((arg) => arg.includes("addBlockedBy")))).toBe(false);
-  });
+  it.live("an edge the snapshot already shows is not written again", () =>
+    Effect.gen(function* () {
+      const gh = fakeGh(() =>
+        snapshot([
+          node(1),
+          node(3, {
+            blockedBy: {
+              nodes: [{ number: 2, state: "OPEN", repository: { nameWithOwner: "o/r" } }],
+            },
+          }),
+        ]),
+      );
+      const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+      yield* Effect.flatMap(tracker, (t) => t.blocks("beta#2", "beta#3"));
+      expect(gh.calls.some((args) => args.some((arg) => arg.includes("addBlockedBy")))).toBe(false);
+    }),
+  );
 
-  test("a blocker in another repo is an outside edge that carries its state", async () => {
-    const gh = fakeGh(() =>
-      snapshot([
-        node(3, {
-          blockedBy: {
-            nodes: [
-              { number: 9, state: "OPEN", repository: { nameWithOwner: "x/y" } },
-              { number: 10, state: "CLOSED", repository: { nameWithOwner: "x/y" } },
-            ],
-          },
-        }),
-      ]),
-    );
-    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
-    const edges = await Effect.runPromise(Effect.flatMap(tracker, (t) => t.dependencies("beta")));
-    expect(edges).toEqual([
-      { item: "beta#3", dependsOn: "x/y#9", outside: { status: "open", project: "x/y" } },
-      { item: "beta#3", dependsOn: "x/y#10", outside: { status: "done", project: "x/y" } },
-    ]);
-  });
+  it.live("a blocker in another repo is an outside edge that carries its state", () =>
+    Effect.gen(function* () {
+      const gh = fakeGh(() =>
+        snapshot([
+          node(3, {
+            blockedBy: {
+              nodes: [
+                { number: 9, state: "OPEN", repository: { nameWithOwner: "x/y" } },
+                { number: 10, state: "CLOSED", repository: { nameWithOwner: "x/y" } },
+              ],
+            },
+          }),
+        ]),
+      );
+      const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+      const edges = yield* Effect.flatMap(tracker, (t) => t.dependencies("beta"));
+      expect(edges).toEqual([
+        { item: "beta#3", dependsOn: "x/y#9", outside: { status: "open", project: "x/y" } },
+        { item: "beta#3", dependsOn: "x/y#10", outside: { status: "done", project: "x/y" } },
+      ]);
+    }),
+  );
 
-  test("a task that is not a GitHub issue is refused before any write", async () => {
-    const gh = fakeGh(() => snapshot([node(1)]));
-    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
-    const exit = await Effect.runPromiseExit(
-      Effect.flatMap(tracker, (t) => t.blocks("ts-1", "beta#1")),
-    );
-    expect(exit._tag).toBe("Failure");
-    expect(gh.calls).toEqual([]);
-  });
+  it.live("a task that is not a GitHub issue is refused before any write", () =>
+    Effect.gen(function* () {
+      const gh = fakeGh(() => snapshot([node(1)]));
+      const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(Effect.provide(gh.layer));
+      const exit = yield* Effect.exit(Effect.flatMap(tracker, (t) => t.blocks("ts-1", "beta#1")));
+      expect(exit._tag).toBe("Failure");
+      expect(gh.calls).toEqual([]);
+    }),
+  );
 });
 
 describe("githubTracker reads", () => {
-  test("labeled reads include closed issues", async () => {
-    const { calls, tracker } = closedScheduleGithub();
-    const found = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("labeled reads include closed issues", () =>
+    Effect.gen(function* () {
+      const { calls, tracker } = closedScheduleGithub();
+      const found = yield* Effect.gen(function* () {
         const t = yield* tracker;
         return yield* t.labeled("beta", "schedule:retro");
-      }),
-    );
-    expect(found.map((issue) => [issue.id, issue.status])).toEqual([["beta#9", "done"]]);
-    expect(calls.some((args) => args.some((arg) => arg.includes("states: [OPEN, CLOSED]")))).toBe(
-      true,
-    );
-  });
+      });
+      expect(found.map((issue) => [issue.id, issue.status])).toEqual([["beta#9", "done"]]);
+      expect(calls.some((args) => args.some((arg) => arg.includes("states: [OPEN, CLOSED]")))).toBe(
+        true,
+      );
+    }),
+  );
 
-  test("labeled reads every page", async () => {
-    const { calls, tracker } = paginatedScheduleGithub();
-    const found = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("labeled reads every page", () =>
+    Effect.gen(function* () {
+      const { calls, tracker } = paginatedScheduleGithub();
+      const found = yield* Effect.gen(function* () {
         const t = yield* tracker;
         return yield* t.labeled("beta", "schedule:retro");
-      }),
-    );
-    expect(found.map((issue) => issue.id)).toEqual(["beta#9", "beta#10"]);
-    expect(graphqlCalls(calls)).toBe(2);
-  });
+      });
+      expect(found.map((issue) => issue.id)).toEqual(["beta#9", "beta#10"]);
+      expect(graphqlCalls(calls)).toBe(2);
+    }),
+  );
 
-  test("ready answers the open, unassigned, unblocked tasks of one read", async () => {
-    const { calls, tracker } = github();
-    const { ready, item } = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("ready answers the open, unassigned, unblocked tasks of one read", () =>
+    Effect.gen(function* () {
+      const { calls, tracker } = github();
+      const { ready, item } = yield* Effect.gen(function* () {
         const t = yield* tracker;
         yield* t.refresh("beta");
         const ready = yield* t.ready("beta");
         const item = yield* t.lookup("beta#2");
         return { ready, item };
-      }),
-    );
-    expect(ready.map((each) => each.id)).toEqual(["beta#1"]);
-    expect(Option.map(item, (each) => [each.status, each.labels])).toEqual(
-      Option.some(["in_progress", ["size:2"]]),
-    );
-    expect(graphqlCalls(calls)).toBe(1);
-  });
+      });
+      expect(ready.map((each) => each.id)).toEqual(["beta#1"]);
+      expect(Option.map(item, (each) => [each.status, each.labels])).toEqual(
+        Option.some(["in_progress", ["size:2"]]),
+      );
+      expect(graphqlCalls(calls)).toBe(1);
+    }),
+  );
 
-  test("an issue's page comes from the project's read", async () => {
-    const { calls, tracker } = github();
-    const url = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("an issue's page comes from the project's read", () =>
+    Effect.gen(function* () {
+      const { calls, tracker } = github();
+      const url = yield* Effect.gen(function* () {
         const t = yield* tracker;
         yield* t.refresh("beta");
         return yield* t.url("beta#2");
-      }),
-    );
-    expect(url).toEqual(Option.some("https://github.com/o/r/issues/2"));
-    expect(graphqlCalls(calls)).toBe(1);
-  });
+      });
+      expect(url).toEqual(Option.some("https://github.com/o/r/issues/2"));
+      expect(graphqlCalls(calls)).toBe(1);
+    }),
+  );
 
-  test("a failed read fails every read until the next refresh", async () => {
-    const { calls, tracker } = github({ failRead: true });
-    const exits = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("a failed read fails every read until the next refresh", () =>
+    Effect.gen(function* () {
+      const { calls, tracker } = github({ failRead: true });
+      const exits = yield* Effect.gen(function* () {
         const t = yield* tracker;
         const refreshed = yield* Effect.exit(t.refresh("beta"));
         const ready = yield* Effect.exit(t.ready("beta"));
         return [refreshed._tag, ready._tag];
-      }),
-    );
-    expect(exits).toEqual(["Failure", "Failure"]);
-    expect(graphqlCalls(calls)).toBe(1);
-  });
+      });
+      expect(exits).toEqual(["Failure", "Failure"]);
+      expect(graphqlCalls(calls)).toBe(1);
+    }),
+  );
 });
 
 describe("githubTracker.add", () => {
-  test("files an open issue with its labels", async () => {
-    const calls: Array<ReadonlyArray<string>> = [];
-    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(
-      Effect.provide(
-        fakeGh((args) => {
-          calls.push(args);
-          if (args[0] === "issue" && args[1] === "create") {
-            return ok("https://github.com/o/r/issues/9\n");
-          }
-          return ok("");
-        }).layer,
-      ),
-    );
-    const id = await Effect.runPromise(
-      Effect.flatMap(tracker, (t) =>
+  it.live("files an open issue with its labels", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(
+        Effect.provide(
+          fakeGh((args) => {
+            calls.push(args);
+            if (args[0] === "issue" && args[1] === "create") {
+              return ok("https://github.com/o/r/issues/9\n");
+            }
+            return ok("");
+          }).layer,
+        ),
+      );
+      const id = yield* Effect.flatMap(tracker, (t) =>
         t.add({
           project: "beta",
           title: "new",
           description: "body",
           labels: ["size:2"],
         }),
-      ),
-    );
-    expect(id).toBe("beta#9");
-    const create = calls.find((args) => args[0] === "issue" && args[1] === "create");
-    expect(create).toEqual([
-      "issue",
-      "create",
-      "-R",
-      "o/r",
-      "--title",
-      "new",
-      "--body-file",
-      "-",
-      "--label",
-      "size:2",
-    ]);
-  });
+      );
+      expect(id).toBe("beta#9");
+      const create = calls.find((args) => args[0] === "issue" && args[1] === "create");
+      expect(create).toEqual([
+        "issue",
+        "create",
+        "-R",
+        "o/r",
+        "--title",
+        "new",
+        "--body-file",
+        "-",
+        "--label",
+        "size:2",
+      ]);
+    }),
+  );
 
-  test("files a proposed issue with a status:proposed label", async () => {
-    const calls: Array<ReadonlyArray<string>> = [];
-    const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(
-      Effect.provide(
-        fakeGh((args) => {
-          calls.push(args);
-          if (args[0] === "issue" && args[1] === "create") {
-            return ok("https://github.com/o/r/issues/10\n");
-          }
-          return ok("");
-        }).layer,
-      ),
-    );
-    await Effect.runPromise(
-      Effect.flatMap(tracker, (t) =>
+  it.live("files a proposed issue with a status:proposed label", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const tracker = githubTracker(() => Effect.succeed("o/r")).pipe(
+        Effect.provide(
+          fakeGh((args) => {
+            calls.push(args);
+            if (args[0] === "issue" && args[1] === "create") {
+              return ok("https://github.com/o/r/issues/10\n");
+            }
+            return ok("");
+          }).layer,
+        ),
+      );
+      yield* Effect.flatMap(tracker, (t) =>
         t.add({
           project: "beta",
           title: "idea",
@@ -322,49 +327,53 @@ describe("githubTracker.add", () => {
           labels: [],
           status: "proposed",
         }),
-      ),
-    );
-    const create = calls.find((args) => args[0] === "issue" && args[1] === "create");
-    expect(create).toContain("status:proposed");
-  });
+      );
+      const create = calls.find((args) => args[0] === "issue" && args[1] === "create");
+      expect(create).toContain("status:proposed");
+    }),
+  );
 });
 
 describe("githubTracker.claim", () => {
-  test("re-reads until the claim shows", async () => {
-    const { calls, tracker } = github({ lag: 2 });
-    await Effect.gen(function* () {
-      const t = yield* tracker;
-      const fiber = yield* Effect.forkChild(t.claim("beta#1"));
-      yield* TestClock.adjust(Duration.seconds(5));
-      yield* Fiber.join(fiber);
-    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
-    const edit = calls.find((args) => args[0] === "issue" && args[1] === "edit");
-    expect(edit).toEqual([
-      "issue",
-      "edit",
-      "1",
-      "-R",
-      "o/r",
-      "--add-label",
-      "status:in_progress",
-      "--add-assignee",
-      "@me",
-    ]);
-    // One read before the write, then three until the claim shows.
-    expect(calls.filter((args) => args.includes("repos/o/r/issues/1"))).toHaveLength(4);
-  });
+  it.live("re-reads until the claim shows", () =>
+    Effect.gen(function* () {
+      const { calls, tracker } = github({ lag: 2 });
+      yield* Effect.gen(function* () {
+        const t = yield* tracker;
+        const fiber = yield* Effect.forkChild(t.claim("beta#1"));
+        yield* TestClock.adjust(Duration.seconds(5));
+        yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer()));
+      const edit = calls.find((args) => args[0] === "issue" && args[1] === "edit");
+      expect(edit).toEqual([
+        "issue",
+        "edit",
+        "1",
+        "-R",
+        "o/r",
+        "--add-label",
+        "status:in_progress",
+        "--add-assignee",
+        "@me",
+      ]);
+      // One read before the write, then three until the claim shows.
+      expect(calls.filter((args) => args.includes("repos/o/r/issues/1"))).toHaveLength(4);
+    }),
+  );
 
-  test("fails after 30 seconds when the claim never shows", async () => {
-    const { tracker } = github({ lag: Number.POSITIVE_INFINITY });
-    const error = await Effect.gen(function* () {
-      const t = yield* tracker;
-      const fiber = yield* Effect.forkChild(Effect.flip(t.claim("beta#1")));
-      yield* TestClock.adjust(Duration.seconds(31));
-      return yield* Fiber.join(fiber);
-    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
-    expect(error).toBeInstanceOf(TrackerError);
-    expect(error.detail).toContain("30 seconds");
-  });
+  it.live("fails after 30 seconds when the claim never shows", () =>
+    Effect.gen(function* () {
+      const { tracker } = github({ lag: Number.POSITIVE_INFINITY });
+      const error = yield* Effect.gen(function* () {
+        const t = yield* tracker;
+        const fiber = yield* Effect.forkChild(Effect.flip(t.claim("beta#1")));
+        yield* TestClock.adjust(Duration.seconds(31));
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer()));
+      expect(error).toBeInstanceOf(TrackerError);
+      expect(error.detail).toContain("30 seconds");
+    }),
+  );
 });
 
 describe("splitBody", () => {
@@ -377,10 +386,10 @@ describe("splitBody", () => {
 });
 
 describe("checkoutRepos", () => {
-  test("repoAt reads a checkout's repo once, and never reads the registry", async () => {
-    const calls: Array<string | undefined> = [];
-    const repos = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("repoAt reads a checkout's repo once, and never reads the registry", () =>
+    Effect.gen(function* () {
+      const calls: Array<string | undefined> = [];
+      const repos = yield* Effect.gen(function* () {
         // Any read of the policy would resolve the project set on every reading.
         const { repoAt } = yield* checkoutRepos(
           Effect.die("repoAt read the policy") as Effect.Effect<never>,
@@ -393,9 +402,9 @@ describe("checkoutRepos", () => {
             return ok(`o/${options.cwd?.slice(1)}\n`);
           }).layer,
         ),
-      ),
-    );
-    expect(repos).toEqual(["o/a", "o/a", "o/b"]);
-    expect(calls).toEqual(["/a", "/b"]);
-  });
+      );
+      expect(repos).toEqual(["o/a", "o/a", "o/b"]);
+      expect(calls).toEqual(["/a", "/b"]);
+    }),
+  );
 });

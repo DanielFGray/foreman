@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, FileSystem, Option, PlatformError, Sink, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import type { LiveTerminal } from "./fleet.ts";
@@ -101,19 +101,23 @@ describe("Machine.available", () => {
   const read = (meminfo: string | undefined) => {
     const proc = fakeProc();
     if (meminfo !== undefined) proc.files.set("/proc/meminfo", meminfo);
-    return Effect.runPromise(machineOver(proc, quiet).pipe(Effect.flatMap((m) => m.available)));
+    return machineOver(proc, quiet).pipe(Effect.flatMap((m) => m.available));
   };
 
-  test("reads MemAvailable as bytes", async () => {
-    expect(await read("MemTotal: 1000 kB\nMemAvailable:    8137080 kB\nBuffers: 1 kB\n")).toEqual(
-      Option.some(8137080 * 1024),
-    );
-  });
+  it.live("reads MemAvailable as bytes", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* read("MemTotal: 1000 kB\nMemAvailable:    8137080 kB\nBuffers: 1 kB\n"),
+      ).toEqual(Option.some(8137080 * 1024));
+    }),
+  );
 
-  test("a meminfo without MemAvailable, or none, is none", async () => {
-    expect(await read("MemTotal: 1000 kB\n")).toEqual(Option.none());
-    expect(await read(undefined)).toEqual(Option.none());
-  });
+  it.live("a meminfo without MemAvailable, or none, is none", () =>
+    Effect.gen(function* () {
+      expect(yield* read("MemTotal: 1000 kB\n")).toEqual(Option.none());
+      expect(yield* read(undefined)).toEqual(Option.none());
+    }),
+  );
 });
 
 describe("Machine.power", () => {
@@ -151,83 +155,85 @@ describe("Machine.power", () => {
     return proc;
   };
 
-  test("rolls PSS up to terminals, the task and the project, and names the leftover", async () => {
-    const power = await Effect.runPromise(
-      machineOver(world(), quiet).pipe(Effect.flatMap((m) => m.power([agent, hand], places))),
-    );
-    const view = Option.getOrThrow(power);
-    expect(view.machine).toEqual({
-      total: 16000000 * 1024,
-      psi: { some: 3, full: 1 },
-      load: { one: 1, five: 2, fifteen: 3 },
-      cpu: null,
-    });
-    // 101 has no smaps_rollup, so its 25 resident pages stand in for PSS.
-    expect(view.terminals.map((t) => [t.address, t.pss, t.processes, t.cpu])).toEqual([
-      ["t1", 600 * 1024 + 25 * 4096, 2, null],
-      ["t2", 8 * 1024, 1, null],
-    ]);
-    expect(view.leftovers).toEqual([
-      {
-        pid: 200,
-        name: "bun",
-        cwd: "/data/worktrees/app/ts-1/packages",
-        pss: 3500 * 1024,
-        project: "app",
-        task: "ts-1",
-        kind: "running",
-        since: 1000 * 1000 + 70,
-      },
-    ]);
-    expect(view.tasks).toEqual([
-      { task: "ts-1", project: "app", pss: (600 + 3500) * 1024 + 25 * 4096, cpu: null },
-    ]);
-    expect(view.projects.map((line) => [line.project, line.pss])).toEqual([
-      ["app", (600 + 3500 + 8) * 1024 + 25 * 4096],
-    ]);
-  });
+  it.live("rolls PSS up to terminals, the task and the project, and names the leftover", () =>
+    Effect.gen(function* () {
+      const power = yield* machineOver(world(), quiet).pipe(
+        Effect.flatMap((m) => m.power([agent, hand], places)),
+      );
+      const view = Option.getOrThrow(power);
+      expect(view.machine).toEqual({
+        total: 16000000 * 1024,
+        psi: { some: 3, full: 1 },
+        load: { one: 1, five: 2, fifteen: 3 },
+        cpu: null,
+      });
+      // 101 has no smaps_rollup, so its 25 resident pages stand in for PSS.
+      expect(view.terminals.map((t) => [t.address, t.pss, t.processes, t.cpu])).toEqual([
+        ["t1", 600 * 1024 + 25 * 4096, 2, null],
+        ["t2", 8 * 1024, 1, null],
+      ]);
+      expect(view.leftovers).toEqual([
+        {
+          pid: 200,
+          name: "bun",
+          cwd: "/data/worktrees/app/ts-1/packages",
+          pss: 3500 * 1024,
+          project: "app",
+          task: "ts-1",
+          kind: "running",
+          since: 1000 * 1000 + 70,
+        },
+      ]);
+      expect(view.tasks).toEqual([
+        { task: "ts-1", project: "app", pss: (600 + 3500) * 1024 + 25 * 4096, cpu: null },
+      ]);
+      expect(view.projects.map((line) => [line.project, line.pss])).toEqual([
+        ["app", (600 + 3500 + 8) * 1024 + 25 * 4096],
+      ]);
+    }),
+  );
 
-  test("the second reading measures CPU from the ticks used between them", async () => {
-    const proc = world();
-    proc.files.set("/proc/stat", "cpu  100 0 100 700 100 0 0 0\nbtime 1000\n");
-    const both = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("the second reading measures CPU from the ticks used between them", () =>
+    Effect.gen(function* () {
+      const proc = world();
+      proc.files.set("/proc/stat", "cpu  100 0 100 700 100 0 0 0\nbtime 1000\n");
+      const both = yield* Effect.gen(function* () {
         const m = yield* machineOver(proc, quiet);
         const first = yield* m.power([agent], places);
         // Elapsed time is the real clock's: wait for it to be non-zero.
         const read = Date.now();
-        yield* Effect.promise(() => until(() => Date.now() > read, "the clock to move"));
+        yield* until(() => Date.now() > read, "the clock to move");
         proc.process(100, "claude", 1, { pssKb: 600 }, "/data/worktrees/app/ts-1", 50);
         proc.files.set("/proc/stat", "cpu  250 0 150 850 150 0 0 0\nbtime 1000\n");
         return [first, yield* m.power([agent], places)] as const;
-      }),
-    );
-    expect(Option.getOrThrow(both[0]).terminals[0]?.cpu).toBeNull();
-    expect(Option.getOrThrow(both[0]).machine.cpu).toBeNull();
-    const cpu = Option.getOrThrow(both[1]).terminals[0]?.cpu;
-    expect(cpu).toBeGreaterThan(0);
-    expect(Option.getOrThrow(both[1]).machine.cpu).toBeCloseTo(50);
-  });
+      });
+      expect(Option.getOrThrow(both[0]).terminals[0]?.cpu).toBeNull();
+      expect(Option.getOrThrow(both[0]).machine.cpu).toBeNull();
+      const cpu = Option.getOrThrow(both[1]).terminals[0]?.cpu;
+      expect(cpu).toBeGreaterThan(0);
+      expect(Option.getOrThrow(both[1]).machine.cpu).toBeCloseTo(50);
+    }),
+  );
 
-  test("history grows by a reading, and a machine with no meminfo reads as none", async () => {
-    const proc = world();
-    const [first, second, none] = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("history grows by a reading, and a machine with no meminfo reads as none", () =>
+    Effect.gen(function* () {
+      const proc = world();
+      const [first, second, none] = yield* Effect.gen(function* () {
         const m = yield* machineOver(proc, quiet);
         const first = yield* m.power([], places);
         const second = yield* m.power([], places);
         proc.files.delete("/proc/meminfo");
         return [first, second, yield* m.power([], places)] as const;
-      }),
-    );
-    const points = (reading: typeof first) =>
-      Option.getOrThrow(reading).history.map((level) => level.points.length);
-    // Two readings inside one step average into one point at every level.
-    expect(points(first)).toEqual([1, 1, 1, 1]);
-    expect(points(second)).toEqual([1, 1, 1, 1]);
-    expect(Option.getOrThrow(first).history[0]?.points[0]?.used).toBe(12000000 * 1024);
-    expect(none).toEqual(Option.none());
-  });
+      });
+      const points = (reading: typeof first) =>
+        Option.getOrThrow(reading).history.map((level) => level.points.length);
+      // Two readings inside one step average into one point at every level.
+      expect(points(first)).toEqual([1, 1, 1, 1]);
+      expect(points(second)).toEqual([1, 1, 1, 1]);
+      expect(Option.getOrThrow(first).history[0]?.points[0]?.used).toBe(12000000 * 1024);
+      expect(none).toEqual(Option.none());
+    }),
+  );
 
   describe("kernel kills", () => {
     const line = JSON.stringify({
@@ -236,42 +242,44 @@ describe("Machine.power", () => {
         "Out of memory: Killed process 101 (bun) total-vm:1kB, anon-rss:2000kB, file-rss:48kB, shmem-rss:0kB, UID:1000",
     });
 
-    test("a kill of a process this reading saw takes its task, and the log is read once a minute", async () => {
-      const journal = fakeJournal({ code: 0, out: `${line}\n` });
-      const view = await Effect.runPromise(
+    it.live(
+      "a kill of a process this reading saw takes its task, and the log is read once a minute",
+      () =>
         Effect.gen(function* () {
-          const m = yield* machineOver(world(), journal);
-          yield* m.power([agent], places);
-          return Option.getOrThrow(yield* m.power([agent], places));
+          const journal = fakeJournal({ code: 0, out: `${line}\n` });
+          const view = yield* Effect.gen(function* () {
+            const m = yield* machineOver(world(), journal);
+            yield* m.power([agent], places);
+            return Option.getOrThrow(yield* m.power([agent], places));
+          });
+          expect(view.kills).toEqual([
+            {
+              at: 1796409960222,
+              pid: 101,
+              name: "bun",
+              bytes: 2048 * 1024,
+              project: "app",
+              task: "ts-1",
+              terminal: "t1",
+              how: "seen",
+            },
+          ]);
+          expect(journal.calls).toEqual(["journalctl"]);
         }),
-      );
-      expect(view.kills).toEqual([
-        {
-          at: 1796409960222,
-          pid: 101,
-          name: "bun",
-          bytes: 2048 * 1024,
-          project: "app",
-          task: "ts-1",
-          terminal: "t1",
-          how: "seen",
-        },
-      ]);
-      expect(journal.calls).toEqual(["journalctl"]);
-    });
+    );
 
-    test("no entries is an empty list, and a journal that fails is unknown", async () => {
-      const kills = (journal: ReturnType<typeof fakeJournal>) =>
-        Effect.runPromise(
+    it.live("no entries is an empty list, and a journal that fails is unknown", () =>
+      Effect.gen(function* () {
+        const kills = (journal: ReturnType<typeof fakeJournal>) =>
           machineOver(world(), journal).pipe(
             Effect.flatMap((m) => m.power([], places)),
             Effect.map((power) => Option.getOrThrow(power).kills),
-          ),
-        );
-      expect(await kills(fakeJournal({ code: 1, out: "" }))).toEqual([]);
-      expect(
-        await kills(fakeJournal({ code: 1, out: "", err: "Failed to open journal" })),
-      ).toBeNull();
-    });
+          );
+        expect(yield* kills(fakeJournal({ code: 1, out: "" }))).toEqual([]);
+        expect(
+          yield* kills(fakeJournal({ code: 1, out: "", err: "Failed to open journal" })),
+        ).toBeNull();
+      }),
+    );
   });
 });

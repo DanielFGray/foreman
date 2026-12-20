@@ -1,6 +1,6 @@
 /**
- * What a process that runs the dispatcher needs from foreman, and the service
- * set the command line runs on too, so the two cannot be composed differently.
+ * The shared service composition for the dispatcher and one-shot commands.
+ * The dispatcher probes usage; one-shot commands read its published usage.
  *
  * The dispatcher has one way to run: inside `foreman serve` (`serve.ts`), which
  * builds a `Host` in a scope, runs its `run` supervised, and writes each
@@ -34,6 +34,7 @@ import { Repository } from "./repository.ts";
 import { RepositoryError } from "./errors.ts";
 import { Signals } from "./signals.ts";
 import { telemetry } from "./telemetry.ts";
+import { quotaOn } from "./quota-reading.ts";
 
 /**
  * Every service the dispatcher and the one-shot commands read.
@@ -53,22 +54,29 @@ import { telemetry } from "./telemetry.ts";
  * `store` is the one connection to the task store: Records, the registry in
  * `Settings` and run recording all read it, and a layer value is built once.
  */
-export const services = Layer.provideMerge(
-  Dispatcher.Default,
-  Layer.mergeAll(
-    HcFleet,
-    settingsLayer,
-    Registry.layerSql,
-    Records.layer,
-    Prompts.Default,
-    Quota.Default,
-    Machine.Default,
-    Repository.Default,
-    Signals.live,
-    logging(),
-    telemetry.pipe(Layer.provide(settingsLayer)),
-  ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
+const servicesOn = <QE, QR>(quota: Layer.Layer<Quota, QE, QR>) =>
+  Layer.provideMerge(
+    Dispatcher.Default,
+    Layer.mergeAll(
+      HcFleet,
+      settingsLayer,
+      Registry.layerSql,
+      Records.layer,
+      Prompts.Default,
+      quota,
+      Machine.Default,
+      Repository.Default,
+      Signals.live,
+      logging(),
+      telemetry.pipe(Layer.provide(settingsLayer)),
+    ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
+  ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
+
+/** One-shot CLI commands read the running serve's published quota. */
+export const services = servicesOn(quotaOn(Quota.Default));
+
+/** The supervised dispatcher is the sole live prober. */
+const hostServices = servicesOn(Quota.Default);
 
 /** What `foreman project add` needs: git, to read a checkout and its remote, and the multiplexer, to tell a worker's terminal from the operator's. */
 export const projectServices = Layer.merge(Repository.Default, HcFleet);
@@ -85,9 +93,12 @@ export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Regist
  * What `foreman intake` needs: the store's registry, the quota reading that
  * refuses a held rung, the multiplexer and the instructions.
  */
-export const intakeServices = Layer.mergeAll(Quota.Default, HcFleet, Prompts.Default).pipe(
-  Layer.provideMerge(storeServices),
-);
+export const intakeServices = Layer.mergeAll(
+  quotaOn(Quota.Default),
+  HcFleet,
+  Prompts.Default,
+  settingsLayer,
+).pipe(Layer.provideMerge(storeServices));
 
 /**
  * Services the UI server's handlers need for the life of serve. No long-lived
@@ -121,8 +132,8 @@ export const uiServicesOn = <E, R, QE, QR, SE, SR, LE, LR>(
     Layer.provideMerge(logins),
   );
 
-/** The services of `uiServicesOn` over hc, the providers' own quota endpoints and this machine's logins. */
-export const uiServices = uiServicesOn(HcFleet, Quota.Default, store, Logins.layer);
+/** The UI services over hc, serve's published quota and this machine's logins. */
+export const uiServices = uiServicesOn(HcFleet, quotaOn(Quota.Default), store, Logins.layer);
 
 /**
  * The work queue and the task list for one project or for every registered
@@ -172,6 +183,7 @@ export const queueOf = (project: Option.Option<string>) =>
 export const breakNotes = Effect.gen(function* () {
   const ladder = yield* readLadder;
   const quota = yield* Quota;
+  const settings = yield* Settings;
   const now = new Date();
   const accounts = yield* Effect.forEach(
     accountsOf(ladder),
@@ -181,15 +193,18 @@ export const breakNotes = Effect.gen(function* () {
           ...usage,
           rungs: rungsOn(ladder, usage.account),
           reviewers: [],
-          onBreak: breakOf(usage, now),
+          onBreak: breakOf(usage, now, settings.paceOf(usage.account)),
         })),
         Effect.option,
       ),
     { concurrency: "unbounded" },
   ).pipe(Effect.map(Arr.getSomes));
+  // The bottom level holds the size-1 and size-2 starts, so a break there stops those. A
+  // larger or unlabeled task may still start above it, which the note does not claim.
   const next = authorFor(
     ladder,
     [],
+    1,
     walledSeats(accounts).author,
     new Set(),
     new Map(),
@@ -226,15 +241,15 @@ export const queueRowsOf = (project: Option.Option<string>) =>
  * tracer foreman sets apply to them and to nothing else in the host.
  */
 export const buildHost = Effect.gen(function* () {
-  const context = yield* Layer.build(services);
+  const context = yield* Layer.build(hostServices);
   const dispatcher = Context.get(context, Dispatcher);
   const repository = Context.get(context, Repository);
-  const headOfCode = repository.head(import.meta.dir).pipe(Effect.option);
+  const headOfCode = repository.head(import.meta.dirname).pipe(Effect.option);
   if (loadedCommit === undefined) {
     const head = yield* headOfCode;
     if (Option.isSome(head)) loadedCommit = head.value;
   }
-  const codeMoved = codeMovedFrom(repository, loadedCommit, import.meta.dir);
+  const codeMoved = codeMovedFrom(repository, loadedCommit, import.meta.dirname);
   return {
     /** Each reading of the world, replaced whole. */
     state: dispatcher.state,

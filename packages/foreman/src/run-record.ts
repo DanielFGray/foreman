@@ -34,9 +34,9 @@ export const poolFor = (spends: Spends, harness: string): string =>
  * false fact in the table the operator chooses models from. The `defects` table
  * is left alone for the same reason.
  *
- * `correction` is never written: a correction is a second attempt on the same
- * slice, which the coordinator pairs by task rather than foreman seeing it as a
- * separate event.
+ * A correction round is a run of its own, written with work `correction`: the
+ * lap's author answering a reviewer's findings, in the harness session it
+ * resumes.
  */
 export const newRunFor = (input: {
   readonly task: Pick<Item, "id" | "title" | "project" | "labels">;
@@ -53,6 +53,10 @@ export const newRunFor = (input: {
   readonly commit?: string | undefined;
   /** An author on the operator's own branch records the commit it starts from. */
   readonly base?: string | undefined;
+  /** The harness session the run starts in or resumes, when foreman chose its id. */
+  readonly session?: string | undefined;
+  /** The run answers a reviewer's findings as a round of the lap's author. */
+  readonly correction?: boolean | undefined;
 }): NewRunInput => ({
   project: input.task.project,
   task: input.task.id,
@@ -64,7 +68,15 @@ export const newRunFor = (input: {
   model: input.model ?? input.harness,
   rung: input.rung,
   node: input.node,
-  work: input.role === "review" ? "review" : isResearch(input.task) ? "research" : "build",
+  work:
+    input.role === "review"
+      ? "review"
+      : input.correction === true
+        ? "correction"
+        : isResearch(input.task)
+          ? "research"
+          : "build",
+  session: input.session,
   commit: input.commit,
   base: input.base,
   // `||`, not `??`: the table starts sizes at 1, so a `size:0` label reads as none.

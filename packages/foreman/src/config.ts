@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import { Paths } from "./paths.ts";
+import { DEFAULT_PACE, type Pace } from "./quota.ts";
 
 /** Everything foreman needs to know before it can dispatch anything. */
 export class Settings extends Context.Service<Settings, SettingsShape>()("Settings") {}
@@ -18,11 +19,11 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
     const paths = yield* Paths;
     const file = paths.configFile;
 
-    // Imported rather than read and parsed: Bun's loader accepts comments and
-    // trailing commas in .jsonc, so the config can explain itself without
-    // pulling in a parser or stripping comments by hand — which breaks on the
-    // first "//" inside a string. The loader keys this off the extension, so a
-    // config named .json is parsed strictly and comments in it are an error.
+    // Parsed as JSONC by Bun's own parser, so the config can explain itself
+    // with comments and trailing commas; stripping comments by hand breaks on
+    // the first "//" inside a string. Read and parsed, not imported: an import
+    // is cached for the process, and a test runner's module loader need not
+    // read .jsonc at all.
     //
     // A missing file is the configuration of someone who has not written one:
     // every field has a default, so it decodes as an empty file. A file that is
@@ -31,7 +32,10 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
     const raw = yield* (
       present
         ? Effect.tryPromise({
-            try: () => import(file).then((module) => module.default as unknown),
+            try: () =>
+              Bun.file(file)
+                .text()
+                .then((text): unknown => Bun.JSONC.parse(text)),
             catch: (cause) => new ConfigError({ detail: `reading ${file}: ${cause}` }),
           })
         : Effect.succeed({} as unknown)
@@ -51,10 +55,11 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
       // every span to a doubled path the collector does not serve.
       otlpEndpoint: raw.otlpEndpoint.replace(/\/+$/, ""),
       staleAfter: raw.staleAfterHours,
-      coachWindow: raw.coachWindowMinutes,
       stallGrace: raw.stallGraceMinutes,
+      idleGrace: raw.idleGraceMinutes,
       landedWindow: raw.landedWindowDays,
       attemptsPerLevel: raw.attemptsPerLevel,
+      paceOf: (account) => ({ ...raw.pacing.default, ...raw.pacing.accounts[account] }),
     });
   },
 );
@@ -82,11 +87,10 @@ interface SettingsShape {
   /** OTLP/HTTP collector base URL, without the signal path. */
   readonly otlpEndpoint: string;
 
-  /** Minutes an author's agent survives its handoff, for a reviewer to coach. */
-  readonly coachWindow: number;
-
   /** Minutes an agent may sit idle without naming an exit before foreman takes over. */
   readonly stallGrace: number;
+  /** Minutes the fleet may sit idle before the operator is told. */
+  readonly idleGrace: number;
   readonly landedWindow: number;
 
   /**
@@ -101,10 +105,29 @@ interface SettingsShape {
    * immediately, so it spends none of this budget.
    */
   readonly attemptsPerLevel: number;
+
+  /** The pace of the account named `account` (`spendsName`): its own settings over the defaults. */
+  readonly paceOf: (account: string) => Pace;
 }
 
 /** A number above zero. */
 const Positive = Schema.Number.check(Schema.isGreaterThan(0));
+
+/** A percent of a window, 0 to 100. */
+const Percent = Schema.Finite.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(100),
+);
+
+/** Pace settings as the file spells them: each number optional, the default filling the rest. */
+const PaceFile = Schema.Struct({
+  freeSharePercent: Percent.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PACE.freeSharePercent)),
+  ),
+  marginPercent: Percent.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PACE.marginPercent)),
+  ),
+});
 
 const ConfigFile = Schema.Struct({
   /** The safety poll: a tick this often even when no change signal arrived. */
@@ -153,18 +176,6 @@ const ConfigFile = Schema.Struct({
   staleAfterHours: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(24))),
 
   /**
-   * How long an author's agent is kept alive after it hands off, so the
-   * reviewer can send mechanical findings back to the session that wrote the
-   * code instead of paying a rung climb to re-derive its context.
-   *
-   * The cost is a second resident model per task in review, so this bounds it:
-   * past the window foreman closes the pane itself and the reviewer simply
-   * loses the option. Reviews are filled before new work, so the window only
-   * matters when reviews are queued behind a held project.
-   */
-  coachWindowMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(30))),
-
-  /**
    * How long an agent may sit idle without naming an exit before foreman takes
    * the task from it. An idle pane is an interrupted turn, a harness that
    * stopped mid-task, or an agent that forgot its exit; the window lets the
@@ -175,10 +186,32 @@ const ConfigFile = Schema.Struct({
   stallGraceMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(5))),
 
   /**
+   * How long the fleet may sit with no agent holding a slot and nothing
+   * startable before the attention view gains a row. Work that finishes and
+   * starts again within the window is not idleness.
+   */
+  idleGraceMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(10))),
+
+  /**
    * How far back the dashboard's landed column reaches. tasks list has no
    * limit, so the dispatcher bounds the column by this window instead.
    */
   landedWindowDays: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(7))),
+
+  /**
+   * When an account counts as ahead of its clock (docs/design/accounts.md).
+   *
+   * A window is over pace when `usedPercent > max(elapsedPercent +
+   * marginPercent, freeSharePercent)`. `default` applies to every account;
+   * `accounts` overrides either number for one account, keyed by its name as
+   * `foreman quota` prints it (`anthropic subscription`).
+   */
+  pacing: Schema.Struct({
+    default: PaceFile.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+    accounts: Schema.Record(Schema.String, PaceFile).pipe(
+      Schema.withDecodingDefault(Effect.succeed({})),
+    ),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 
 export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError", {

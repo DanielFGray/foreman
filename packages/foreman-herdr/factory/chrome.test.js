@@ -28,6 +28,7 @@ describe("fleetChip", () => {
   test("names the dispatcher's state", () => {
     expect(fleetChip(HUD, "live")).toMatchObject({ text: "running", tone: "working" });
     expect(fleetChip({ ...HUD, dispatcher: { state: "paused" } }, "live").text).toBe("paused");
+    expect(fleetChip({ ...HUD, dispatcher: { state: "draining" } }, "live").text).toBe("draining");
   });
 
   test("a failed dispatcher shows its reason in the tooltip", () => {

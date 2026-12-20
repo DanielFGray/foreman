@@ -54,7 +54,7 @@ import {
   pipelineSimulate,
   pipelineTrace,
 } from "./pipeline-command.ts";
-import { policyPause, policyResume, policySlots } from "./policy-command.ts";
+import { policyDrain, policyPause, policyResume, policySlots } from "./policy-command.ts";
 import { addToWorkQueue, moveInWorkQueue, removeFromWorkQueue } from "./store-commands.ts";
 import { projectAdd, projectList, projectRemove } from "./project-command.ts";
 import {
@@ -62,6 +62,7 @@ import {
   taskClose,
   taskComplete,
   taskDescend,
+  taskProtectionDecision,
   taskFocus,
   taskIntervene,
   taskKill,
@@ -81,7 +82,7 @@ import { Paths } from "./paths.ts";
 import { termRoute } from "./terminal-stream.ts";
 import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import type { FactoryView } from "./factory-view.ts";
-import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
+import { canvasPlace, floorOrder, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
 import { changeSummaries, taskChanges, taskDiff } from "./task-changes.ts";
 import { heavyReading } from "./heavy-queue.ts";
@@ -267,7 +268,7 @@ export const uiHandlersLayer = UiContract.toLayer(
         ),
       AgentHistory: (payload) => agentHistory(payload),
       FloorLayout: () => floorLayoutChanges,
-      FloorPlace: (payload) => infraAsDefects(floorPlace(payload)),
+      FloorOrder: (payload) => infraAsDefects(floorOrder(payload)),
       CanvasPlace: (payload) => infraAsDefects(canvasPlace(payload)),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
       Queue: (payload) =>
@@ -290,6 +291,7 @@ export const uiHandlersLayer = UiContract.toLayer(
       ModelsWrite: (payload) => infraAsDefects(modelsWrite(payload.write)),
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
       PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
+      PolicyDrain: () => infraAsDefects(policyDrain()),
       PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
       QueueAdd: (payload) => infraAsDefects(addToWorkQueue(payload.id)),
       QueueRemove: (payload) => infraAsDefects(removeFromWorkQueue(payload.id)),
@@ -659,6 +661,9 @@ const runRowAction = (id: string, action: RowAction) =>
         return yield* Effect.asVoid(taskTakeOver({ id }));
       case "focus":
         return yield* Effect.asVoid(taskFocus({ id }));
+      case "approve":
+      case "return":
+        return yield* taskProtectionDecision({ id, decision: action._tag, hold: action.hold });
       case "descend":
         return yield* Effect.asVoid(taskDescend({ id }));
       case "unassign":

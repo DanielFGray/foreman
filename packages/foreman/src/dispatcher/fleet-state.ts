@@ -1,22 +1,26 @@
 import { DateTime, Option } from "effect";
 import type { AgentRole, WaitStep, Worker } from "../fleet.ts";
-import { authoredBy, reviewerNamed, reviewedBy } from "../lap.ts";
+import { authoredBy, reviewerNamed, reviewedBy, roleAtWork, submissionOf } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
 import { isResearch, type Item } from "../records.ts";
-import { isExit, type Charge, type Run } from "tasks";
+import { blockedOf } from "../run-step.ts";
+import { isNamed, type Charge, type Run } from "tasks";
 import { aggregate } from "../hc.ts";
 import { claimsAlreadyDone } from "./placement.ts";
 import type { Active, Owned } from "./model.ts";
 
 /**
- * Whether a claimed task is the fleet's: foreman labelled its author, or one of
- * its workers holds it. Any other claim was made by hand or by another session:
+ * Whether a claimed task is the fleet's: foreman recorded an author, accepted
+ * a submitted patch, or opened a worker for it. Any other claim was made by hand:
  * it is work in progress that foreman cannot see, so it shows as working, and
  * `decisionsOf` never asks about it — nothing foreman could do would continue
  * the work on that session's own branch.
  */
 export const isFleetWork = (claimed: Active): boolean =>
-  claimed.worker !== undefined || authoredBy(claimed.task) !== undefined;
+  claimed.worker !== undefined || hasPipelineAuthor(claimed.task);
+
+const hasPipelineAuthor = (task: Item): boolean =>
+  authoredBy(task) !== undefined || submissionOf(task) !== undefined;
 
 /**
  * What the dashboard must ask about.
@@ -221,6 +225,9 @@ export const landedColumn = (
  * report in the task log rather than commits. Both are claims, not verdicts:
  * the reviewer confirms the already-done one against the trunk and the research
  * one against its evidence, and an ordinary rejection sends a false one back.
+ *
+ * An author that named a blocked ending hands nothing on, so its empty branch
+ * is no failure: its handoff parks the task (`held` in `run-step.ts`).
  */
 export const reviewable = (
   reviewing: ReadonlyArray<Active>,
@@ -230,9 +237,12 @@ export const reviewable = (
   readonly review: ReadonlyArray<Active>;
   readonly unbacked: ReadonlyArray<Active>;
 } => {
-  const authored = reviewing.filter(({ task }) => authoredBy(task) !== undefined);
+  const authored = reviewing.filter(({ task }) => hasPipelineAuthor(task));
   const readable = ({ task }: Active) =>
-    committed.has(task.id) || claimsAlreadyDone(pipelines, task) || isResearch(task);
+    committed.has(task.id) ||
+    claimsAlreadyDone(pipelines, task) ||
+    isResearch(task) ||
+    blockedOf(task, "author") !== undefined;
   return {
     review: authored.filter(readable),
     unbacked: authored.filter((active) => !readable(active)),
@@ -296,11 +306,14 @@ export const scopeRoster = (
     const worker = withoutSpentPanes(listed, task);
     kept.add(worker.task);
     scoped.set(worker.task, worker);
-    const pane = worker.roles.get(reviewedBy(task) ? "review" : "author");
+    // The pane judged is the agent at work: the author's while it answers a
+    // correction round, though the reviewer that sent it is still open.
+    const role = roleAtWork(task);
+    const pane = worker.roles.get(role);
     owned.push({
       task,
       worker: { ...worker, state: pane?.state ?? "gone", since: pane?.since },
-      kind: reviewedBy(task) ?? authoredBy(task),
+      kind: role === "review" ? reviewedBy(task) : authoredBy(task),
     });
   }
   return {
@@ -339,8 +352,8 @@ const withoutSpentPanes = (worker: Worker, task: Item): Worker => {
  * What a wait on a task's agents does next, for one role or every role.
  *
  * A working pane is waited on until its turn ends (`turn`), whatever its run
- * says: a reviewer waits this way on the correction turn it sent an author
- * whose run had closed. An idle pane whose run is open and has named no exit
+ * says: a reviewer waits this way on the correction round it sent, whose
+ * author run is open beside the reviewer's own. An idle pane whose run is open and has named no exit
  * is still at work, because an agent's turn can end mid-task (a retry, a turn
  * that ends before its next tool call) and only settle may call that a stop;
  * it waits for the next store write (`idle`), which an exit or settle's stop
@@ -371,7 +384,7 @@ export const waitStepOf = (
 const runOf = (task: Pick<Item, "runs">, role: AgentRole): "none" | "open" | "over" => {
   const run = task.runs.findLast((candidate) => candidate.role === role);
   if (run === undefined) return "none";
-  return !run.open || Option.exists(run.ending, isExit) ? "over" : "open";
+  return !run.open || Option.exists(run.ending, isNamed) ? "over" : "open";
 };
 
 /**

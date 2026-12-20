@@ -90,7 +90,8 @@ An interrupt ends the command with SIGTERM.
 
 Every run that holds a slot writes one row to `heavy_runs` in the task store's
 database, which foreman uses for its other records: start and end, exit status,
-wall and waiting minutes, peak bytes (null with no scope), the tree it ran on,
+wall and waiting minutes, peak bytes (null with no scope), the tree and prefix it ran on
+(a row without a prefix is never reused),
 whether it is a reuse (below), working directory,
 the project (the checkout holding the directory), the task (when the directory
 is a foreman task's worktree), the command and the label. A failed write is
@@ -104,8 +105,12 @@ A run is not repeated on a tree it already passed on. Before it takes a ticket,
 `foreman heavy` builds the **tree** of its working directory: git's tree hash of
 the committed files with uncommitted and untracked edits applied (ignored files
 left out), made through a temporary index so the checkout's own index is never
-written. Each run records that tree. When the last real run of the same command
-on the same tree, in a checkout of the same repository, exited 0, the new run
+written (`Repository.treeOf`). Each run records that tree and its **prefix**,
+the directory's path within its checkout (`git rev-parse --show-prefix`). One
+tree holds many directories, so a green run counts only for the same prefix:
+`bun run test:unit` in one package says nothing about another's. When the last
+real run of the same command on the same tree and prefix, in a checkout of the
+same repository, exited 0, the new run
 prints when and where it passed, records a row with `reused = 1`, and exits 0
 without waiting for a slot. A red last run always runs again, so a flaky pass
 cannot hide a later failure. `--force` runs the command anyway. A nested call

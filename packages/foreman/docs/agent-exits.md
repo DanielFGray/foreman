@@ -19,6 +19,10 @@ gives what each block does for each ending.
 - **process ending**: how a run stopped when no exit was named: `stopped` (the
   agent ended without naming one), `vanished`, `walled`, `released` or
   `canceled`. Foreman observes these. The operator does not declare them.
+- **blocked ending**: `blocked-decision`, `blocked-prerequisite`,
+  `blocked-stale-brief` or `blocked-environment`. The agent names it, as it
+  names an exit, to say the work cannot go on whatever model tries. Every agent
+  block has them, and no drawing declares them (see "Blocked").
 - **return**: an exit wired to `queue`. The task goes back to `open`, gives up
   its claim, and waits in queue order.
 - **cycle**: a route that reaches a block it has already passed, such as review,
@@ -52,12 +56,24 @@ An agent block has `role`, `model` and `slots`, and an `exits` list. It also has
   the task's last author run. `self` charges the rung of this author block. A
   block with no rung, such as a reviewer or a command block, may not name
   `self`. An exit with no `fails` charges no rung.
+- `pass: true` (designed, not built) marks an exit of a fan-out lane that is
+  wired to a join as a pass (`docs/design/intake.md`, "Fan-out").
 - `stopped: retry` keeps the task at the block. The block's model rule then
   picks the next seat: `ladder` counts an attempt and climbs when the level is
   spent, and `reviewers` passes over every reviewer that stopped. `stopped:
-park` parks the task instead.
+park` parks the task instead. An author that stops while its branch conflicts
+  with its target parks whatever the block says, and `foreman exit` refuses it
+  every exit whose route reaches a review or a land until the branch merges
+  (`docs/design/review-gate.md`).
 - `instructions` names a file in the prompts directory. The name uses `a-z`,
   `0-9` and `-`.
+- `session` (designed, not built) says how the agent's harness session starts:
+  `fresh` (the default) or `{ "fork": "<block id>" }`, from the session of the
+  newest run at that earlier agent block in this lap. A forked block has no
+  `model`: it runs on its source's rung. It is a fork where the harness can
+  fork, else a fresh agent that reads the source session by id. Its prompt is
+  this block's own. The source block must stand before it on every path
+  (`docs/design/intake.md`, "Agent blocks: fresh or fork").
 
 **Command block.** It names a command (`of`), fills its parameters (`set`), and
 wires the exits the command declares. The built-in `check` command has the exits
@@ -72,21 +88,69 @@ the way to choose one from facts alone.
 **Land and done.** A land and a done have no exits. A conflict or a broken
 verification is a process outcome of the land, not an exit.
 
-**Correction rounds are not an exit.** A reviewer sends a correction to the live
-author with `foreman correct` inside its review run. The author stays live while
-it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
-`src/commands.ts`, which is two.
+**A correction round is a run, not an exit.** A reviewer sends mechanical
+findings with `foreman correct`. Foreman opens a new author run (work
+`correction`) in a new terminal that resumes the author's harness session, and
+the reviewer's run stays open, unless the fleet is full: then the round takes the
+reviewer's slot and that run closes `released` (no verdict, no charge), and a
+fresh review follows. The round's author names `done` when it has fixed the
+findings. That exit ends the round's run only: it never places the task, so the
+task stays at its review, and the reviewer names its own exit on the tip the
+round left (a released reviewer's place goes to the fresh review). The limit is
+`MAX_ROUNDS` in `src/lap.ts`, which is two, and it is the count of the lap's
+correction runs.
+
+## Blocked
+
+Without a blocked ending, an agent that meets a wall no model can pass (a
+missing operator decision, an unfinished prerequisite, a brief that contradicts
+the code, an environment that cannot run the work) stops with no exit. The stop
+counts as an attempt, and the next rung meets the same wall.
+
+The blocked endings are fixed in code, not drawn:
+
+- **Not a route.** A blocked run says nothing about where the task goes next,
+  so it has no wire, as a stop has none. It needs no change to a saved drawing,
+  and a drawing may not use the names for its own exits.
+- **The reason is the ending.** The run stores the blocked ending and the
+  agent's notes. The record does not depend on the drawing, so parks can be
+  counted by reason whatever the drawing becomes.
+- **Refused without a blocker.** `foreman exit` refuses a decision or a
+  prerequisite while no unfinished task blocks the task, because the park would
+  clear at once. The agent records the blocker first: a question task for a
+  decision, an edge from the prerequisite. A correction round cannot name a
+  blocked ending: its reviewer decides.
+- **The task parks.** When the agent's pane is idle its run closes, the task is
+  released and parked with the reason and the notes, and the pane is ended.
+  The park wins over a branch that no longer merges: the blocker is what the
+  next agent would meet first. No rung is charged and no attempt is counted,
+  because no model failed. The task keeps its branch, and the operator's
+  column shows it while it waits.
+- **The park clears with its blocker.** Once the task store would list the task
+  as ready, the tick clears a decision or prerequisite park that still reads as
+  its run wrote it. The store owns that rule, so the dispatcher never judges a
+  blocker itself. A park the operator rewrote stays. A stale-brief or
+  environment park names no task, so the operator clears it.
+- **It moves from its source.** A released task walks from its pipeline's
+  source when it moves again, as any released task does: a reviewer's blocked
+  ending sends the task back to its author's branch, which also sees any change
+  the decision or the prerequisite made.
+
+The prompt's Exits section lists the blocked endings, with what to record
+before each.
 
 ## Rules
 
 1. **One exit per run.** An agent names exactly one exit, with `foreman exit
 <task> <name>`, or none. A second `foreman exit` in the same run takes the
    place of the first. A name the block does not declare is refused, and the refusal lists the
-   declared names. The exit ends the open run of the caller's own role: the
+   declared names. The blocked endings are the exception: every agent block but
+   a correction round accepts them undeclared (see "Blocked"). The exit ends the newest open run of the caller's own role: the
    spawn sets `FOREMAN_ROLE` in the agent's environment, and `foreman exit`
-   refuses when the task's open run belongs to the other role. So an author
-   answering a correction round cannot end the reviewer's run. A caller with no
-   `FOREMAN_ROLE` (a person's shell) names the exit on the open agent run.
+   refuses when the caller's role has no open run. A reviewer's run and an
+   author's correction round are open together, and each ends only with its own
+   exit. A caller with no `FOREMAN_ROLE` (a person's shell) names the exit on the
+   newest open agent run.
 2. **An exit records the commit it was named on.** `foreman exit` reads the
    task's tip by its route (the branch tip, or the checkout's HEAD on a direct
    route). It writes the exit, the commit and any charged rung in one
@@ -126,13 +190,19 @@ it fixes, so the round does not move the task. The limit is `MAX_ROUNDS` in
    the permission.
 
 6. **The prompt's contract section comes from the drawing.** Foreman makes the
-   prompt from four sections, in this order:
+   prompt from these sections, in this order:
    - the task: id, title, project, and how to read it (`tasks show`);
    - the workspace: the directory and which git commands to avoid, from the
      workspace blocks;
+   - the Ripwire task map for a real task brief, generated after workspace setup
+     from the title and description with a 4,000-token budget and a five-second
+     timeout. A prompt preview without a worktree reads the repository. An empty
+     map, failure or timeout yields a short note and the prompt still renders;
    - the operator's instructions for the block;
    - the exits: one line per exit with its command and where it goes, then "Name
-     exactly one exit. If you name none, the task <retries | parks>."
+     exactly one exit. If you name none, the task <retries | parks>." An author
+     on a branch is also told that an exit handing the branch on is refused
+     while it conflicts with its target, and that a stop then parks.
 
    The instructions may use `{{ task }}`, `{{ branch }}`, `{{ base }}` and
    `{{ worktree }}`, and each name in the block's `vars`

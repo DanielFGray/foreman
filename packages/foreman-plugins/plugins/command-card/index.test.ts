@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Option, Scope, Stream, SubscriptionRef } from "effect";
 import type { CanvasAction, CanvasCommand, Op, Selectable } from "../../src/contract.ts";
 import { viewFor } from "../../src/views.ts";
@@ -28,215 +28,235 @@ const table: ReadonlyArray<CanvasAction> = [
  * The card on a wire host, fed `selection` first; `select` changes it.
  * Records the Commands the card issues.
  */
-const mounted = async (selection: Option.Option<Selectable>, offers: ReadonlyArray<Offer> = []) => {
-  const commands: Array<CanvasCommand> = [];
-  const scope = Scope.makeUnsafe();
-  const selected = await Effect.runPromise(SubscriptionRef.make(selection));
-  const keys = await Effect.runPromise(SubscriptionRef.make(false));
-  const select = (next: Selectable) =>
-    Effect.runPromise(SubscriptionRef.set(selected, Option.some(next)));
-  const canvas = {
-    command: (command: CanvasCommand) => Effect.sync(() => void commands.push(command)),
-    focus: Stream.make(Option.none<string>()),
-    selection: SubscriptionRef.changes(selected),
-    floor: Stream.empty,
-    camera: Stream.empty,
-    room: Stream.empty,
-    actions: Stream.make(table),
-  };
-  const card = await probe(
-    viewFor("command-card", "hud.bottom", "Commands", (c) =>
-      CommandCard({
-        actions: c.actions,
-        selection: c.selection,
-        offers: Stream.make(offers),
-        keys,
-      }),
-    ),
-    canvas,
-    scope,
-  );
-  const overlay = await probe(
-    viewFor("keys", "hud.overlay", "Keys", (c) => KeysOverlay({ actions: c.actions, keys })),
-    canvas,
-    scope,
-  );
-  const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
-  return { ...card, overlay, until, commands, select, close };
-};
+const mounted = (selection: Option.Option<Selectable>, offers: ReadonlyArray<Offer> = []) =>
+  Effect.gen(function* () {
+    const commands: Array<CanvasCommand> = [];
+    const scope = Scope.makeUnsafe();
+    const selected = yield* SubscriptionRef.make(selection);
+    const keys = yield* SubscriptionRef.make(false);
+    const select = (next: Selectable) => SubscriptionRef.set(selected, Option.some(next));
+    const canvas = {
+      command: (command: CanvasCommand) => Effect.sync(() => void commands.push(command)),
+      focus: Stream.make(Option.none<string>()),
+      selection: SubscriptionRef.changes(selected),
+      floor: Stream.empty,
+      camera: Stream.empty,
+      room: Stream.empty,
+      actions: Stream.make(table),
+    };
+    const card = yield* probe(
+      viewFor("command-card", "hud.bottom", "Commands", (c) =>
+        CommandCard({
+          actions: c.actions,
+          selection: c.selection,
+          offers: Stream.make(offers),
+          keys,
+        }),
+      ),
+      canvas,
+      scope,
+    );
+    const overlay = yield* probe(
+      viewFor("keys", "hud.overlay", "Keys", (c) => KeysOverlay({ actions: c.actions, keys })),
+      canvas,
+      scope,
+    );
+    const close = () => Scope.close(scope, Exit.void);
+    return { ...card, overlay, until, commands, select, close };
+  });
 
 /** A view mounted on a wire host of its own, and what its ops show. */
-const probe = async (
+const probe = (
   view: ReturnType<typeof viewFor>,
   canvas: Parameters<ReturnType<typeof viewFor>["mount"]>[1],
   scope: Scope.Closeable,
-) => {
-  const ops: Array<Op> = [];
-  const wire = makeWireHost((patch) => ops.push(...patch));
-  await Effect.runPromise(view.mount(wire, canvas).pipe(Effect.provideService(Scope.Scope, scope)));
-  /** The texts still in the tree: a removed node takes its subtree with it. */
-  const shown = () => {
-    const text = new Map<number, string>();
-    const parent = new Map<number, number>();
-    for (const op of ops) {
-      if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
-      if (op._tag === "Insert") parent.set(op.id, op.parent);
-      if (op._tag === "Remove") parent.delete(op.id);
-    }
-    const attached = (id: number): boolean => {
-      const up = parent.get(id);
-      return up === 0 || (up !== undefined && attached(up));
+) =>
+  Effect.gen(function* () {
+    const ops: Array<Op> = [];
+    const wire = makeWireHost((patch) => ops.push(...patch));
+    yield* view.mount(wire, canvas).pipe(Effect.provideService(Scope.Scope, scope));
+    /** The texts still in the tree: a removed node takes its subtree with it. */
+    const shown = () => {
+      const text = new Map<number, string>();
+      const parent = new Map<number, number>();
+      for (const op of ops) {
+        if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
+        if (op._tag === "Insert") parent.set(op.id, op.parent);
+        if (op._tag === "Remove") parent.delete(op.id);
+      }
+      const attached = (id: number): boolean => {
+        const up = parent.get(id);
+        return up === 0 || (up !== undefined && attached(up));
+      };
+      return [...text].flatMap(([id, value]) => (attached(id) ? [value] : []));
     };
-    return [...text].flatMap(([id, value]) => (attached(id) ? [value] : []));
-  };
-  const buttonId = (label: string) => {
-    const tags = new Map<number, string>();
-    const text = new Map<number, string>();
-    const parent = new Map<number, number>();
-    for (const op of ops) {
-      if (op._tag === "Create") tags.set(op.id, op.tag);
-      if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
-      if (op._tag === "Insert") parent.set(op.id, op.parent);
-      if (op._tag === "Remove") text.delete(op.id);
-    }
-    for (const [id, shownText] of text) {
-      const owner = parent.get(id);
-      if (shownText === label && owner !== undefined && tags.get(owner) === "button") return owner;
-    }
-    return undefined;
-  };
-  const inputId = () => {
-    const made = ops.find((op) => op._tag === "Create" && op.tag === "input");
-    return made?._tag === "Create" ? made.id : -1;
-  };
-  /** The key element bound to `chord`. */
-  const keyId = (chord: string) => {
-    const made = ops.findLast(
-      (op) => op._tag === "Prop" && op.name === "chord" && op.value === chord,
-    );
-    return made?._tag === "Prop" ? made.id : -1;
-  };
-  /** The last value the node `id` was given for prop `name`. */
-  const propOf = (id: number, name: string) => {
-    const set = ops.findLast((op) => op._tag === "Prop" && op.id === id && op.name === name);
-    return set?._tag === "Prop" ? set.value : undefined;
-  };
-  return { wire, shown, buttonId, inputId, keyId, propOf };
-};
+    const buttonId = (label: string) => {
+      const tags = new Map<number, string>();
+      const text = new Map<number, string>();
+      const parent = new Map<number, number>();
+      for (const op of ops) {
+        if (op._tag === "Create") tags.set(op.id, op.tag);
+        if (op._tag === "Text" || op._tag === "SetText") text.set(op.id, op.text);
+        if (op._tag === "Insert") parent.set(op.id, op.parent);
+        if (op._tag === "Remove") text.delete(op.id);
+      }
+      for (const [id, shownText] of text) {
+        const owner = parent.get(id);
+        if (shownText === label && owner !== undefined && tags.get(owner) === "button")
+          return owner;
+      }
+      return undefined;
+    };
+    const inputId = () => {
+      const made = ops.find((op) => op._tag === "Create" && op.tag === "input");
+      return made?._tag === "Create" ? made.id : -1;
+    };
+    /** The key element bound to `chord`. */
+    const keyId = (chord: string) => {
+      const made = ops.findLast(
+        (op) => op._tag === "Prop" && op.name === "chord" && op.value === chord,
+      );
+      return made?._tag === "Prop" ? made.id : -1;
+    };
+    /** The last value the node `id` was given for prop `name`. */
+    const propOf = (id: number, name: string) => {
+      const set = ops.findLast((op) => op._tag === "Prop" && op.id === id && op.name === name);
+      return set?._tag === "Prop" ? set.value : undefined;
+    };
+    return { wire, shown, buttonId, inputId, keyId, propOf };
+  });
 
 describe("the command card", () => {
-  test("with no selection it shows no action: one that always applies is under ?", async () => {
-    const card = await mounted(Option.none());
-    await card.until(() => card.buttonId("keys") !== undefined);
-    expect(card.buttonId("see everything")).toBeUndefined();
-    expect(card.buttonId("font size up")).toBeUndefined();
-    expect(card.buttonId("pin the hovered card")).toBeUndefined();
-    expect(card.buttonId("stop typing")).toBeUndefined();
-    expect(card.buttonId("prefix (twice types it)")).toBeUndefined();
-    await card.close();
-  });
+  it.live("with no selection it shows no action: one that always applies is under ?", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(Option.none());
+      yield* card.until(() => card.buttonId("keys") !== undefined);
+      expect(card.buttonId("see everything")).toBeUndefined();
+      expect(card.buttonId("font size up")).toBeUndefined();
+      expect(card.buttonId("pin the hovered card")).toBeUndefined();
+      expect(card.buttonId("stop typing")).toBeUndefined();
+      expect(card.buttonId("prefix (twice types it)")).toBeUndefined();
+      yield* card.close();
+    }),
+  );
 
-  test("a selected task adds no card action", async () => {
-    const card = await mounted(
-      Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
-    );
-    await card.until(() => card.buttonId("deselect") !== undefined);
-    expect(card.buttonId("pin the hovered card")).toBeUndefined();
-    await card.close();
-  });
+  it.live("a selected task adds no card action", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(
+        Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
+      );
+      yield* card.until(() => card.buttonId("deselect") !== undefined);
+      expect(card.buttonId("pin the hovered card")).toBeUndefined();
+      yield* card.close();
+    }),
+  );
 
-  test("a selected card adds its actions, and a click runs one on that card", async () => {
-    const card = await mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
-    await card.until(() => card.buttonId("pin the hovered card") !== undefined);
-    // A command cell: its keys stand before its text, which is the description.
-    expect(card.propOf(card.buttonId("pin the hovered card") ?? -1, "keys")).toBe("p");
-    expect(card.propOf(card.buttonId("keys") ?? -1, "keys")).toBe("?");
-    card.wire.event(card.buttonId("pin the hovered card") ?? -1, "click", {});
-    await card.until(() => card.commands.length === 1);
-    expect(card.commands).toEqual([
-      { _tag: "RunAction", name: "pin", selection: { _tag: "Card", address: "t1" } },
-    ]);
-    await card.close();
-  });
+  it.live("a selected card adds its actions, and a click runs one on that card", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
+      yield* card.until(() => card.buttonId("pin the hovered card") !== undefined);
+      // A command cell: its keys stand before its text, which is the description.
+      expect(card.propOf(card.buttonId("pin the hovered card") ?? -1, "keys")).toBe("p");
+      expect(card.propOf(card.buttonId("keys") ?? -1, "keys")).toBe("?");
+      card.wire.event(card.buttonId("pin the hovered card") ?? -1, "click", {});
+      yield* card.until(() => card.commands.length === 1);
+      expect(card.commands).toEqual([
+        { _tag: "RunAction", name: "pin", selection: { _tag: "Card", address: "t1" } },
+      ]);
+      yield* card.close();
+    }),
+  );
 
-  test("a click names the card its button was drawn for, though the selection moves on", async () => {
-    const card = await mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
-    await card.until(() => card.buttonId("pin the hovered card") !== undefined);
-    card.wire.event(card.buttonId("pin the hovered card") ?? -1, "click", {});
-    await card.select({ _tag: "Card", address: "t2" });
-    await card.until(() => card.commands.length === 1);
-    expect(card.commands).toEqual([
-      { _tag: "RunAction", name: "pin", selection: { _tag: "Card", address: "t1" } },
-    ]);
-    await card.close();
-  });
+  it.live("a click names the card its button was drawn for, though the selection moves on", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
+      yield* card.until(() => card.buttonId("pin the hovered card") !== undefined);
+      card.wire.event(card.buttonId("pin the hovered card") ?? -1, "click", {});
+      yield* card.select({ _tag: "Card", address: "t2" });
+      yield* card.until(() => card.commands.length === 1);
+      expect(card.commands).toEqual([
+        { _tag: "RunAction", name: "pin", selection: { _tag: "Card", address: "t1" } },
+      ]);
+      yield* card.close();
+    }),
+  );
 
-  test("a selection has a deselect button, which clears it", async () => {
-    const card = await mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
-    await card.until(() => card.buttonId("deselect") !== undefined);
-    card.wire.event(card.buttonId("deselect") ?? -1, "click", {});
-    await card.until(() => card.commands.length === 1);
-    expect(card.commands).toEqual([{ _tag: "Select", selection: null }]);
-    await card.close();
-  });
+  it.live("a selection has a deselect button, which clears it", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(Option.some<Selectable>({ _tag: "Card", address: "t1" }));
+      yield* card.until(() => card.buttonId("deselect") !== undefined);
+      card.wire.event(card.buttonId("deselect") ?? -1, "click", {});
+      yield* card.until(() => card.commands.length === 1);
+      expect(card.commands).toEqual([{ _tag: "Select", selection: null }]);
+      yield* card.close();
+    }),
+  );
 
-  test("no selection, no deselect button", async () => {
-    const card = await mounted(Option.none());
-    await card.until(() => card.buttonId("keys") !== undefined);
-    expect(card.buttonId("deselect")).toBeUndefined();
-    await card.close();
-  });
+  it.live("no selection, no deselect button", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(Option.none());
+      yield* card.until(() => card.buttonId("keys") !== undefined);
+      expect(card.buttonId("deselect")).toBeUndefined();
+      yield* card.close();
+    }),
+  );
 
-  test("? opens the keys overlay: every binding, the typing ones too; hide keys closes it", async () => {
-    const card = await mounted(Option.none());
-    await card.until(() => card.buttonId("keys") !== undefined);
-    expect(card.overlay.shown()).not.toContain("stop typing");
-    card.wire.event(card.buttonId("keys") ?? -1, "click", {});
-    await card.until(() => card.overlay.shown().includes("stop typing"));
-    expect(card.overlay.shown()).toEqual(
-      expect.arrayContaining([
-        "shift+escape",
-        "ctrl+a",
-        "prefix (twice types it)",
-        "unbound",
-        "tidy",
-      ]),
-    );
-    card.overlay.wire.event(card.overlay.buttonId("hide keys") ?? -1, "click", {});
-    await card.until(() => !card.overlay.shown().includes("stop typing"));
-    await card.close();
-  });
+  it.live("? opens the keys overlay: every binding, the typing ones too; hide keys closes it", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(Option.none());
+      yield* card.until(() => card.buttonId("keys") !== undefined);
+      expect(card.overlay.shown()).not.toContain("stop typing");
+      card.wire.event(card.buttonId("keys") ?? -1, "click", {});
+      yield* card.until(() => card.overlay.shown().includes("stop typing"));
+      expect(card.overlay.shown()).toEqual(
+        expect.arrayContaining([
+          "shift+escape",
+          "ctrl+a",
+          "prefix (twice types it)",
+          "unbound",
+          "tidy",
+        ]),
+      );
+      card.overlay.wire.event(card.overlay.buttonId("hide keys") ?? -1, "click", {});
+      yield* card.until(() => !card.overlay.shown().includes("stop typing"));
+      yield* card.close();
+    }),
+  );
 
-  test("the ? key opens the overlay and Escape closes it", async () => {
-    const card = await mounted(Option.none());
-    await card.until(() => card.overlay.keyId("shift+slash") !== -1);
-    card.overlay.wire.event(card.overlay.keyId("shift+slash"), "press", {});
-    await card.until(() => card.overlay.shown().includes("stop typing"));
-    card.overlay.wire.event(card.overlay.keyId("escape"), "press", {});
-    await card.until(() => !card.overlay.shown().includes("stop typing"));
-    await card.close();
-  });
+  it.live("the ? key opens the overlay and Escape closes it", () =>
+    Effect.gen(function* () {
+      const card = yield* mounted(Option.none());
+      yield* card.until(() => card.overlay.keyId("shift+slash") !== -1);
+      card.overlay.wire.event(card.overlay.keyId("shift+slash"), "press", {});
+      yield* card.until(() => card.overlay.shown().includes("stop typing"));
+      card.overlay.wire.event(card.overlay.keyId("escape"), "press", {});
+      yield* card.until(() => !card.overlay.shown().includes("stop typing"));
+      yield* card.close();
+    }),
+  );
 
-  test("an offer that answers a canvas command has the card issue it", async () => {
-    const project: Selectable = { _tag: "Project", name: "demo" };
-    const card = await mounted(Option.some(project), [
-      {
-        key: "open",
-        label: "open shell",
-        target: project,
-        confirm: false,
-        needsNotes: false,
-        disabled: false,
-        run: () => Effect.succeed({ note: "opened", then: { _tag: "Attach", address: "t9" } }),
-      },
-    ]);
-    await card.until(() => card.buttonId("open shell") !== undefined);
-    card.wire.event(card.buttonId("open shell") ?? -1, "click", {});
-    await card.until(() => card.commands.length === 1);
-    expect(card.commands).toEqual([{ _tag: "Attach", address: "t9" }]);
-    await card.until(() => card.shown().includes("opened"));
-    await card.close();
-  });
+  it.live("an offer that answers a canvas command has the card issue it", () =>
+    Effect.gen(function* () {
+      const project: Selectable = { _tag: "Project", name: "demo" };
+      const card = yield* mounted(Option.some(project), [
+        {
+          key: "open",
+          label: "open shell",
+          target: project,
+          confirm: false,
+          needsNotes: false,
+          disabled: false,
+          run: () => Effect.succeed({ note: "opened", then: { _tag: "Attach", address: "t9" } }),
+        },
+      ]);
+      yield* card.until(() => card.buttonId("open shell") !== undefined);
+      card.wire.event(card.buttonId("open shell") ?? -1, "click", {});
+      yield* card.until(() => card.commands.length === 1);
+      expect(card.commands).toEqual([{ _tag: "Attach", address: "t9" }]);
+      yield* card.until(() => card.shown().includes("opened"));
+      yield* card.close();
+    }),
+  );
 
   describe("offers from other plugins", () => {
     const ran: Array<[string, string]> = [];
@@ -257,70 +277,78 @@ describe("the command card", () => {
       offer("other", "end", { target: { _tag: "Task", id: "ts-2", project: "demo" } }),
     ];
 
-    test("an offer has a button only while its target is selected", async () => {
-      ran.length = 0;
-      const card = await mounted(
-        Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
-        offers,
-      );
-      await card.until(() => card.buttonId("kill") !== undefined);
-      expect(card.buttonId("reject")).toBeDefined();
-      expect(card.buttonId("end")).toBeUndefined();
-      await card.select({ _tag: "Task", id: "ts-2", project: "demo" });
-      await card.until(() => card.buttonId("end") !== undefined);
-      expect(card.buttonId("kill")).toBeUndefined();
-      await card.close();
-    });
+    it.live("an offer has a button only while its target is selected", () =>
+      Effect.gen(function* () {
+        ran.length = 0;
+        const card = yield* mounted(
+          Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
+          offers,
+        );
+        yield* card.until(() => card.buttonId("kill") !== undefined);
+        expect(card.buttonId("reject")).toBeDefined();
+        expect(card.buttonId("end")).toBeUndefined();
+        yield* card.select({ _tag: "Task", id: "ts-2", project: "demo" });
+        yield* card.until(() => card.buttonId("end") !== undefined);
+        expect(card.buttonId("kill")).toBeUndefined();
+        yield* card.close();
+      }),
+    );
 
-    test("a greyed offer does nothing; one that warns shows its line first, then runs on the second click", async () => {
-      ran.length = 0;
-      const card = await mounted(
-        Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
-        [
-          offer("grey", "grey", { disabled: true }),
-          offer("held", "held", { warn: Effect.succeed("the author step is off; go on?") }),
-          offer("clear", "clear", { warn: Effect.succeed(null) }),
-        ],
-      );
-      await card.until(() => card.buttonId("held") !== undefined);
-      card.wire.event(card.buttonId("grey") ?? -1, "click", {});
-      card.wire.event(card.buttonId("held") ?? -1, "click", {});
-      await card.until(() => card.shown().includes("the author step is off; go on?"));
-      expect(card.buttonId("held?")).toBeDefined();
-      expect(ran).toEqual([]);
-      card.wire.event(card.buttonId("held?") ?? -1, "click", {});
-      await card.until(() => ran.length === 1);
-      // Nothing to warn of: the first click runs it.
-      card.wire.event(card.buttonId("clear") ?? -1, "click", {});
-      await card.until(() => ran.length === 2);
-      expect(ran.map(([key]) => key)).toEqual(["held", "clear"]);
-      await card.close();
-    });
+    it.live(
+      "a greyed offer does nothing; one that warns shows its line first, then runs on the second click",
+      () =>
+        Effect.gen(function* () {
+          ran.length = 0;
+          const card = yield* mounted(
+            Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
+            [
+              offer("grey", "grey", { disabled: true }),
+              offer("held", "held", { warn: Effect.succeed("the author step is off; go on?") }),
+              offer("clear", "clear", { warn: Effect.succeed(null) }),
+            ],
+          );
+          yield* card.until(() => card.buttonId("held") !== undefined);
+          card.wire.event(card.buttonId("grey") ?? -1, "click", {});
+          card.wire.event(card.buttonId("held") ?? -1, "click", {});
+          yield* card.until(() => card.shown().includes("the author step is off; go on?"));
+          expect(card.buttonId("held?")).toBeDefined();
+          expect(ran).toEqual([]);
+          card.wire.event(card.buttonId("held?") ?? -1, "click", {});
+          yield* card.until(() => ran.length === 1);
+          // Nothing to warn of: the first click runs it.
+          card.wire.event(card.buttonId("clear") ?? -1, "click", {});
+          yield* card.until(() => ran.length === 2);
+          expect(ran.map(([key]) => key)).toEqual(["held", "clear"]);
+          yield* card.close();
+        }),
+    );
 
-    test("one that ends work asks twice; one that takes notes refuses without them", async () => {
-      ran.length = 0;
-      const card = await mounted(
-        Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
-        offers,
-      );
-      await card.until(() => card.buttonId("kill") !== undefined);
-      const kill = card.buttonId("kill") ?? -1;
-      card.wire.event(kill, "click", {});
-      await card.until(() => card.buttonId("kill?") !== undefined);
-      expect(ran).toEqual([]);
-      card.wire.event(kill, "click", {});
-      await card.until(() => ran.length === 1);
-      await card.until(() => card.shown().includes("kill ts-1"));
+    it.live("one that ends work asks twice; one that takes notes refuses without them", () =>
+      Effect.gen(function* () {
+        ran.length = 0;
+        const card = yield* mounted(
+          Option.some<Selectable>({ _tag: "Task", id: "ts-1", project: "demo" }),
+          offers,
+        );
+        yield* card.until(() => card.buttonId("kill") !== undefined);
+        const kill = card.buttonId("kill") ?? -1;
+        card.wire.event(kill, "click", {});
+        yield* card.until(() => card.buttonId("kill?") !== undefined);
+        expect(ran).toEqual([]);
+        card.wire.event(kill, "click", {});
+        yield* card.until(() => ran.length === 1);
+        yield* card.until(() => card.shown().includes("kill ts-1"));
 
-      const reject = card.buttonId("reject") ?? -1;
-      card.wire.event(reject, "click", {});
-      await card.until(() => card.shown().includes("reject needs notes"));
-      expect(ran).toHaveLength(1);
-      card.wire.event(card.inputId(), "change", { value: "two defects" });
-      card.wire.event(reject, "click", {});
-      await card.until(() => ran.length === 2);
-      expect(ran[1]).toEqual(["reject", "two defects"]);
-      await card.close();
-    });
+        const reject = card.buttonId("reject") ?? -1;
+        card.wire.event(reject, "click", {});
+        yield* card.until(() => card.shown().includes("reject needs notes"));
+        expect(ran).toHaveLength(1);
+        card.wire.event(card.inputId(), "change", { value: "two defects" });
+        card.wire.event(reject, "click", {});
+        yield* card.until(() => ran.length === 2);
+        expect(ran[1]).toEqual(["reject", "two defects"]);
+        yield* card.close();
+      }),
+    );
   });
 });

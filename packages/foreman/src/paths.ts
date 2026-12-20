@@ -61,9 +61,8 @@ export class Paths extends Context.Service<
     const override = (key: string, fallback: string) => process.env[key] ?? fallback;
 
     const configured = process.env["FOREMAN_CONFIG"];
-    // A relative FOREMAN_CONFIG is resolved against the working directory: it
-    // is handed to a dynamic import(), which treats a relative string as a
-    // module specifier beside this file instead.
+    // A relative FOREMAN_CONFIG is resolved against the working directory, so
+    // the path does not depend on where it is later read from.
     const configFile =
       configured === undefined
         ? path.join(configDirectory, "config.jsonc")
@@ -142,13 +141,29 @@ export const worktreeIn = (checkouts: string, project: string, task: string): st
 /**
  * Where a project's landings are proved under `checkouts`.
  *
- * One per project, not one per task: it is a scratch checkout, and landings
- * are serialised by the tick anyway. Reusing it is what lets the project's
+ * One per project, not one per task: it is a scratch checkout, and a
+ * project's proving fiber and its checks take turns in it. Reusing it is what lets the project's
  * installed dependencies survive between landings, which is the difference
  * between a verification run and a full cold install every time.
  */
 export const verifyIn = (checkouts: string, project: string): string =>
   `${checkouts}/verify/${project}`;
+
+/**
+ * A task's temp folder under `checkouts`: its agents' `TMPDIR`.
+ *
+ * Agents and the tests they run leave logs and temp folders behind, and no
+ * agent reliably removes its own. Pointing `TMPDIR` here gathers all of it in
+ * one folder per task, which foreman deletes when it closes the task's
+ * workspace. It sits beside the worktrees rather than inside one, so a
+ * project's tools never read it as source. Per task, not per run, so a
+ * reviewer can read the logs its author wrote.
+ */
+export const scratchIn = (checkouts: string, task: string): string =>
+  `${checkouts}/scratch/${task}`;
+
+/** `scratchIn` under the process's checkouts directory. */
+export const scratchFor = (task: string): string => scratchIn(checkoutsDirectory(), task);
 
 /** `worktreeIn` under the process's checkouts directory. */
 export const directoryFor = (project: string, task: string): string =>

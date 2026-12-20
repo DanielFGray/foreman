@@ -1,23 +1,21 @@
 import { describe, expect, mock, test } from "bun:test";
+import { PUBLISHED_VERSION } from "../../foreman/src/published-schema.ts";
 import { Navigation } from "./navigation.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import { gpuiBase, gpuiKit } from "./gpui-stub.js";
+import { gpuiBase, gpuiKit, herdr } from "./gpui-stub.js";
 
 // The pane's own methods (follow, loadDrawing, openDefinition, closeDefinition,
 // ask) run on a Foreman instance whose host modules are stubbed and whose
 // `foreman` command is a queue of reads the test answers by hand.
-mock.module("herdr", () => ({
-  exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-  readTextFile: async () => "",
-  watchFolder: async () => [],
-  theme: () => ({}),
-  props: () => ({}),
-  home: () => "/home",
-  spaces: () => [],
-  panes: () => [],
-  notify: () => {},
-  settings: () => ({}),
-}));
+let stateText = "";
+const notices = [];
+mock.module(
+  "herdr",
+  herdr({
+    readTextFile: async () => stateText,
+    notify: (notice) => notices.push(notice),
+  }),
+);
 mock.module("gpui-kit", gpuiKit);
 mock.module("gpui-base", gpuiBase);
 const { default: Foreman } = await import("./main.js");
@@ -298,4 +296,39 @@ describe("pending editor actions across navigation", () => {
     await flush();
     expect(editor.rejoining).not.toBeNull();
   });
+});
+
+test("reload reads the producer version and tells the operator when the idle reason changes", async () => {
+  const p = Object.create(Foreman.prototype);
+  Object.assign(p, { landedKeys: null, idleLabel: null, project: () => "test" });
+  let pending;
+  const cx = {
+    spawn: (read) => { pending = read(cx); },
+    notify() {},
+  };
+  const publish = async (reason, detail) => {
+    const rows = reason
+      ? [{ view: "attention", key: "idle", project: null, label: reason, detail }]
+      : [];
+    stateText = JSON.stringify({
+      version: PUBLISHED_VERSION,
+      observedAt: new Date().toISOString(),
+      rows,
+    });
+    p.reload(cx);
+    await pending;
+    expect(p.problem).toBeUndefined();
+  };
+  await publish("fleet idle  queue empty", "queue work");
+  expect(p.rows().find((row) => row.key === "idle")?.view).toBe("attention");
+  expect(notices).toEqual([]);
+  await publish(undefined);
+  await publish("fleet idle  queue empty", "queue work");
+  await publish("fleet idle  queue empty", "queue work");
+  await publish("fleet idle  nothing startable", "1 queued");
+  await publish("fleet idle  nothing startable", "2 queued");
+  expect(notices.map(({ title }) => title)).toEqual([
+    "fleet idle  queue empty",
+    "fleet idle  nothing startable",
+  ]);
 });

@@ -14,7 +14,7 @@ import {
   accountsOf,
   rungsOn,
 } from "./ladder.ts";
-import type { Allowance, Usage } from "./quota.ts";
+import type { Allowance, Pace, Usage } from "./quota.ts";
 import { accountView, AccountView, spendsName, Spends } from "./account.ts";
 import { breakOf, exhausted, freeAt, pacedSeats, walledSeats } from "./quota.ts";
 
@@ -602,15 +602,20 @@ const buildCandidate = (
  * account on break at `now` (`pacedSeats`). An account with no reading walls
  * nothing and has no pace, as in dispatch.
  *
+ * `size` is the task size the answer is for. The advisory passes 1: its answer is the
+ * failure floor, and a size-1 task starts at the bottom, so the floor alone decides.
+ *
  * No task is in hand, so no usage wall on a task's own runs (`walledBy`) applies,
  * and no tick has drawn an account yet: those two inputs of dispatch are empty.
  */
 export const ladderChoice = (
   ladder: Ladder,
   failures: ReadonlyArray<string>,
+  size: number | undefined,
   usageOf: (account: string) => Option.Option<Usage>,
   lastStarts: LastStarts,
   now: Date,
+  paceOf: (account: string) => Pace,
 ): Choice => {
   const providers = accountsOf(ladder)
     .map(spendsName)
@@ -622,7 +627,7 @@ export const ladderChoice = (
             ...usage,
             rungs: rungsOn(ladder, provider),
             reviewers: [],
-            onBreak: breakOf(usage, now),
+            onBreak: breakOf(usage, now, paceOf(provider)),
           },
         ],
       }),
@@ -630,6 +635,7 @@ export const ladderChoice = (
   return authorFor(
     ladder,
     failures,
+    size,
     walledSeats(providers).author,
     new Set(),
     lastStarts,

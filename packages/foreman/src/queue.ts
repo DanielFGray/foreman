@@ -1,7 +1,16 @@
 import { Effect, Option } from "effect";
 import { rankWithScores } from "tasks";
 import { authorFor, type Ladder } from "./ladder.ts";
-import { failuresOf, isOnboarding, needsYou, type EpicProgress, type Item } from "./records.ts";
+import {
+  countOf,
+  failuresOf,
+  fixesRedTarget,
+  isOnboarding,
+  needsYou,
+  type EpicProgress,
+  type Item,
+  SIZE,
+} from "./records.ts";
 
 type RankedItem = Item & { readonly score: number };
 
@@ -136,7 +145,8 @@ export const queueFrom = (reading: {
   readonly yours: ReadonlyArray<Item>;
 } => {
   const parked = (task: Item) =>
-    needsYou(task) || authorFor(reading.ladder, failuresOf(task))._tag === "Yours";
+    needsYou(task) ||
+    authorFor(reading.ladder, failuresOf(task), countOf(task, SIZE))._tag === "Yours";
   const fractions = new Map(
     reading.epics.flatMap(({ children }) => {
       const fraction = children.filter((child) => child.status === "done").length / children.length;
@@ -164,6 +174,10 @@ export const queueFrom = (reading: {
     added.add(task.id);
     queue.push(task);
   };
+  // A fix for a red landing target is granted without an entry and leads the
+  // queue: the red holds every landing in its project, so every other grant
+  // waits on it (docs/design/queue.md).
+  for (const task of taskList) if (fixesRedTarget(task)) include(task);
   for (const entry of reading.entries ?? []) {
     // A readable entry expands by its item. An unreadable one can still name
     // a ready task by its own id, which is the only part of the grant this
@@ -191,6 +205,31 @@ export const queueFrom = (reading: {
 };
 
 /**
+ * The entries that still grant work: unreadable ones, whose id is the part
+ * known, and open items. A done or canceled entry grants nothing.
+ */
+const liveEntries = (entries: ReadonlyArray<QueueEntry>): ReadonlyArray<QueueEntry> =>
+  entries.filter(
+    (entry) =>
+      entry.unreadable !== undefined ||
+      (Option.isSome(entry.item) &&
+        entry.item.value.status !== "done" &&
+        entry.item.value.status !== "canceled"),
+  );
+
+/**
+ * The live entries that none of `tasks` answers for: a task entry names no
+ * task of the list, an epic entry has none of its tasks in it. Work that no
+ * entry-covered task stands for is blocked, parked, failed or onboarding.
+ */
+export const unansweredEntries = (
+  entries: ReadonlyArray<QueueEntry>,
+  tasks: ReadonlyArray<Item>,
+  chains: EpicChains,
+): ReadonlyArray<QueueEntry> =>
+  liveEntries(entries).filter((entry) => !tasks.some(entryCoverage([entry], chains)));
+
+/**
  * The task ids a work queue covers: a task entry itself, or any task under an
  * epic entry, directly or under an inner epic.
  */
@@ -199,6 +238,12 @@ export const coveredByQueue = (
   tasks: ReadonlyArray<Item>,
   chains: EpicChains,
 ): ReadonlySet<string> => {
+  const covered = entryCoverage(entries, chains);
+  return new Set(tasks.filter((task) => fixesRedTarget(task) || covered(task)).map(({ id }) => id));
+};
+
+/** The explicit grant of task and epic entries. */
+const entryCoverage = (entries: ReadonlyArray<QueueEntry>, chains: EpicChains) => {
   const taskIds = new Set<string>();
   const epicIds = new Set<string>();
   for (const entry of entries) {
@@ -213,14 +258,8 @@ export const coveredByQueue = (
     if (item.type === "task") taskIds.add(item.id);
     else epicIds.add(item.id);
   }
-  return new Set(
-    tasks
-      .filter(
-        (task) =>
-          taskIds.has(task.id) || ancestorsOf(task, chains).some((parent) => epicIds.has(parent)),
-      )
-      .map((task) => task.id),
-  );
+  return (task: Item) =>
+    taskIds.has(task.id) || ancestorsOf(task, chains).some((parent) => epicIds.has(parent));
 };
 
 /** A task's parent epics, nearest first, out to the root. */

@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, FileSystem, Option } from "effect";
 import { store } from "tasks";
 import { Settings } from "../config.ts";
 import { runtimeDir, runCaptured, withHeavySlot } from "../heavy-queue.ts";
@@ -19,7 +19,7 @@ import {
 } from "../schedule-records.ts";
 import { slotAtOrBefore } from "../cron-time.ts";
 import { outputTail } from "../output-tail.ts";
-import { Paths, worktreeIn } from "../paths.ts";
+import { Paths, scratchIn, worktreeIn } from "../paths.ts";
 import { Repository } from "../repository.ts";
 import { Tracker } from "../tracker.ts";
 import { authoredBy, reviewedBy } from "../lap.ts";
@@ -48,6 +48,7 @@ export const makeMaintenance = Effect.gen(function* () {
   const repository = yield* Repository;
   const prompts = yield* Prompts;
   const paths = yield* Paths;
+  const fs = yield* FileSystem.FileSystem;
   const { platform } = yield* DispatcherState;
   const { teardown } = yield* makeWorkspaces;
 
@@ -115,9 +116,34 @@ export const makeMaintenance = Effect.gen(function* () {
       ),
     );
 
+  /**
+   * Deletes the temp folders of closed tasks. Closing a workspace deletes its
+   * folder; this catches the ones a crash or a hand repair left behind.
+   */
+  const tidyScratch = Effect.gen(function* () {
+    const folder = dirname(scratchIn(paths.checkouts, "any"));
+    const tasks = yield* fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => []));
+    yield* Effect.forEach(
+      tasks,
+      (task) =>
+        closedNow(task).pipe(
+          Effect.flatMap((closed) =>
+            closed
+              ? fs.remove(scratchIn(paths.checkouts, task), { recursive: true, force: true })
+              : Effect.void,
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning(`removing the temp folder of ${task} failed: ${error}`),
+          ),
+        ),
+      { discard: true },
+    );
+  });
+
   const tidy = (current: Interpretation) =>
     Effect.gen(function* () {
       yield* Effect.forEach(current.projects, tidyDetached, { discard: true });
+      yield* tidyScratch;
       yield* Effect.forEach(
         current.prunable,
         (entry) =>

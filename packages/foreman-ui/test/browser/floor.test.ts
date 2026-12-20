@@ -58,4 +58,26 @@ describe("the floor page", () => {
     await expect.element(page.getByTestId("floor-block").first()).toBeInTheDocument();
     await expect.element(page.getByTestId("hud")).toBeInTheDocument();
   });
+
+  it("says why each of the five stages and each slot stands still", async () => {
+    mountFloor("amux");
+    const STAGES = ["queue", "author", "review", "proof", "landing"];
+    const stall = (stage: string) => page.getByTestId("floor-stall").nth(STAGES.indexOf(stage));
+    await expect.element(stall("landing")).toBeInTheDocument();
+    expect(
+      page
+        .getByTestId("floor-stall")
+        .elements()
+        .map((element) => element.getAttribute("data-stage")),
+    ).toEqual(STAGES);
+    // The return is the reader's local clock time.
+    expect(stall("author").element().textContent).toMatch(
+      /^author no power: openai subscription, back \d/,
+    );
+    await expect.element(stall("queue")).toHaveTextContent("queue output full: waits on author");
+    await expect.element(stall("landing")).toHaveTextContent("landing no input");
+    expect(page.getByTestId("floor-slot").first().element().textContent).toMatch(
+      /^slot 1 no power: openai subscription, back \d/,
+    );
+  });
 });

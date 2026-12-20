@@ -20,7 +20,7 @@ The pipeline decides which block a task takes next.
 | What does this project's flow look like? | its entry in `pipelines.json` beside the policy file, else the empty pipeline |
 | Where is this task in it?                | derived every tick by `place` from the task's facts                           |
 | Which block did it last leave?           | a fact: the exit its last named run named, and the commit it was named on     |
-| May this step run for this task?         | yes: a task foreman started runs its whole pipeline with no asks             |
+| May this step run for this task?         | yes: steps run automatically, subject to the landing contracts             |
 
 The pipeline is operator intention. It lives in its own file, `pipelines.json`
 (`$FOREMAN_PIPELINES` overrides), in the policy file's directory. The dispatcher
@@ -60,34 +60,37 @@ the claim and the workspace. See "The worktree example, drawn with exits" in
 
 ## Blocks
 
-| Kind      | Props                                                                                                                                    | Forward       | Runs                                                                                                                                                                                |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| source    | `filter`                                                                                                                                 | `next`        | Ready tasks in queue order that match the filter. A task enters the first source that matches.                                                                                      |
-| router    | `routes: [{when, to}]`, `else`                                                                                                           | per route     | Instant. The first route whose filter matches. A command block may also choose a route when the choice needs a process.                                                             |
-| gate      | `step`                                                                                                                                   | `next`        | A structural marker before a work block. Gates name the pipeline's steps but permit them without a policy mode: a task foreman started runs its whole pipeline with no asks.             |
-| branch    | —                                                                                                                                        | `next`        | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed.                                                                      |
-| worktree  | —                                                                                                                                        | `next`        | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
-| agent     | `role`, `model`, `slots?`, `stopped?`                                                                                                    | `exits`       | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                                                         |
-| command   | `of` (a command kind), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                 | `exits` by id | A work block. Runs a command's command (`docs/command-blocks.md`). The built-in `check` command runs the task's branch tip in the project's proving ground. Takes no fleet slot.    |
-| land      | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out | (ends)        | A work block. Lands the approved commit on `onto`, which completes the task.                                                                                                        |
-| done      | —                                                                                                                                        | (ends)        | A work block. Completes a task that has no branch: its commits are already on the operator's branch.                                                                                |
-| park      | —                                                                                                                                        | (ends)        | Parks the task for the operator (a row in `parks`).                                                                                                                                 |
-| composite | `of`, `prefix`, `set`, `exits: [{id, to}]`                                                                                               | `exits` by id | An instance of a saved composite definition. Expansion replaces it with the definition's blocks before every reader runs, validates, places or traces (`docs/composite-blocks.md`). |
+| Kind      | Props                                                                                                                                                                 | Forward            | Runs                                                                                                                                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| source    | `filter`                                                                                                                                                              | `next`             | Ready tasks in queue order that match the filter. A task enters the first source that matches.                                                                                      |
+| router    | `routes: [{when, to}]`, `else`                                                                                                                                        | per route          | Instant. The first route whose filter matches. A command block may also choose a route when the choice needs a process.                                                             |
+| gate      | `step`                                                                                                                                                                | `next`             | A structural marker before a work block. Gates name the pipeline's steps. No policy mode is needed.        |
+| branch    | —                                                                                                                                                                     | `next`             | Instant. Makes `foreman/<id>` from the trunk tip when the first agent is dispatched. git records it as passed.                                                                      |
+| worktree  | —                                                                                                                                                                     | `next`             | Instant. Puts the task's branch in a directory of its own. Without one, agents work in the operator's checkout. See `docs/workspace-blocks.md`.                                     |
+| agent     | `role`, `model`, `slots?`, `stopped?`, `session?` (designed)                                                                                                                     | `exits`            | A work block. Dispatches an agent and waits for it to name an exit or stop.                                                                 |
+| command   | `of` (a command kind), `set` (its parameters), `exits: [{id, name, to, fails?, empty?}]`                                                                              | `exits` by id      | A work block. Runs a command's command (`docs/command-blocks.md`). The built-in `check` command runs the task's branch tip in the project's proving ground. Takes no fleet slot.    |
+| fan       | `lanes` (agent or command block ids), `join?`, `write?` | each lane | Designed, not built. A work block. Starts every lane on the task's tip at once; each lane names its own exit. With a join, all must pass; without one, each lane acts alone and the rest finish as reports. `write: true` gives each lane a worktree of its own and needs a join (`docs/design/intake.md`, "Fan-out"). |
+| join      | `exits`: `passed`, `returned`; `take?`: `merge` or `first` | `exits` by id | Designed, not built. Instant. Waits until every lane of its fan named an exit; `passed` when each was a `pass` exit. For writing lanes, `take` says which lane branches reach the task's branch. |
+| land      | `how?`: `merge` (default), `fast-forward` or `pull-request`; `onto?`: the branch it lands on, absent for the branch the checkout has out; `exits?`: none, or `landed` | (ends), or `exits` | A work block. Lands the approved commit on `onto`. With no exits this completes the task. With its `landed` exit the route goes on past it (see "After a land").                    |
+| done      | —                                                                                                                                                                     | (ends)             | A work block. Completes a task that has no branch: its commits are already on the operator's branch.                                                                                |
+| park      | —                                                                                                                                                                     | (ends)             | Parks the task for the operator (a row in `parks`).                                                                                                                                 |
+| composite | `of`, `prefix`, `set`, `exits: [{id, to}]`                                                                                                                            | `exits` by id      | An instance of a saved composite definition. Expansion replaces it with the definition's blocks before every reader runs, validates, places or traces (`docs/composite-blocks.md`). |
 
-A **work block** runs something and takes time: agent, command, land, done.
-Sources, routers, gates, branches and worktrees decide at once. A composite is
-not a work block: readers see only its expansion.
+A **work block** runs something and takes time: agent, command, land, done,
+and the designed fan. Sources, routers, gates, branches, worktrees and the
+designed join decide at once. A composite is not a work block: readers see
+only its expansion.
 
 ### How each work block ends a run
 
-| Block              | Advances when                                                                                                        | Returns when                                                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| author agent       | the author names `done` or its claim (`already-done`). The task stays `in_progress`, and placement follows the exit. | it stops with no exit, or hands back an empty branch (`stopped: retry`: an attempt, and `failed-by` once the rung is spent)         |
-| review agent       | the reviewer names `approved` and the branch tip is still the commit it named                                        | the reviewer names `returned` (`fails: author`: `failed-by` the author's rung)                                                      |
-| land               | the merge lands, and the task is done                                                                                | a conflict (no evidence) or broken verification (`climb`)                                                                           |
-| done               | the approval holds for the checkout's HEAD, and the task is done                                                     | —                                                                                                                                   |
-| command of `check` | `passed`: `command` exits 0 on the branch tip, or fails at the commit the branch was cut from as well                | `failed`: `command` fails twice on the tip and passes where the branch was cut (`fails: author`, with the output in the task's log) |
-| other command      | the exit its command names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)              | the same rule, wired by the operator                                                                                                |
+| Block              | Advances when                                                                                                        | Returns when                                                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| author agent       | the author names `done` or its claim (`already-done`). The task stays `in_progress`, and placement follows the exit. | it stops with no exit, or hands back an empty branch (`stopped: retry`: an attempt, and `failed-by` once the rung is spent)       |
+| review agent       | the reviewer names `approved` and the branch tip is still the commit it named                                        | the reviewer names `returned` (`fails: author`: `failed-by` the author's rung)                                                    |
+| land               | the merge lands: the task is done, or with a `landed` exit it stays claimed and placement walks on from that exit    | a conflict (no evidence) or broken verification (`climb`)                                                                         |
+| done               | the approval holds for the task's tip (the checkout's HEAD, or the commit the task landed as), and the task is done  | —                                                                                                                                 |
+| command of `check` | `passed`: `command` exits 0 on the task's tip, or fails at the commit its work started from as well                  | `failed`: `command` fails twice on the tip and passes where the work started (`fails: author`, with the output in the task's log) |
+| other command      | the exit its command names: a status, or the first line of stdout (`docs/command-blocks.md`, section 2)              | the same rule, wired by the operator                                                                                              |
 
 This table is the example blueprints' wiring. An operator may wire any exit to any block
 or to `queue`. An exit with `fails: author` charges the rung of the task's last
@@ -95,9 +98,17 @@ author run. An exit with `fails: self` charges the author block's own rung.
 
 A stop with no exit follows the agent block's `stopped`. `retry` (the default)
 keeps the task at the block, so a reviewer that stops while another reviewer
-is left tries again on that one. `park` parks the task. A usage wall, a blocked
-agent and a dirty checkout are not endings: the task stays at the block. When
+is left tries again on that one. `park` parks the task. An author that stops
+while its branch conflicts with its target parks whatever `stopped` says, and
+`foreman exit` refuses it an exit that hands the branch on until it merges
+(`docs/design/review-gate.md`). A usage wall, an agent
+waiting on a person's answer and a dirty checkout are not endings: the task stays at the block. When
 every rung has failed, or no reviewer is left, the task parks.
+
+Any agent but a correction round may instead name a blocked ending,
+`blocked-<reason>`, which no drawing declares: the task parks with the reason
+and the agent's notes, and nothing is charged or counted (`docs/agent-exits.md`,
+"Blocked").
 
 The run that named the exit is the record: its `node`, its exit and the commit
 it was named on.
@@ -124,10 +135,36 @@ close the task and strand the newer one.
 
 `Held` keeps an `approved` exit. The tip has not moved, so the exit still holds.
 
+### After a land
+
+A land that declares its `landed` exit does not end the route. When the work
+lands, foreman writes a **land run** (work `land`) in the same transaction as
+the landed event: the land's block, the exit `landed`, the commit the target
+now stands at (the merge commit, or the approved commit after a fast-forward
+or a pull-request merge) and its base, the target's tip before the landing. The
+task stays `in_progress`, its workspace is taken down, and placement walks on
+from the exit like any other.
+
+From then on the land run is the task's tip and base. A check after the land
+runs on the landed commit, judged against the target before the landing. A
+done after the land completes the task while the approval holds for that tip,
+which never moves, so other work landing on the target does not void it. A
+park after the land parks the task. The land run also counts as committed
+work, so the task needs no branch: a pull-request landing drops the branch at
+once.
+
+A route after a land reaches only command blocks, dones and parks. It reaches
+no agent, land, branch or worktree, and it does not return to the queue: the
+work is already in the target, and nothing can take it back out. A land with no
+exits ends the route and completes the task, as before. So does a landing that
+moved no target, a confirmed claim or a research report: nothing came in for
+the blocks after the land to check (`docs/design/landing.md`).
+
 ### A command of `check` passes one commit
 
 A command block of the `check` command runs its command where landing runs verify: in the project's proving
-ground, checked out at the branch tip. It judges exactly that commit and writes
+ground, checked out at the task's tip: the branch tip, or after a land the commit
+the task landed as. It judges exactly that commit and writes
 to no tree that a person or an agent uses. A failure is retried once, as a
 flake. Then the command runs where the branch was cut from its trunk. A command
 red there too says nothing about the branch, so the check passes with a note in
@@ -238,7 +275,9 @@ drawing lacks is refused (`src/pipeline-edit.ts`).
 5. **An exit holds for the commit it was named on.** When the walk reaches a
    land or a done, or the exit was named at a command block, and the tip is not that
    commit, the exit is void. The task is placed by the exit before it. So a
-   commit after `approved` places the task at the review again.
+   commit after `approved` places the task at the review again. A task that
+   landed on a route that goes on has the commit it landed as for its tip (its
+   land run), so an exit named after the land holds.
    A land or a command block is always `waiting`. Each runs inside one tick and leaves
    no open run.
 6. A park ends the walk with the task parked.
@@ -262,33 +301,47 @@ settle comes before fill.
 
 ## Runs
 
-The `runs` table records each agent run and each check. Each row is one run. A
+The `runs` table records each agent run, each check and each land run. Each row is one run. A
 run opens when foreman dispatches its agent and closes when settle sees it end.
 Facts about what a run did come from its row. No label records them.
 
 - `node`: the pipeline block the run ran at.
 - `commit`: for an agent run, the commit its exit was named on, or the branch tip
-  when it closed. For a check, the tip it ran on.
+  when it closed. For a check, the tip it ran on. For a land run, the commit the
+  target stands at after the landing.
+- `base`: for a land run, the target's tip before the landing.
 - `ending`: how the run stopped. An agent's exit name, or a process ending. For a
-  check, `passed` or `failed`.
+  check, `passed` or `failed`. For a land run, `landed`.
 - `outcome`: what became of the run's work: `committed`, `dropped`,
   `handed-off` or `answered`. Settle maps the ending to an outcome when the run
   closes. Landing sets the lap's author run to `committed`, or to `answered` for
   research.
-- `rounds`: the correction rounds the run received.
+- `rounds`: the correction rounds the run received. A statistic for the model
+  views; the round limit counts the lap's correction runs.
+- `work`: `build`, `research`, `review`, `check`, `land`, or `correction`. A
+  correction run records the author's response to a reviewer. Its exit leaves
+  the task at the review block. Model statistics count this work on the
+  build or research run that started the lap. Designed, not built (`docs/design/intake.md`): `intake`,
+  a closed run on a task an intake session filed, whose `kind` and `session`
+  name the conversation that every later agent of the task reads. It names no
+  exit and counts in no lap.
+- `session`: the harness session id, for the lap's author. Foreman assigns it at
+  spawn for claude; for the other harnesses it is read from the harness's
+  session store at the handoff. Designed, not built (`docs/design/intake.md`):
+  every agent run records its session, so that a later block can fork it, and a
+  forked run records the session it started from in `forked_from`.
 
 ### The lap
 
-A **lap** is the task's latest author run and every run after it. The review
-facts read only the current lap:
+A **lap** starts at the latest build or research run and includes every run
+after it. The review facts read only the current lap:
 
 - `reviewedBy`: the lap's open review run.
 - `reviewFailedBy`: the lap's review runs that ended with no verdict.
-- `isApproved`: the lap's last review run has an approved verdict, and its
-  `commit` is the branch tip now.
-- `authoredBy`: the rung of the task's latest author run.
+- `authoredBy`: the rung of the run that started the lap.
 
-A new author run starts a new lap, so the last lap's reviews fall out of scope.
+A new build or research run starts a new lap, so the last lap's reviews fall
+out of scope.
 No code clears them.
 
 ### The verdict
@@ -314,14 +367,17 @@ remains to take it.
 - Dispatch a reviewer: open a review run with `commit` set to the branch tip.
 - A spawn that fails deletes the open run in the same transaction that releases
   the task. The agent never ran, so the run never happened.
-- A correction round (`foreman correct`) adds one to the `rounds` of the lap's
-  author run. That run has usually closed `handed-off`, because the author's work
-  is in review.
+- A correction round (`foreman correct`) opens an author run with work
+  `correction` in a new terminal that resumes the lap's author session, and adds
+  one to the `rounds` statistic of the lap's author run. The reviewer's run stays
+  open, except on a full fleet: the same write closes it `released` and the round
+  takes its slot.
 - Settle closes the run and keeps the agent's ending if the agent wrote one.
   Otherwise settle writes its own. An author run that hands off records the tip
   as `commit`.
 - Landing sets the lap's author run outcome in the transaction that completes
-  the task.
+  the task. A landing on a route that goes on writes a land run, closed, in the
+  same transaction, and completes nothing.
 - `foreman unassign <id>` closes an open review run that no reviewer is
   behind, as `released`. It charges no rung.
 
@@ -357,8 +413,8 @@ running a flow the operator did not draw is worse than stopping.
   of that project only.
 - Every wired output ends at a block or `queue`; a loose one ends nowhere and
   idles its block. A block no source reaches takes no task, and is no
-  problem. From every block, some route reaches a land, a done, a park or a
-  loose end: a fully wired trap with no way out is a problem.
+  problem. From every block, some route reaches a land with no exits, a done, a
+  park or a loose end: a fully wired trap with no way out is a problem.
 - An agent block declares at least one exit. Exit names are unique on their
   block, match `[a-z-]+`, and are not process endings. A command block's exits
   are its command's, id and name alike; a wired id the command does not declare
@@ -378,10 +434,16 @@ running a flow the operator did not draw is worse than stopping.
 - Every path to a land or a done passes a review agent after its last author.
   With the reviewers taken out of the graph, no land or done is reachable from a
   source or an author.
-- A path from a branch ends at a land or a park, never at a done. Work on a
-  branch must land. A worktree or a land needs a branch before it on every path.
+- A path from a branch ends at a land or a park, never at a done it reaches
+  without passing a land. Work on a branch must land. A worktree or a land needs
+  a branch before it on every path.
+- A land declares no exit, or only `landed`, with no `fails` and no `empty`.
+  A route after a land reaches no agent, land, branch or worktree, and returns
+  nothing to the queue (see "After a land").
   No branch or worktree stands after an agent or a command.
-- Every agent has a gate on each path into it. So does every land and done.
+- Every agent has a gate on each path into it. So does every land and done,
+  except a done that only a land reaches: the land's gates already stand before
+  it.
   Gates are structural markers naming steps; they do not hold a task for a
   policy mode. With the gates taken out, and the walk halted at each work
   block, no work block but a command is reachable from a source or from the
@@ -403,7 +465,7 @@ running a flow the operator did not draw is worse than stopping.
   `command` block with `of: "check"`. There is no conversion.
 - A pull-request land (`how: pull-request`) keeps its structural `publish` and
   `land` gate markers on every path into it after the last agent or command;
-  the landing itself pushes, opens, reviews and merges with no asks. A change of
+  the landing itself pushes, opens, reviews and merges, subject to [protected paths](design/landing.md#protected-paths). A change of
   a land's `how` brings or removes these markers with it in one change
   (`configure` in `src/pipeline-belt.ts`).
 - Every land that a branch block reaches names the same `onto`. An absent `onto`
@@ -441,6 +503,6 @@ gate(author), gate(climb) → agent(author, ladder)
   → gate(land) → [gate(publish), pull-request only] → land
 ```
 
-The router is `authorStep` in `src/policy.ts`, drawn as a block. A conflict
+The router is a `RouterNode` in `src/pipeline.ts`, drawn as a block. A conflict
 returns with no evidence. So the router reads the same labels as before, and the
 policy step that holds the retry is unchanged.

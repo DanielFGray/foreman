@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Stream } from "effect";
 import {
   merge,
@@ -117,18 +117,20 @@ describe("a failing source", () => {
 });
 
 describe("readingsOf", () => {
-  test("a source's list becomes a reading; a stream failure becomes one failed reading", async () => {
-    const source: AttentionSource = {
-      name: "tracker",
-      items: Stream.make([item("k", "blocked", 1)], [item("k2", "gate", 2)]).pipe(
-        Stream.concat(Stream.fail({ message: "boom" })),
-      ),
-    };
-    const readings = await Effect.runPromise(readingsOf(source).pipe(Stream.runCollect));
-    expect(readings).toEqual([
-      { _tag: "Items", source: "tracker", items: [item("k", "blocked", 1)] },
-      { _tag: "Items", source: "tracker", items: [item("k2", "gate", 2)] },
-      { _tag: "Failed", source: "tracker", message: "boom" },
-    ]);
-  });
+  it.effect("a source's list becomes a reading; a stream failure becomes one failed reading", () =>
+    Effect.gen(function* () {
+      const source: AttentionSource = {
+        name: "tracker",
+        items: Stream.make([item("k", "blocked", 1)], [item("k2", "gate", 2)]).pipe(
+          Stream.concat(Stream.fail({ message: "boom" })),
+        ),
+      };
+      const readings = yield* readingsOf(source).pipe(Stream.runCollect);
+      expect(readings).toEqual([
+        { _tag: "Items", source: "tracker", items: [item("k", "blocked", 1)] },
+        { _tag: "Items", source: "tracker", items: [item("k2", "gate", 2)] },
+        { _tag: "Failed", source: "tracker", message: "boom" },
+      ]);
+    }),
+  );
 });

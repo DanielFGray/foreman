@@ -5,10 +5,11 @@
  * `agent-attention`) into one list, so it is active only while both run.
  *
  * A row shows a dot in the status's colour, why the operator is needed, the
- * project when known and, for a
- * waiting terminal, how long it has waited. It flies to what it names: a task
- * alert to the task's dot, a line alert to its project, a waiting terminal to
- * its card. An alert that names no project (the dispatcher stopped, the
+ * project when known and, for a waiting terminal, how long it has waited and
+ * what its program reports it waits on (a question with its options, a
+ * permission, an error). It flies to what it names: a task alert to the
+ * task's dot, a line alert to its project, a waiting terminal to its card.
+ * An alert that names no project (the dispatcher stopped, the
  * policy file is unreadable) has no click. The panel's title carries the
  * count. Answers live on the command card, not here.
  *
@@ -52,7 +53,7 @@ export type Row = typeof Row.Type;
 /**
  * What needs the operator: foreman's alerts, then the waiting terminals. A
  * task alert whose agent's terminal already waits is that terminal's row, not
- * a second one, as in the canvas's queue (`attention.gd`).
+ * a second one.
  */
 export const needsYou = (
   view: FactoryView,
@@ -88,7 +89,13 @@ export const needsYou = (
     .map((terminal): Row => ({
       mark: terminal.urgency === "blocked" ? "status_blocked" : "status_done",
       project: "",
-      text: `${terminal.urgency === "done" ? "finished" : "blocked"} · ${terminal.title}`,
+      text: [
+        terminal.urgency === "done" ? "finished" : "blocked",
+        terminal.title,
+        terminal.question,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       since: terminal.since > 0 ? terminal.since : null,
       fly: { _tag: "Terminal", address: terminal.address },
     }));

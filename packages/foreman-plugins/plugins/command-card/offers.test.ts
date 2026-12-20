@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { makeOfferBoard, said, type Offer } from "./offers.ts";
 import { quiet } from "foreman/test-wait";
@@ -14,9 +14,9 @@ const offer = (key: string): Offer => ({
 });
 
 describe("the offer board", () => {
-  test("lists every source's latest offers, and drops a source when its scope closes", async () => {
-    const seen = await Effect.runPromise(
-      Effect.scoped(
+  it.live("lists every source's latest offers, and drops a source when its scope closes", () =>
+    Effect.gen(function* () {
+      const seen = yield* Effect.scoped(
         Effect.gen(function* () {
           const { board, all } = yield* makeOfferBoard;
           const keys: Array<ReadonlyArray<string>> = [];
@@ -29,14 +29,14 @@ describe("the offer board", () => {
             .offer(Stream.make([offer("a")], [offer("a"), offer("b")]))
             .pipe(Scope.provide(first));
           yield* board.offer(Stream.make([offer("c")]));
-          yield* Effect.promise(() => quiet());
+          yield* quiet();
           yield* Scope.close(first, Exit.void);
-          yield* Effect.promise(() => quiet());
+          yield* quiet();
           return [...keys];
         }),
-      ),
-    );
-    expect(seen.at(-2)).toEqual(["a", "b", "c"]);
-    expect(seen.at(-1)).toEqual(["c"]);
-  });
+      );
+      expect(seen.at(-2)).toEqual(["a", "b", "c"]);
+      expect(seen.at(-1)).toEqual(["c"]);
+    }),
+  );
 });

@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# Opens the canvas: every live hc terminal, grouped by project.
-set -euo pipefail
-here="$(cd "$(dirname "$0")/.." && pwd)"
-"$here/scripts/build-godotty"
-exec godot --path "$here" "$@"

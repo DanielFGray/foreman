@@ -1,9 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Option, Result } from "effect";
 import {
+  antigravityLoginFrom,
   claudeLoginFrom,
   codexLoginFrom,
   cursorLoginFrom,
+  keepAnswered,
   NO_LOGINS,
   opencodeConnectionsFrom,
   routeOf,
@@ -131,27 +133,29 @@ describe("an opencode claude-agent seat", () => {
     });
   });
 
-  test("decoded from a model row, reads back as the anthropic subscription and is walled with it", async () => {
-    const ladder = await Effect.runPromise(
-      readLadder.pipe(
-        Effect.provide(
-          registryOf([rung("opus-agent", "opencode", "claude-agent/opus")], [], MACHINE),
-        ),
-        Effect.scoped,
-      ),
-    );
-    expect(ladder.map((one) => [one.name, spendsName(one.spends)])).toEqual([
-      ["opus-agent", "anthropic subscription"],
-    ]);
-    const spent = {
-      account: "anthropic subscription",
-      plan: undefined,
-      allowances: [{ window: "five_hour", usedPercent: 100, resetsAt: new Date(8.64e15) }],
-      rungs: rungsOn(ladder, "anthropic subscription"),
-      reviewers: [],
-    };
-    expect([...walledSeats([spent]).author]).toEqual(["opus-agent"]);
-  });
+  it.live(
+    "decoded from a model row, reads back as the anthropic subscription and is walled with it",
+    () =>
+      Effect.gen(function* () {
+        const ladder = yield* readLadder.pipe(
+          Effect.provide(
+            registryOf([rung("opus-agent", "opencode", "claude-agent/opus")], [], MACHINE),
+          ),
+          Effect.scoped,
+        );
+        expect(ladder.map((one) => [one.name, spendsName(one.spends)])).toEqual([
+          ["opus-agent", "anthropic subscription"],
+        ]);
+        const spent = {
+          account: "anthropic subscription",
+          plan: undefined,
+          allowances: [{ window: "five_hour", usedPercent: 100, resetsAt: new Date(8.64e15) }],
+          rungs: rungsOn(ladder, "anthropic subscription"),
+          reviewers: [],
+        };
+        expect([...walledSeats([spent]).author]).toEqual(["opus-agent"]);
+      }),
+  );
 });
 
 describe("routeOf and spendsOf", () => {
@@ -196,6 +200,37 @@ describe("routeOf and spendsOf", () => {
   });
 });
 
+describe("keepAnswered", () => {
+  const timedOut = (holder: string) => unread(holder, "gave no answer in 30s", false);
+  const slow: LoginReading = {
+    sole: new Map([
+      ["claude", timedOut("claude login")],
+      ["codex", timedOut("codex login")],
+    ]),
+    opencode: Option.some(Result.fail(timedOut("opencode login"))),
+  };
+
+  // The account's name keys its break and its walls: a slow status command
+  // that renamed the account to its holder for one tick would drop its break.
+  test("a status command that times out keeps the account the program last answered", () => {
+    const reading = keepAnswered(MACHINE, slow);
+    expect(nameOf("codex", "gpt-placeholder", reading)).toBe("openai subscription");
+    expect(nameOf("claude", "opus", reading)).toBe("anthropic subscription");
+    expect(nameOf("opencode", "opencode-go/model-placeholder", reading)).toBe("opencode go");
+  });
+
+  test("a login the operator must fix is never answered by an older one", () => {
+    const signedOut = readingOf({ claude: CLAUDE_SIGNED_OUT });
+    expect(
+      spendsOf(routeOf({ harness: "claude", model: undefined }), keepAnswered(MACHINE, signedOut)),
+    ).toEqual(claudeLoginFrom(CLAUDE_SIGNED_OUT));
+  });
+
+  test("a program never answered stays unread and transient", () => {
+    expect(nameOf("codex", "gpt-placeholder", keepAnswered(NO_LOGINS, slow))).toBe("codex login");
+  });
+});
+
 describe("the status decoders", () => {
   test.each([
     [
@@ -237,6 +272,21 @@ describe("the status decoders", () => {
     expect(cursorLoginFrom(CURSOR_SIGNED_OUT)).toMatchObject({ _tag: "Unread", permanent: true });
   });
 
+  test("agy login --status: exit code decides signed in vs signed out, and models route per quota group", () => {
+    const signedIn: LoginReading = {
+      sole: new Map([["antigravity", antigravityLoginFrom(0)]]),
+      opencode: Option.none(),
+    };
+    expect(
+      spendsOf(routeOf({ harness: "antigravity", model: "gemini-4-neon-high" }), signedIn),
+    ).toEqual(spendsAccount({ vendor: "google", login: "gemini" }));
+    expect(
+      spendsOf(routeOf({ harness: "antigravity", model: "claude-sonnet-5-5-medium" }), signedIn),
+    ).toEqual(spendsAccount({ vendor: "google", login: "claude-gpt" }));
+    expect(antigravityLoginFrom(1)).toMatchObject({ _tag: "Unread", permanent: true });
+    expect(antigravityLoginFrom(2)).toMatchObject({ _tag: "Unread", permanent: false });
+  });
+
   test("opencode auth list: each provider id with the method of its first connection", () => {
     const connections = opencodeConnectionsFrom(OPENCODE_AUTH_LIST);
     expect(Result.map(connections, (map) => map.get("claude-agent"))).toEqual(
@@ -252,6 +302,8 @@ describe("usageSourceOf", () => {
     ["openai", "subscription", { _tag: "Probe", probe: "codex" }],
     ["opencode", "go", { _tag: "Probe", probe: "go" }],
     ["cursor", "subscription", { _tag: "Probe", probe: "cursor" }],
+    ["google", "gemini", { _tag: "Probe", probe: "antigravity-gemini" }],
+    ["google", "claude-gpt", { _tag: "Probe", probe: "antigravity-claude-gpt" }],
   ] as const)("%s %s is read by its probe", (vendor, login, source) => {
     expect(usageSourceOf(spendsAccount({ vendor, login } as never))).toEqual(source);
   });
@@ -276,9 +328,9 @@ describe("usageSourceOf", () => {
 });
 
 describe("the registry's models", () => {
-  test("name the account a seat on each would spend", async () => {
-    const models = await Effect.runPromise(
-      Effect.flatMap(Registry, () => readModels).pipe(
+  it.live("name the account a seat on each would spend", () =>
+    Effect.gen(function* () {
+      const models = yield* Effect.flatMap(Registry, () => readModels).pipe(
         Effect.provide(
           registryOf(
             [
@@ -290,11 +342,11 @@ describe("the registry's models", () => {
           ),
         ),
         Effect.scoped,
-      ),
-    );
-    expect(models.map((one) => [one.model, one.account.name, one.account.login])).toEqual([
-      ["claude-agent/opus", "anthropic subscription", "subscription"],
-      ["opencode-go/glm", "opencode go", "go"],
-    ]);
-  });
+      );
+      expect(models.map((one) => [one.model, one.account.name, one.account.login])).toEqual([
+        ["claude-agent/opus", "anthropic subscription", "subscription"],
+        ["opencode-go/glm", "opencode go", "go"],
+      ]);
+    }),
+  );
 });

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs the herdr-app mods of this package (factory, foreman) into herdr-app's
-# mods folder, as symlinks to the folders here, so an edit shows after a reload.
+# mods folder, and its layouts (layouts/*.json) into the layouts folder, as
+# symlinks to the files and folders here, so an edit shows after a reload.
 # HERDR_APP_HOME picks another herdr-app home (default ~/.config/herdr-app).
 # Safe to re-run: a link that already points here stays; a link that points
 # elsewhere (a moved checkout) is replaced; a real folder or file of the same
@@ -11,19 +12,24 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 mods="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods"
 mkdir -p "$mods"
 
+layouts="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/layouts"
+mkdir -p "$layouts"
+
 status=0
-for mod in factory foreman; do
-  src="$here/$mod"
-  dest="$mods/$mod"
+link() {
+  local src="$1" dest="$2"
   if [[ -L "$dest" ]]; then
     [[ "$(readlink "$dest")" == "$src" ]] || ln -sfn "$src" "$dest"
   elif [[ -e "$dest" ]]; then
     echo "install-mods: $dest exists and is not a link; move it away first" >&2
     status=1
-    continue
+    return
   else
     ln -s "$src" "$dest"
   fi
-  echo "$mod -> $src"
-done
+  echo "$dest -> $src"
+}
+
+for mod in factory foreman; do link "$here/$mod" "$mods/$mod"; done
+for layout in "$here"/layouts/*.json; do link "$layout" "$layouts/$(basename "$layout")"; done
 exit "$status"

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { spendsAccount, spendsName, type Spends } from "./account.ts";
 import type { Active, FleetState, Held, Provider } from "./dispatcher/index.ts";
 import type { Usage } from "./quota.ts";
@@ -26,9 +26,7 @@ import {
 } from "./published.ts";
 import { Published, type DispatcherStatus } from "./published-schema.ts";
 import { BunServices } from "@effect/platform-bun";
-import { DateTime, Effect, Option, Schema as S } from "effect";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { DateTime, Effect, FileSystem, Option, Schema as S } from "effect";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const task = (id: string, status: TaskStatus, labels: ReadonlyArray<string>): Item => ({
@@ -125,13 +123,14 @@ const LONG_DESCRIPTION = [
 
 const state: FleetState = {
   projects: [],
-  starved: [],
+  steps: new Map(),
   repos: new Map(),
   urls: new Map(),
   pullRequests: new Map(),
   merging: new Set(),
   landingHolds: new Map(),
   targetRed: new Map(),
+  forgeStalled: new Map(),
   providers: [],
   orphans: [],
   workers: [],
@@ -188,6 +187,7 @@ const state: FleetState = {
   observedAt: undefined,
   availableMemory: undefined,
   power: undefined,
+  idle: undefined,
 };
 
 const row = (view: Parameters<typeof rowsForView>[0], key: string) => {
@@ -298,6 +298,19 @@ describe("a project whose landing target is red on its own", () => {
       (each) => each.view === "attention" && each.key === "foreman",
     );
     expect(published?.detail).toContain("error TS2769");
+  });
+});
+
+describe("a project whose last push to its forge failed", () => {
+  test("has its own attention row, with the reason on it and no action", () => {
+    const reading: FleetState = {
+      ...state,
+      forgeStalled: new Map([["foreman", "forge is on a public host"]]),
+    };
+    const row = rowsForView("attention", reading).find((each) => each.key === "forge foreman");
+    expect(row).toMatchObject({ column: "target", label: "forge behind", project: "foreman" });
+    expect(row?.detail).toContain("forge is on a public host");
+    expect(actionsFor("target", row)).toEqual([]);
   });
 });
 
@@ -735,6 +748,8 @@ describe("publishedOf", () => {
                   id: 1,
                   task: "ts-a",
                   role: "author",
+                  work: "build",
+                  session: Option.none(),
                   rung: Option.some("cheap"),
                   node: Option.some(author.id),
                   commit: Option.some("c1"),
@@ -750,6 +765,8 @@ describe("publishedOf", () => {
                   id: 2,
                   task: "ts-a",
                   role: "review",
+                  work: "review",
+                  session: Option.none(),
                   rung: Option.none(),
                   node: Option.none(),
                   commit: Option.none(),
@@ -771,6 +788,7 @@ describe("publishedOf", () => {
               ahead: 3,
               stands: "queue",
               via: { from: "start", port: "next" },
+              handedBy: null,
             },
           },
           { task: task("ts-b", "open", []), placement: { _tag: "Parked", node: "attention" } },
@@ -791,6 +809,9 @@ describe("publishedOf", () => {
         state: "waiting",
         gates: [{ id: "start", step: "author" }],
         column: "queue",
+        stage: "author",
+        handedBy: null,
+        step: null,
         terminal: null,
         startedAt: "2026-12-08T00:00:00.000Z",
         url: null,
@@ -811,6 +832,9 @@ describe("publishedOf", () => {
         state: "parked",
         gates: [],
         column: "needs-you",
+        stage: null,
+        handedBy: null,
+        step: null,
         terminal: null,
         startedAt: null,
         url: null,
@@ -851,6 +875,7 @@ describe("publishedOf", () => {
               ahead: 1,
               stands: review.id,
               via: null,
+              handedBy: null,
             },
           },
           { task: task("ts-b", "open", []), placement: { _tag: "Parked", node: "attention" } },
@@ -928,20 +953,19 @@ describe("publishedOf", () => {
     );
   });
 
-  test("replaces the file whole, leaving no temporary beside it", async () => {
-    const folder = await mkdtemp(`${tmpdir()}/published-`);
-    const path = `${folder}/state.json`;
-    const write = (dispatcher: Option.Option<DispatcherStatus>) =>
-      Effect.runPromise(
-        writePublished(path, publishedOf(state, dispatcher)).pipe(
-          Effect.provide(BunServices.layer),
-        ),
-      );
-    await write(Option.some({ state: "running" }));
-    await write(Option.none());
-    expect(JSON.parse(await readFile(path, "utf8")).dispatcher).toBeNull();
-    expect(await readdir(folder)).toEqual(["state.json"]);
-  });
+  it.live("replaces the file whole, leaving no temporary beside it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "published-" });
+      const path = `${folder}/state.json`;
+      const write = (dispatcher: Option.Option<DispatcherStatus>) =>
+        writePublished(path, publishedOf(state, dispatcher));
+      yield* write(Option.some({ state: "running" }));
+      yield* write(Option.none());
+      expect(JSON.parse(yield* fs.readFileString(path)).dispatcher).toBeNull();
+      expect(yield* fs.readDirectory(folder)).toEqual(["state.json"]);
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
 });
 
 describe("pull requests and projects in the published reading", () => {
@@ -950,6 +974,7 @@ describe("pull requests and projects in the published reading", () => {
     url: "https://github.com/o/r/pull/7",
     state: "OPEN",
     head: "c1",
+    base: "main",
     mergeState: "CLEAN",
     reviewed: [],
   } as const;
@@ -1023,5 +1048,35 @@ describe("pull requests and projects in the published reading", () => {
         unreachable: "gh auth status: signed out",
       },
     ]);
+  });
+});
+
+describe("the idle fleet row", () => {
+  const since = new Date(Date.now() - 20 * 60_000);
+
+  test("names why nothing runs and leads the attention view", () => {
+    const rows = rowsForView("attention", {
+      ...state,
+      idle: { why: { _tag: "QueueEmpty" }, since },
+    });
+    expect(rows[0]).toMatchObject({
+      column: "idle",
+      label: "fleet idle  queue empty",
+    });
+    expect(rows[0]?.detail).toContain("queue work");
+  });
+
+  test("an account break names when the first account frees", () => {
+    const freesAt = new Date(Date.now() + 3 * 3_600_000);
+    const [row] = rowsForView("attention", {
+      ...state,
+      idle: { why: { _tag: "AllOnBreak", freesAt }, since },
+    });
+    expect(row?.label).toBe("fleet idle  eligible accounts on break or spent");
+    expect(row?.detail).toContain("first account frees in");
+  });
+
+  test("a fleet that is not idle has no row", () => {
+    expect(rowsForView("attention", state).some((row) => row.column === "idle")).toBe(false);
   });
 });

@@ -23,6 +23,11 @@ prints it apart from the task list. Queue writes go through `updatePolicy`, so
 they refuse a fleet worker exactly as policy writes do. `foreman policy
 fallback <n>` sets the fallback count.
 
+A fix for a red landing target (a task labelled `target:red`, which landing
+files when a project's target fails its own verification) is granted without
+an entry and leads the work queue: the red holds every landing in its project,
+so every granted task waits on it. It is not a fallback slot.
+
 The tick takes queued ready work first, in the operator's order. Only while no
 queued task is ready may fallback fill up to `policy.fallback` slots (default
 0, off) from the top of the task list, and only while the allowance gate

@@ -19,7 +19,7 @@ import type { Seats } from "../reviewers.ts";
 import { type Hold, Repository } from "../repository.ts";
 import { type Held } from "./model.ts";
 import { ours } from "./fleet-state.ts";
-import { routedCommit } from "../lap.ts";
+import { landedCommit, routedCommit } from "../lap.ts";
 import { type Item, Records } from "../records.ts";
 import { type RepositoryError, TrackerError } from "../errors.ts";
 import { type Project } from "../projects.ts";
@@ -245,12 +245,22 @@ export const makeWorld = Effect.gen(function* () {
       // Placement later splits working authors from tasks under review.
       const everywhere = yield* records.claimedEverywhere;
       const reachable = new Set(projects.map((project) => project.name));
-      const inFlight = everywhere.filter((task) => reachable.has(task.project));
+      const claims = everywhere.filter((task) => reachable.has(task.project));
+      const inFlight = claims.filter((task) => task.parked === undefined);
       // One query, gated by the task store: `ready` returns a task only once every task
       // blocking it is done, whichever project that blocker lives in. The
       // allowlist is applied afterwards, to the tasks store's answer rather than to the
       // question, so a blocker outside the fleet still holds its dependents.
-      const queue = yield* records.ready(Option.none());
+      const ready = yield* records.ready(Option.none());
+      const readyIds = new Set(ready.map((task) => task.id));
+      // A parked open task the store holds back for an open blocker: it waits
+      // in the operator's column, and only `ready` may say its blocker closed.
+      const onBlocker = (yield* records.parkedOpen).filter(
+        (task) => reachable.has(task.project) && !readyIds.has(task.id),
+      );
+      // A remote tracker can move a claim before the records transaction commits.
+      // The park owns placement until a decision clears it.
+      const queue = [...ready, ...claims.filter((task) => task.parked !== undefined), ...onBlocker];
       // The queue ranks by the epics over its own tasks; a board groups the
       // claimed tasks by theirs too.
       const epics = yield* records.epicsOver([...queue, ...inFlight]);
@@ -319,17 +329,20 @@ export const makeWorld = Effect.gen(function* () {
 
       // An approval is bound to the commit the reviewer read, so every task
       // carries the tip its work has in this reading: its branch's, or, for a
-      // direct task, the checkout's while it holds the checkout.
+      // direct task, the checkout's while it holds the checkout. A task that
+      // landed on a route that goes on has no branch: its tip is the commit
+      // it landed as.
       const tips = new Map(branches.map((entry) => [entry.task, entry.tip] as const));
 
       const withTip = (task: Item): Item => ({
         ...task,
         tip:
-          workspaceOf(pipelines, task) === "none"
+          landedCommit(task) ??
+          (workspaceOf(pipelines, task) === "none"
             ? occupies(pipelines, task)
               ? heads.get(task.project)
               : undefined
-            : tips.get(task.id),
+            : tips.get(task.id)),
       });
 
       const tipped = inFlight.map(withTip);
@@ -401,6 +414,7 @@ export const makeWorld = Effect.gen(function* () {
         reviewing,
         epics,
         queue: tippedQueue,
+        onBlocker: new Set(onBlocker.map((task) => task.id)) as ReadonlySet<string>,
         queueEntries,
         epicChains,
         policy,

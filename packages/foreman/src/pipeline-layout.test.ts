@@ -2,7 +2,7 @@ import { QUEUE } from "./pipeline.ts";
 import { Option } from "effect";
 import { addRoute, beltOf, rejoin } from "./pipeline-belt.ts";
 import { insertedOn, COMMAND_KINDS, EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import {
   besideOf,
   type Box,
@@ -204,6 +204,29 @@ describe("drawingOf", () => {
       }),
     );
     expect(placed).toEqual(Option.some({ to: QUEUE, points: 2, onEdge: true, alongBlock: true }));
+  });
+});
+
+describe("a land whose route goes on", () => {
+  const onward = {
+    nodes: [
+      ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+        node.kind === "land"
+          ? { ...node, exits: [{ id: "landed", name: "landed", to: "deployed" }] }
+          : node,
+      ),
+      { kind: "done" as const, id: "deployed" },
+    ],
+  };
+
+  it("draws its landed exit as a wire, in a belt layout and a positioned one", () => {
+    for (const pipeline of [onward, { ...onward, positions: { deployed: { x: 2100, y: 40 } } }]) {
+      const drawing = drawingOf(pipeline, "across");
+      const land = drawing.blocks.find((block) => block.id === "land")!;
+      const wire = drawing.wires.find((one) => one.from === "land" && one.port === "exit:landed")!;
+      expect(wire.to).toBe("deployed");
+      expect(wire.points[0]![0]).toBe(land.x + land.w);
+    }
   });
 });
 

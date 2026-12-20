@@ -6,6 +6,7 @@ import { attemptsOf, type Item, Records } from "../records.ts";
 import { openRunOf } from "../run-fence.ts";
 import type { AgentRole as Role } from "../fleet.ts";
 import { newRunFor } from "../run-record.ts";
+import { spendsName } from "../account.ts";
 
 /**
  * The task-log line a kill writes: the attempt note, plus the operator's
@@ -25,14 +26,16 @@ export const spawnAs = (
   rung: Seat,
   prompt: string,
   role: AgentRole,
-  run?: number,
+  launch: Pick<SpawnOptions, "run" | "session"> = {},
 ): SpawnOptions => ({
   kind: rung.harness,
   model: rung.model,
   thinking: rung.thinking,
   prompt,
   role,
-  run,
+  run: launch.run,
+  session: launch.session,
+  account: spendsName(rung.spends),
 });
 
 /**
@@ -50,8 +53,24 @@ export const openRunStarted = (records: Records["Service"], taskId: string, role
     return run;
   });
 
+/**
+ * The session id foreman chooses for a fresh author, for a harness that takes
+ * one at launch (claude). The others pick their own, and settle reads it back
+ * at the author's handoff (`Fleet.sessionOf`).
+ */
+export const freshSession = (rung: Seat): string | undefined =>
+  rung.harness === "claude" ? crypto.randomUUID() : undefined;
+
 /** The run row for an agent about to start on this task at `block`. */
-export const runFor = (task: Item, rung: Seat, block: AgentNode, commit?: string, base?: string) =>
+export const runFor = (
+  task: Item,
+  rung: Seat,
+  block: AgentNode,
+  commit?: string,
+  base?: string,
+  session?: string,
+  correction?: boolean,
+) =>
   newRunFor({
     task,
     branch: labelFor(task.id),
@@ -63,6 +82,8 @@ export const runFor = (task: Item, rung: Seat, block: AgentNode, commit?: string
     node: block.id,
     commit,
     base,
+    session,
+    correction,
   });
 
 /** The span attributes for the run of `task` on `rung` in `role`. */

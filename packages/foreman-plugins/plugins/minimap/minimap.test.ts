@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Exit, Option, Scope, Stream } from "effect";
 import type { CanvasCommand, Op } from "../../src/contract.ts";
 import { type CameraView, type FloorView, NO_CANVAS, viewOf } from "../../src/views.ts";
@@ -47,13 +47,13 @@ describe("minimap geometry", () => {
 });
 
 describe("minimap view", () => {
-  test("a press on the drawing flies the camera to that world point", async () => {
-    const commands: Array<CanvasCommand> = [];
-    const ops: Array<Op> = [];
-    const wire = makeWireHost((sent) => ops.push(...sent));
-    const scope = Scope.makeUnsafe();
-    await Effect.runPromise(
-      viewOf(
+  it.live("a press on the drawing flies the camera to that world point", () =>
+    Effect.gen(function* () {
+      const commands: Array<CanvasCommand> = [];
+      const ops: Array<Op> = [];
+      const wire = makeWireHost((sent) => ops.push(...sent));
+      const scope = Scope.makeUnsafe();
+      yield* viewOf(
         "minimap",
         "hud.bottom",
         "Minimap",
@@ -63,25 +63,25 @@ describe("minimap view", () => {
           command: (command) => Effect.sync(() => void commands.push(command)),
           ...NO_CANVAS,
         })
-        .pipe(Effect.provideService(Scope.Scope, scope)),
-    );
-    await quiet();
-    const made = ops.find((op) => op._tag === "Create" && op.tag === "shapes");
-    const id = made?._tag === "Create" ? made.id : -1;
-    expect(ops).toContainEqual({ _tag: "Prop", id, name: "width", value: WIDTH });
+        .pipe(Effect.provideService(Scope.Scope, scope));
+      yield* quiet();
+      const made = ops.find((op) => op._tag === "Create" && op.tag === "shapes");
+      const id = made?._tag === "Create" ? made.id : -1;
+      expect(ops).toContainEqual({ _tag: "Prop", id, name: "width", value: WIDTH });
 
-    const [, project] = shapesOf(floor, Option.some(camera));
-    if (project?._tag !== "Rect") throw new Error("no project drawn");
-    expect(
-      wire.event(id, "press", { x: project.x + project.w / 2, y: project.y + project.h / 2 }),
-    ).toBe(true);
-    await quiet();
-    const [flown] = commands;
-    expect(commands).toHaveLength(1);
-    expect(flown?._tag).toBe("PanToPoint");
-    if (flown?._tag !== "PanToPoint") throw new Error("not a PanToPoint");
-    expect(flown.x).toBeCloseTo(3000);
-    expect(flown.y).toBeCloseTo(3000);
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-  });
+      const [, project] = shapesOf(floor, Option.some(camera));
+      if (project?._tag !== "Rect") throw new Error("no project drawn");
+      expect(
+        wire.event(id, "press", { x: project.x + project.w / 2, y: project.y + project.h / 2 }),
+      ).toBe(true);
+      yield* quiet();
+      const [flown] = commands;
+      expect(commands).toHaveLength(1);
+      expect(flown?._tag).toBe("PanToPoint");
+      if (flown?._tag !== "PanToPoint") throw new Error("not a PanToPoint");
+      expect(flown.x).toBeCloseTo(3000);
+      expect(flown.y).toBeCloseTo(3000);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 });

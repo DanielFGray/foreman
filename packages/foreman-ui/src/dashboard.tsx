@@ -101,6 +101,7 @@ const FleetHeader = ({
 }) => {
   const pause = useAtomSet(UiRpc.mutation("PolicyPause"), { mode: "promiseExit" });
   const resume = useAtomSet(UiRpc.mutation("PolicyResume"), { mode: "promiseExit" });
+  const drain = useAtomSet(UiRpc.mutation("PolicyDrain"), { mode: "promiseExit" });
   const setSlots = useAtomSet(UiRpc.mutation("PolicySlots"), { mode: "promiseExit" });
   const [sent, setSent] = useState<{ readonly policy: Policy; readonly at: string | null }>();
   const [problem, setProblem] = useState<string | null>(null);
@@ -124,19 +125,33 @@ const FleetHeader = ({
           {bytesLabel(memory.free)} free · agents {bytesLabel(memory.agents)}
         </span>
       )}
-      <button
-        type="button"
-        data-testid={policy.paused ? "fleet-resume" : "fleet-pause"}
-        onClick={() =>
-          void send(
-            policy.paused
-              ? resume({ payload: { project: Option.none() } })
-              : pause({ payload: { project: Option.none() } }),
-          )
-        }
-      >
-        {policy.paused ? "Resume" : "Pause"}
-      </button>
+      {policy.mode === "running" ? (
+        <button
+          type="button"
+          data-testid="fleet-drain"
+          onClick={() => void send(drain({ payload: {} }))}
+        >
+          Drain
+        </button>
+      ) : null}
+      {policy.mode === "paused" ? null : (
+        <button
+          type="button"
+          data-testid="fleet-pause"
+          onClick={() => void send(pause({ payload: { project: Option.none() } }))}
+        >
+          Pause
+        </button>
+      )}
+      {policy.mode === "running" ? null : (
+        <button
+          type="button"
+          data-testid="fleet-resume"
+          onClick={() => void send(resume({ payload: { project: Option.none() } }))}
+        >
+          Resume
+        </button>
+      )}
       <AgentLimit
         slots={policy.slots}
         onSend={(count) => void send(setSlots({ payload: { count } }))}
@@ -206,7 +221,11 @@ const RowLine = ({
     <div className="dash-row-text">
       {row.project === null ? null : <span className="chip">{row.project}</span>}
       <span className="dash-label">{row.label}</span>
-      {row.detail === null ? null : <span className="muted dash-detail">{row.detail}</span>}
+      {row.detail === null ? null : row.protectedHold === undefined ? (
+        <span className="muted dash-detail">{row.detail}</span>
+      ) : (
+        <pre className="dash-protected-patch">{row.detail}</pre>
+      )}
       {row.url === null ? null : (
         <a href={row.url} target="_blank" rel="noreferrer">
           task
@@ -236,7 +255,7 @@ const RowActions = ({
   readonly rungs: ReadonlyArray<string>;
 }) => {
   const run = useAtomSet(UiRpc.mutation("TaskAction"), { mode: "promiseExit" });
-  const [form, setForm] = useState<Action | null>(null);
+  const [form, setForm] = useState<Exclude<Action, "approve" | "return"> | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ readonly text: string; readonly failed: boolean } | null>(
     null,
@@ -269,11 +288,16 @@ const RowActions = ({
             aria-pressed={form === action}
             title={ACTION_HELP[action]}
             data-testid={`action-${row.key}-${commandName(action)}`}
-            onClick={() =>
-              isKeyOnly(action) && !ASKS_FIRST.has(action)
-                ? void send({ _tag: action })
-                : setForm(form === action ? null : action)
-            }
+            onClick={() => {
+              if (action === "approve" || action === "return") {
+                if (row.protectedHold !== undefined)
+                  void send({ _tag: action, hold: row.protectedHold });
+              } else if (isKeyOnly(action) && !ASKS_FIRST.has(action)) {
+                void send({ _tag: action });
+              } else {
+                setForm(form === action ? null : action);
+              }
+            }}
           >
             {commandName(action)}
           </button>
@@ -455,7 +479,7 @@ function NotificationPermission() {
         void Notification.requestPermission().catch(() => {});
       }}
     >
-      Enable landing notifications
+      Enable notifications
     </button>
   );
 }

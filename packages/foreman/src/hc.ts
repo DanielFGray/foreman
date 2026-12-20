@@ -1,6 +1,7 @@
+import { publishedPath, scratchFor } from "./paths.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
-import { Config, Effect, Layer, Option, Schema as S, Stream } from "effect";
+import { Config, Effect, FileSystem, Layer, Option, Schema as S, Stream } from "effect";
 import {
   type AgentRole,
   AgentRole as AgentRoleSchema,
@@ -21,9 +22,11 @@ import {
   labelFor,
 } from "./fleet.ts";
 import { FleetError } from "./errors.ts";
+import { locateSession } from "sessions";
 import { harnessLaunch, type Launch } from "./harness.ts";
 import type { Seat } from "./ladder.ts";
 import { Repository, type Worktree } from "./repository.ts";
+import { spendsName } from "./account.ts";
 
 /**
  * The fleet over hc (herdr-core) terminals, shown by herdr-app.
@@ -49,6 +52,7 @@ export function hcFleetOver() {
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const repository = yield* Repository;
+      const fs = yield* FileSystem.FileSystem;
 
       /**
        * Runs one program and reports its exit code and both streams.
@@ -323,13 +327,18 @@ export function hcFleetOver() {
               repository: worker.repository,
             });
             const place = yield* placement(worker.task, worker.repository ?? worker.directory);
+            const scratch = scratchFor(worker.task);
+            yield* fs
+              .makeDirectory(scratch, { recursive: true })
+              .pipe(Effect.mapError(fail("spawn")));
             const started = yield* call(Started, "spawn", "terminal.run", {
               argv: launch.argv,
               // The agent names its role to `foreman exit`, so an exit lands on
               // its own run and never on another role's open run in the task.
               env: {
                 ...launch.env,
-                ...agentEnv(worker.task, options.role, options.run, worker.repository),
+                ...agentEnv(worker.task, options.role, options.run, worker.repository, scratch),
+                ...(options.kind === "claude" ? { FOREMAN_STATE: publishedPath() } : {}),
               },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman
@@ -364,6 +373,26 @@ export function hcFleetOver() {
               discard: true,
             });
             return { kind: options.kind, model: options.model };
+          }),
+
+        sessionOf: (worker: Worker, role: AgentRole) =>
+          Effect.gen(function* () {
+            const target = (yield* ofTask(worker.task)).find(
+              (terminal) => terminal.labels[ROLE] === role && terminal.state === "live",
+            );
+            if (target === undefined) return Option.none<string>();
+            // The finder reads the harness's own session store, so it can fail on a
+            // store it cannot read; that is no session, not a fleet error.
+            return yield* Effect.try(() =>
+              Option.fromNullishOr(
+                locateSession({
+                  app: target.status?.app ?? null,
+                  argv: target.foreground?.argv ?? [],
+                  cwd: target.foreground?.cwd ?? target.cwd,
+                  createdMs: target.created_ms,
+                })?.id,
+              ),
+            ).pipe(Effect.orElseSucceed(() => Option.none<string>()));
           }),
 
         say: (worker: Worker, role: AgentRole, text: string) =>
@@ -498,6 +527,8 @@ export function hcFleetOver() {
             // removing its worktree or checking the branch out from under it
             // would end that work, so the workspace is left as it is.
             if ((yield* handTerminals).some((other) => other.labels[TASK] === options.task)) return;
+            // Its agents have ended, so nothing writes to the task's temp folder now.
+            yield* fs.remove(scratchFor(options.task), { recursive: true, force: true });
             const worker = workersOf(all)[0];
             const home = worker?.repository ?? options.repository;
             if (home === undefined) return;
@@ -655,6 +686,7 @@ export const intakeLaunch = (seat: Seat, checkout: string, prompt: string): Laun
     kind: seat.harness,
     model: seat.model,
     thinking: seat.thinking,
+    account: spendsName(seat.spends),
     prompt,
     directory: checkout,
     repository: checkout,
@@ -868,7 +900,15 @@ export const Terminal = S.Struct({
   state: S.String,
   created_ms: S.Finite,
   pid: S.optional(S.NullOr(S.Finite)),
-  foreground: S.optional(S.NullOr(S.Struct({ pid: S.optional(S.NullOr(S.Finite)) }))),
+  foreground: S.optional(
+    S.NullOr(
+      S.Struct({
+        pid: S.optional(S.NullOr(S.Finite)),
+        argv: S.optional(S.NullOr(S.Array(S.String))),
+        cwd: S.optional(S.NullOr(S.String)),
+      }),
+    ),
+  ),
   labels: S.Record(S.String, S.String),
   /** The terminal it was started from, when it was started inside one. */
   parent: S.optional(S.NullOr(S.String)),

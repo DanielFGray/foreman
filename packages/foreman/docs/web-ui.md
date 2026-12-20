@@ -5,19 +5,25 @@ The **web UI** is foreman's UI server and the clients of its contract.
 
 - the **factory floor**, a herdr-app mod (`packages/foreman-herdr/factory/`, see
   `docs/factory.md`), where the operator watches and drives the fleet;
-- the **status page**, a small web page (`packages/foreman-ui`): the fleet,
-  the rows that need the operator with their actions, and one line per
-  project.
+- the **web app** (`packages/foreman-ui`), which serves two hash-selected views:
+  - the **status page** (default view): the fleet, the rows that need the
+    operator with their actions, and one line per project;
+  - the **Factory `#floor` view** (`#floor` or `#floor?project=<name>`): one
+    project's floor from `projectFloor` with live terminal cards beside the
+    plugin HUD (`packages/foreman-ui/src/plugin/hud.ts`).
 
-The operator's screen is herdr-app. The status page is for a browser away
-from it, such as a phone. The pipeline, models and composite editors that the
-web page held are gone from it; they return as herdr-app mods over the same
-contract. Until then the herdr-app Foreman pane (`packages/foreman-herdr/foreman/`) edits
-pipelines through the CLI, as before.
+The operator's primary screen is herdr-app; the web app serves a browser for
+either the status page (such as on a phone) or the `#floor` view. The pipeline,
+models and composite editors that the web page held are gone from it; they
+return as herdr-app mods over the same contract. Until then the herdr-app
+Foreman pane (`packages/foreman-herdr/foreman/`) edits pipelines through the
+CLI, as before.
 
 ## Terms
 
-- **status page**: the browser program in `packages/foreman-ui`.
+- **web app / status page**: the browser program in `packages/foreman-ui`,
+  whose default view is the status page and whose `#floor` hash route shows
+  one project's floor beside the plugin HUD.
 - **factory floor**: the herdr-app mod in `packages/foreman-herdr/factory/`.
 - **UI server**: the HTTP and WebSocket server inside `foreman serve` that
   serves the page and answers its calls.
@@ -26,21 +32,21 @@ pipelines through the CLI, as before.
   contract is both the list of routes and the definition of every message.
 - **verb**: one thing the operator can do, such as `PipelineEdit`,
   `PolicySlots` or `TaskAction`. Each verb is one plain Effect function in foreman.
-  There are no per-step scope-mode verbs (`PolicySet`/`PolicyClear`) and no
-  `approve` action: whatever foreman starts runs its whole pipeline.
+  The `approve` and `return` actions apply to a displayed protected landing
+  hold. Each sends that hold's identifier.
   The CLI command and the contract's handler both call it.
 - **readings**: the dispatcher's published state, the `Published` value that
   `state.json` holds (`src/published.ts`).
 
 ## Libraries
 
-- **The status page is React 19.** It has one view and no router: the
-  server sends it at every path that names no file.
-- **The factory floor speaks the wire format by hand.** A mod cannot load
+- **The web app is React 19.** The server sends it at every path that names no
+  file; the page switches by URL hash between the status page (default) and
+  `#floor` (`packages/foreman-ui/src/App.tsx`).
+- **The factory floor speaks the wire format by hand.** A herdr mod cannot load
   foreman's modules, so `packages/foreman-herdr/factory/rpc.js` writes Effect RPC's JSON
   messages itself: `Request`, an `Ack` per `Chunk`, and the `Exit` that ends a
-  call or a stream. The Godot canvas (`packages/foreman-canvas`) sends the
-  same messages from `src/ui_client.gd`.
+  call or a stream.
 - **Every string the server sends is one any client can hold.** The JSON is
   I-JSON (RFC 7493) with no U+0000: a lone UTF-16 surrogate or a NUL goes out
   as U+FFFD (`src/ui-serialization.ts`). A strict parser refuses a whole
@@ -81,19 +87,20 @@ The procedures are of two kinds:
     (`src/fleet-events.ts`, `docs/design/events.md`).
   - `Doctor`: the checks `foreman doctor` prints (`src/doctor.ts`), from the
     same gather (`doctorNow`), sent again when they change.
-  - `FloorLayout`: where the operator placed each project's card on the floor
+  - `FloorLayout`: where the operator ordered each project's card on the floor
     (`src/floor-layout.ts`), read from `floor-layout.json` beside the config file
-    (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorPlace { places }` call saves
-    the places one drop changed in one write. The same file holds the Godot
-    canvas's arrangement under `canvas`, apart from the floor's cards because the
-    two draw at other scales: a place per project (the origin of its box) and
-    per terminal (its card's offset from its project's origin, keyed
-    `address@created_ms`), and per project its strip: its terminals' columns,
-    left to right, each `{ cards, width? }`: its terminal keys, top to bottom,
-    and the share of the window it is held at (`1/3`, `1/2`, `2/3` or `1`).
-    `CanvasPlace { projects,
-terminals, strips? }` sets a place or a strip or, given null, forgets it,
-    in one write.
+    (`FOREMAN_FLOOR_LAYOUT` overrides). The `FloorOrder { order }` call saves
+    the new card order in one write. The same file also holds a separate
+    `canvas` section of world-unit coordinates, apart from the floor's card
+    order: a place per project (the origin of its box) and per terminal (its
+    card's offset from its project's origin, keyed `address@created_ms`), per
+    project its strip of terminal columns (each `{ cards, width? }`, with
+    optional window share `1/3`, `1/2`, `2/3` or `1`), and panel placements.
+    `CanvasPlace { projects, terminals, strips?, panels? }` sets or clears
+    entries in that section in one write. No client in this repository
+    currently reads or writes the `canvas` section or calls `CanvasPlace`; the
+    section and RPC remain in the contract until a follow-up decides whether a
+    remaining client needs them.
   - `Pipeline { project }`: what `foreman pipeline show --json` prints for the
     project, sent again when a change to the pipelines, drafts or commands file
     changes it.
@@ -256,11 +263,12 @@ The status page shows the whole fleet, in the order the operator acts on it
 
 - **Header.** The dispatcher's state and the reading's age: `stale` once the
   reading is two minutes old, `no reading yet` before the first one, `failed`
-  with the failure. Free memory and what the live agents hold. Pause or
-  Resume (`PolicyPause`, `PolicyResume`) and the agent limit
+  with the failure. Free memory and what the live agents hold. Drain
+  (`PolicyDrain`) while running, Pause (`PolicyPause`) unless paused, and Resume
+  (`PolicyResume`) unless running, and the agent limit
   (`PolicySlots`). A reply shows at once; the next reading replaces it. Policy
-  steps need no per-task mode: the dashboard has no scope-mode verbs and no
-  approve action; the fallback setting lives in the CLI and the policy file.
+  steps run automatically. The fallback setting lives in the CLI and the
+  policy file.
 - **Sections**, in this order: Needs you (the `attention` rows), Working,
   Review, Landed, Quota and Queue. The first three are open; Landed and Quota
   are folded. Each row shows its project, label, detail, task page and pull
@@ -270,9 +278,10 @@ The status page shows the whole fleet, in the order the operator acts on it
   has `queue it` (`QueueAdd`). A queued entry has `unqueue` (`QueueRemove`) and
   `up` and `down` (`QueueMove` to one place either way). An epic takes no
   `queue it`, as an epic row takes no action.
-- **Notifications.** Select **Enable landing notifications** to let the browser
-  ask once for permission. Each connection starts with the first completed
-  reading. Later readings alert once for each new Landed key. The dashboard
+- **Notifications.** Select **Enable notifications** to let the browser ask
+  once for permission. Each connection starts with the first completed
+  reading. Later readings alert for each new landing and when the idle fleet
+  row first appears or its reason changes. The dashboard
   uses `alerts.notifications` and `alerts.sounds` from `options.json` beside
   `plugins.json`. Both default to true. Browser audio depends on permission
   to play sound on the page.
@@ -349,7 +358,7 @@ Each rule below is changed by this record. The record wins in each case.
 | `/` lists the projects in the readings                                                                                      | this record, The page                                            | `/` is the dashboard.                                                                                                                                                                                                                                                                         |
 | The server sends the page only at `/`, `/metrics` and under `/p/`                                                           | this record, The page                                            | It sends the page at every path that names no file. The page has no router since Dec 8, so every such path shows the dashboard.                                                                                                                                                               |
 | The page tests are plain Playwright                                                                                         | this record, before vitest Browser Mode                          | vitest Browser Mode with the Playwright provider, in the same vitest run as the unit tests.                                                                                                                                                                                                   |
-| Tests use `bun:test`                                                                                                        | every package's `test:unit` script                               | `packages/foreman-ui` uses `@effect/vitest` on Bun. foreman and tasks move later, in their own task.                                                                                                                                                                                          |
+| Tests use `bun:test`                                                                                                        | every package's `test:unit` script                               | foreman, tasks, foreman-plugins and foreman-ui use `@effect/vitest` on Bun.                                                                                                                                                                                                                   |
 
 ## Checks
 

@@ -1,8 +1,7 @@
 /**
  * What needs the operator among the hc terminals, from `hc events --json`.
- * Pure, apart from naming the `Waiting` service. The canvas keeps the same
- * rule for its marks (`attention.gd`), so a change to what "needs the
- * operator" means is a change to both.
+ * Pure, apart from naming the `Waiting` service. It is the one copy of the rule
+ * for what needs the operator, so a change to that meaning changes this file.
  *
  * A terminal's state is the program's own report (`status`). hc counts a
  * `turn` each time the status leaves `working`, and herdr-app keeps the last
@@ -22,7 +21,7 @@ export interface Terminal {
   readonly name?: string | null;
   readonly labels?: Readonly<Record<string, string>>;
   readonly turn?: number;
-  readonly status?: string | { readonly state?: string } | null;
+  readonly status?: string | { readonly state?: string; readonly msg?: string } | null;
   readonly status_ms?: number | null;
   readonly foreground?: unknown;
 }
@@ -78,6 +77,13 @@ const reported = (terminal: Terminal): string => {
     : "";
 };
 
+/** The program's status message, or undefined when it reports none. */
+const messageOf = (terminal: Terminal): string | undefined => {
+  const status = terminal.status;
+  const msg = typeof status === "object" && status !== null ? status.msg : undefined;
+  return typeof msg === "string" && msg !== "" ? msg : undefined;
+};
+
 const seenTurn = (terminal: Terminal): number =>
   Number.parseInt(terminal.labels?.[SEEN_LABEL] ?? "0", 10) || 0;
 
@@ -104,6 +110,12 @@ export interface Item {
   readonly title: string;
   /** When the status last changed, ms since the epoch. */
   readonly since: number;
+  /**
+   * The status message of a blocked or errored terminal: what its program
+   * reports it waits on, such as a question with its options, a permission, or
+   * an API error.
+   */
+  readonly question?: string;
 }
 
 /**
@@ -112,21 +124,23 @@ export interface Item {
  */
 export const Waiting = pluginService<Stream.Stream<ReadonlyArray<Item>>>("agent-attention/Waiting");
 
+const itemOf = (terminal: Terminal, urgency: Urgent): Item => {
+  const question = urgency === "blocked" ? messageOf(terminal) : undefined;
+  return {
+    address: terminal.address,
+    urgency,
+    title: titleOf(terminal),
+    since: terminal.status_ms ?? 0,
+    ...(question === undefined ? {} : { question }),
+  };
+};
+
 /** Every terminal that needs the operator, oldest first. */
 export const queueOf = (known: Known): ReadonlyArray<Item> =>
   [...known.values()]
     .flatMap((terminal) => {
       const urgency = urgencyOf(terminal);
-      return urgency === undefined
-        ? []
-        : [
-            {
-              address: terminal.address,
-              urgency,
-              title: titleOf(terminal),
-              since: terminal.status_ms ?? 0,
-            },
-          ];
+      return urgency === undefined ? [] : [itemOf(terminal, urgency)];
     })
     .sort((a, b) => a.since - b.since || a.address.localeCompare(b.address));
 
@@ -152,12 +166,7 @@ export const arrivals = (
     const key = keyOf(terminal, urgency);
     next.set(terminal.address, key);
     if (noted !== undefined && noted.get(terminal.address) !== key) {
-      raised.push({
-        address: terminal.address,
-        urgency,
-        title: titleOf(terminal),
-        since: terminal.status_ms ?? 0,
-      });
+      raised.push(itemOf(terminal, urgency));
     }
   }
   return { noted: next, raised };

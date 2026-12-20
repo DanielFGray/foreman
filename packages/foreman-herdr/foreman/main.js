@@ -37,9 +37,9 @@
 // MakeComposite. foreman owns the drafts, so they outlive this pane.
 //
 // The pane reads the queue with `foreman queue --project <name> --json` every
-// 5 seconds, not from state.json, for the Queue cards' actions and epics. A
-// row that newly appears under Landed posts a notification. The pane's only
-// own state is the Tasks view's mode, and it never runs `tasks`.
+// 5 seconds, not from state.json, for the Queue cards' actions and epics. A new
+// landing or a change in the fleet's idle reason posts a notification. The
+// pane stores the Tasks view's mode and never runs `tasks`.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
@@ -79,7 +79,7 @@ import {
 } from "./status.js";
 
 // The state.json version this pane reads; bumped with PUBLISHED_VERSION.
-const VERSION = 10;
+const VERSION = 12;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2.5;
 // Fit never shrinks the drawing past this, so its words stay legible; a
@@ -116,6 +116,7 @@ export default class Foreman extends View {
     this.queueReading = false;
     // The Landed keys at the last reading, or null before the first.
     this.landedKeys = null;
+    this.idleLabel = null;
     // Each space folder's project: a name, null for a folder in no checkout,
     // or PENDING while git is asked.
     this.checkouts = new Map();
@@ -312,8 +313,13 @@ export default class Foreman extends View {
     });
   }
 
-  // Posts what the fleet landed since the last reading, in every project.
+  // The first completed reading sets the starting point for notices.
   announce(published) {
+    if (published.observedAt === null) return;
+    const idle = published.rows.find((row) => row.view === "attention" && row.key === "idle");
+    if (this.landedKeys !== null && idle && idle.label !== this.idleLabel)
+      notify({ title: idle.label, body: idle.detail ?? "", level: "info", timeout: 8000 });
+    this.idleLabel = idle?.label ?? null;
     const landed = published.rows.filter((row) => row.view === "landed");
     const fresh = new Set(
       newlyLanded(

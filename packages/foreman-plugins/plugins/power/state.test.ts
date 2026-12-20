@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Schema } from "effect";
 import { POWER as FIXTURE } from "foreman-herdr/power-fixture";
 import { Power } from "foreman/power-view";
