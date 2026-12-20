@@ -11,6 +11,8 @@ import {
   runsOfCommand,
 } from "./runs-commits.ts";
 import { Tracker } from "./tracker.ts";
+import { callerRun, fencedOut } from "./fenced-write.ts";
+import { TASK_ENV } from "./fleet.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
 import { addToQueue, moveInQueue, removeFromQueue } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
@@ -314,12 +316,23 @@ const message = Argument.String("message").pipe(
  * Appends to a task's log in its project's tracker, which `ProjectTracker`
  * picks from the id. Agents log through this rather than the tracker's own
  * tool, so one prompt serves every tracker.
+ *
+ * An agent's note about its own task lands while the run it was launched for
+ * still makes a `log` write (`refusalOf`); otherwise the note is dropped, an
+ * audit line takes its place, and the command fails. The check and the write
+ * are one transaction (`Records.logFromRun`). A note about another task is
+ * not the run's write and is never fenced.
  */
 export const logCommand = Command.make("log", { id, message }, (args) =>
   Effect.gen(function* () {
     const text = yield* prose(args.message);
     if (text.trim() === "") return yield* new Refused({ detail: "the message is empty" });
-    yield* (yield* Tracker).log(args.id, text.trim());
+    const caller = yield* callerRun;
+    if (caller === undefined || args.id !== process.env[TASK_ENV]) {
+      return yield* (yield* Tracker).log(args.id, text.trim());
+    }
+    const refusal = yield* (yield* Records).logFromRun(args.id, caller, text.trim());
+    if (refusal !== undefined) return yield* fencedOut(args.id, refusal);
   }),
 ).pipe(Command.withDescription("Append to a task's log in its project's tracker"));
 

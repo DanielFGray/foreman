@@ -191,9 +191,15 @@ export interface Row {
         readonly range?: CommitRangeInput | undefined;
       }
     | undefined;
-  /** Names the exit of the open agent run by its id, with the commit it is named on. */
+  /**
+   * Names the exit of the open agent run by its id, with the commit it is
+   * named on. `run` is the run the step was decided against: the store writes
+   * the exit only while that run is still open, so a run that replaced it
+   * between the read and the write never takes the exit.
+   */
   readonly exit:
     | {
+        readonly run: number | undefined;
         readonly ending: string;
         readonly commit: string | undefined;
         readonly notes: Option.Option<string>;
@@ -488,11 +494,11 @@ const named = (
   event: Extract<RunEvent, { _tag: "ExitNamed" }>,
   rules: StepRules,
 ): RunStep => {
-  const exit = openAgentOf(rules.pipeline, task, event.role)?.block.exits.find(
-    (candidate) => candidate.id === event.exit,
-  );
+  const open = openAgentOf(rules.pipeline, task, event.role);
+  const exit = open?.block.exits.find((candidate) => candidate.id === event.exit);
   return step({
     exit: {
+      run: open?.run.id,
       ending: event.exit,
       commit: event.commit,
       notes: event.notes,
@@ -733,7 +739,11 @@ const endedRuns = (task: Stepping, row: Row): ReadonlyArray<Run> => {
   ];
 };
 
-/** Writes the exit and its commit on the newest open agent run. */
+/**
+ * Writes the exit and its commit on the newest open agent run. `exit.run` is
+ * the store's id for that run and is not read here: a folded task numbers its
+ * own runs, so only the store can check the id.
+ */
 const namedExit = (runs: ReadonlyArray<Run>, exit: NonNullable<Row["exit"]>) => {
   const open = runs.findLast(
     (run) =>

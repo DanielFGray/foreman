@@ -117,7 +117,7 @@ describe("a live hand terminal over a finished foreman one", () => {
   );
 
   it.live(
-    "spawn names the task, the role, the checkout and the task's temp folder in the agent's environment, and keeps its git off optional locks",
+    "spawn names the task, the role, the run, the checkout and the task's temp folder in the agent's environment, labels the terminal with the run, and keeps its git off optional locks",
     () =>
       Effect.gen(function* () {
         const calls = yield* withFakeHc([finishedForeman], (fleet, calls) =>
@@ -129,6 +129,7 @@ describe("a live hand terminal over a finished foreman one", () => {
                 model: undefined,
                 prompt: "x",
                 role: "review",
+                run: 42,
               }),
             );
             return calls;
@@ -138,9 +139,15 @@ describe("a live hand terminal over a finished foreman one", () => {
         expect(run?.params.env).toMatchObject({
           FOREMAN_TASK: "ts-1",
           FOREMAN_ROLE: "review",
+          FOREMAN_RUN: "42",
           GIT_OPTIONAL_LOCKS: "0",
           FOREMAN_CHECKOUT: "/build/proj",
           TMPDIR: scratchFor("ts-1"),
+        });
+        expect(run?.params.labels).toMatchObject({
+          "fm.task": "ts-1",
+          "fm.role": "review",
+          "fm.run": "42",
         });
         expect(existsSync(scratchFor("ts-1"))).toBe(true);
       }),

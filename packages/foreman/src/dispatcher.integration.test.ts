@@ -1,3 +1,4 @@
+import { refusalOf } from "./run-fence.ts";
 import { protectedHoldOf } from "./protected-hold.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
 import { BunServices } from "@effect/platform-bun";
@@ -5,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  Cause,
   Console,
   Clock,
   DateTime,
@@ -96,9 +98,10 @@ import { spendsName, type Spends } from "./account.ts";
 import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
-import { countOf, scheduleLabel, SIZE, VERIFY_REQUEST_LABEL } from "./records.ts";
+import { countOf, ONBOARD, scheduleLabel, SIZE, VERIFY_REQUEST_LABEL } from "./records.ts";
 import { slotAtOrBefore } from "./cron-time.ts";
 import { scheduleCommand } from "./schedule-command.ts";
+import { logCommand } from "./store-commands.ts";
 import { callerFleet } from "./fleet-fixture.ts";
 import type { withHeavySlot } from "./heavy-queue.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
@@ -243,6 +246,8 @@ class World {
   countRoundFails = false;
   /** The session each spawn resumed or was given, in spawn order. */
   readonly spawnSessions: Array<{ resume: string | undefined; session: string | undefined }> = [];
+  /** The run each spawned agent was launched for, in spawn order. */
+  readonly spawnRuns: Array<number | undefined> = [];
   /** The harness session id a worker's live author reports (`Fleet.sessionOf`). */
   readonly sessions = new Map<string, string>();
   /** Tasks whose next spawn fails, as when a harness will not start. */
@@ -297,6 +302,11 @@ class World {
   readonly heavyEnded: Array<{ readonly cwd: string; readonly endedAt: Date }> = [];
   /** How many times a tick read the roster. */
   rosterReads = 0;
+  /**
+   * Runs once, during the next roster read: what another process does to the
+   * world between a command's read of a task and its write.
+   */
+  duringRosterRead: (() => void) | undefined = undefined;
   /** How many tasks `tracker.add` has filed in this world. */
   private filed = 0;
   clean: "clean" | "held" = "clean";
@@ -438,6 +448,7 @@ class World {
         prompt: string;
         resume?: string | undefined;
         session?: string | undefined;
+        run?: number | undefined;
       },
     ) =>
       this.spawnFails.has(target.task)
@@ -446,6 +457,7 @@ class World {
             this.spawned.push([target.task, options.role]);
             this.prompts.push(options.prompt);
             this.spawnSessions.push({ resume: options.resume, session: options.session });
+            this.spawnRuns.push(options.run);
             const roles = new Map(target.roles).set(options.role, {
               state: "working",
               since: undefined,
@@ -463,6 +475,9 @@ class World {
           }),
     roster: Effect.sync(() => {
       this.rosterReads += 1;
+      const meanwhile = this.duringRosterRead;
+      this.duringRosterRead = undefined;
+      meanwhile?.();
       return [...this.workers.values()];
     }),
     // The dispatcher never waits on a turn; only `foreman wait` does.
@@ -641,14 +656,31 @@ class World {
               ),
             ),
           )
-        : this.write("records.write", () => {
-            this.rows.push(row);
-            this.update(id, (task) => applyRow(task, row));
-          }),
+        : // As the store does: an exit decided against a run lands only while
+          // that run is open, and the whole row fails otherwise.
+          row.exit?.run !== undefined &&
+            !this.tasks.get(id)?.runs.some((run) => run.open && run.id === row.exit?.run)
+          ? Effect.fail(
+              new TrackerError({
+                command: `write ${id}`,
+                detail: `${id} has no open run to name ${row.exit.ending} on`,
+              }),
+            )
+          : this.write("records.write", () => {
+              this.rows.push(row);
+              this.update(id, (task) => applyRow(task, row));
+            }),
     endReview: (id: string, ending: Ending) =>
       this.write("records.endReview", () => this.closeRuns(id, { review: ending })),
     endRuns: (id: string, endings: { author?: Ending; review?: Ending }) =>
       this.write("records.endRuns", () => this.closeRuns(id, endings)),
+    abandonRound: ({ id }: Subject) =>
+      this.write("records.abandonRound", () => {
+        this.update(id, (task) => ({
+          ...task,
+          runs: task.runs.filter((run) => !(run.open && run.role === "author")),
+        }));
+      }),
     abandon: ({ id }: Subject, role: Role) =>
       this.write("records.abandon", () => {
         this.update(id, (task) => ({
@@ -733,6 +765,11 @@ class World {
           )
         : this.write("records.countRound", () => 1),
     // A wall comes from the harness's `foreman wall`, never from the dispatcher.
+    logFromRun: (id: string, run: number, note: string) =>
+      Effect.suspend(() => {
+        const refusal = refusalOf(this.tasks.get(id)?.runs ?? [], run, "log");
+        return this.tracker.log(id, refusal ?? note).pipe(Effect.as(refusal));
+      }),
     recordWall: () => Effect.die("the dispatcher does not record walls"),
     recordUsage: () => Effect.die("the dispatcher does not record usage"),
     // The fake keeps no run times, so it has no history to read.
@@ -1222,6 +1259,182 @@ const exit = (world: World, id: string, name: string, role?: AgentRole) =>
   Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.none(), role)).pipe(
     Effect.provide(layerFor(world)),
   );
+
+/** What a requeue and the next dispatch leave: the open author run `released`, a new one open. */
+const requeueAndReplace = (world: World, id: string) => {
+  Effect.runSync(world.records.endRuns(id, { author: "released" }));
+  const found = world.tasks.get(id)!;
+  world.tasks.set(id, {
+    ...found,
+    runs: [...found.runs, { ...authorRun("cheap"), id: found.runs.at(-1)!.id + 1 }],
+  });
+};
+
+/** Runs `foreman exit` as an agent launched for `run`, which names its run in its environment. */
+const exitForRun = (world: World, id: string, name: string, run: number) =>
+  Dispatcher.use((dispatcher) => dispatcher.exit(id, name, Option.none(), "author", run)).pipe(
+    Effect.provide(layerFor(world)),
+  );
+
+/**
+ * Runs `foreman log` as the agent launched for `run` on `id`, over the world's
+ * records and tracker: the command path an agent's note takes. Answers the
+ * command's failure, if any.
+ */
+const logForRun = (world: World, id: string, run: number, note: string) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const saved = {
+        FOREMAN_TASK: process.env["FOREMAN_TASK"],
+        FOREMAN_RUN: process.env["FOREMAN_RUN"],
+      };
+      process.env["FOREMAN_TASK"] = id;
+      process.env["FOREMAN_RUN"] = String(run);
+      return saved;
+    }),
+    () =>
+      Command.runWith(logCommand, { version: "test" })([id, note]).pipe(
+        Effect.provide(layerFor(world)),
+        Effect.exit,
+        Effect.map((exit) => (Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : undefined)),
+      ),
+    (saved) =>
+      Effect.sync(() => {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }),
+  );
+
+describe("an agent's writes for its run", () => {
+  it.live(
+    "an exit names the open run it was launched for, and a run not open changes nothing",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-fenced", "open", []);
+        const world = new World(task);
+        yield* tick(world);
+        const open = world.tasks.get(task.id)!.runs.find((run) => run.open)!;
+
+        expect(yield* exitForRun(world, task.id, "done", open.id + 1)).toEqual({
+          _tag: "Fenced",
+          line: `foreman: ignored the exit from run ${open.id + 1}: the task has no such run`,
+        });
+        expect(world.tasks.get(task.id)!.runs.find((run) => run.id === open.id)!.open).toBe(true);
+        // The refused write leaves an audit line naming the run, and no exit.
+        expect(world.logs).toContainEqual([
+          task.id,
+          `foreman: ignored the exit from run ${open.id + 1}: the task has no such run`,
+        ]);
+        expect(yield* exitForRun(world, task.id, "done", open.id)).toEqual({
+          _tag: "Named",
+          block: "author",
+          commit: undefined,
+        });
+      }),
+  );
+
+  // A correction round is a run of its own, open beside the review that sent
+  // it. Its agent writes for that run; the lap's first run closed at handoff
+  // and the round replaced it, so a holder of that id writes nothing.
+  it.live(
+    "a correction round's note and exit land on its own run beside the open review, and the lap run it replaced is fenced",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-round-note", "in_progress", [], "test", [
+          authorRun("cheap", { ending: "done", commit: "c1", open: false }),
+          reviewRun("cheap", { commit: "c1" }),
+          roundRun("cheap"),
+        ]);
+        const world = new World(task);
+        const [lap, review, round] = world.tasks.get(task.id)!.runs;
+
+        const replaced = `author run ${round!.id} replaced it`;
+        expect(yield* logForRun(world, task.id, lap!.id, "still here")).toContain(
+          `ignored the log note from run ${lap!.id}: ${replaced}`,
+        );
+        expect(yield* exitForRun(world, task.id, "done", lap!.id)).toEqual({
+          _tag: "Fenced",
+          line: `foreman: ignored the exit from run ${lap!.id}: ${replaced}`,
+        });
+        expect(world.logs.map(([, text]) => text)).not.toContain("still here");
+
+        expect(yield* logForRun(world, task.id, round!.id, "fixed the finding")).toBeUndefined();
+        expect(world.logs).toContainEqual([task.id, "fixed the finding"]);
+        expect(yield* exitForRun(world, task.id, "done", round!.id)).toMatchObject({
+          _tag: "Named",
+        });
+        const after = world.tasks.get(task.id)!.runs;
+        expect(Option.getOrUndefined(after.find((run) => run.id === round!.id)!.ending)).toBe(
+          "done",
+        );
+        expect(after.find((run) => run.id === review!.id)).toMatchObject({
+          open: true,
+          ending: Option.none(),
+        });
+      }),
+  );
+
+  // The command reads the task, then the world and git, then writes. Another
+  // process requeues the task in between: the write is for the run that was
+  // read, so the run that replaced it takes nothing.
+  it.live(
+    "an exit whose run was replaced after the command read it leaves only an audit line",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-raced-exit", "open", []);
+        const world = new World(task);
+        yield* tick(world);
+        const stale = world.tasks.get(task.id)!.runs.find((run) => run.open)!;
+
+        world.duringRosterRead = () => requeueAndReplace(world, task.id);
+        const line = `foreman: ignored the exit from run ${stale.id}: author run ${stale.id + 1} replaced it`;
+        expect(yield* exitForRun(world, task.id, "done", stale.id)).toEqual({
+          _tag: "Fenced",
+          line,
+        });
+        const [old, replacement] = world.tasks.get(task.id)!.runs;
+        expect(Option.getOrUndefined(old!.ending)).toBe("released");
+        expect(replacement).toMatchObject({ id: stale.id + 1, open: true, ending: Option.none() });
+        expect(world.rows.some((row) => row.exit !== undefined)).toBe(false);
+        expect(world.logs.filter(([, text]) => text.includes("ignored"))).toEqual([
+          [task.id, line],
+        ]);
+      }),
+  );
+
+  it.live(
+    "an exit that names no run, whose open run was replaced after the read, finds no run",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-raced-unnamed", "open", []);
+        const world = new World(task);
+        yield* tick(world);
+        world.duringRosterRead = () => requeueAndReplace(world, task.id);
+
+        expect(yield* exit(world, task.id, "done", "author")).toEqual({ _tag: "NoRun" });
+        expect(Option.isNone(world.tasks.get(task.id)!.runs.at(-1)!.ending)).toBe(true);
+      }),
+  );
+
+  it.live("a requeued author's log note fails and leaves only an audit line", () =>
+    Effect.gen(function* () {
+      const task = item("ts-requeued-note", "open", [], "test", [
+        authorRun("cheap", { ending: "released", open: false }),
+      ]);
+      const world = new World(task);
+      const author = world.tasks.get(task.id)!.runs[0]!;
+
+      expect(yield* logForRun(world, task.id, author.id, "still working")).toContain(
+        `ignored the log note from run ${author.id}: it ended released`,
+      );
+      expect(world.logs).toEqual([
+        [task.id, `foreman: ignored the log note from run ${author.id}: it ended released`],
+      ]);
+    }),
+  );
+});
 
 describe("Dispatcher tick: idle fleet", () => {
   /** Settings that count idleness at once, so each tick publishes it. */
@@ -6558,6 +6771,8 @@ describe("a route's workspace blocks", () => {
           { role: "author", open: true },
         ]);
         expect(runs.filter((run) => run.role === "review").map((run) => run.open)).toEqual([true]);
+        // The round's agent is launched for the round's own run, which fences its writes.
+        expect(world.spawnRuns.at(-1)).toBe(runs.find((run) => run.work === "correction")!.id);
 
         // The round's author fixes, commits and names its exit; the reviewer's run is not its to end.
         world.branches.set(`foreman/${id}`, { ...world.branches.get(`foreman/${id}`)!, tip: "c2" });
@@ -6763,6 +6978,56 @@ describe("a route's workspace blocks", () => {
       }),
   );
 
+  // The round's run is written before its agent starts. A full fleet's write
+  // also released the reviewer, whose findings are in the log by then.
+  it.live(
+    "a round whose agent does not start takes its run back, and a reviewer whose slot it took stops",
+    () =>
+      Effect.gen(function* () {
+        const id = "ts-round-full";
+        const world = yield* underReview(id);
+        busyElsewhere(world, "ts-other");
+        world.spawnFails.add(id);
+
+        yield* Effect.flip(correct(world, id, "rename the helper"));
+
+        const runs = world.tasks.get(id)!.runs;
+        expect(runs.some((run) => run.work === "correction")).toBe(false);
+        expect(runs.filter((run) => run.role === "review")).toMatchObject([
+          { open: false, ending: Option.some("released") },
+        ]);
+        expect(world.stopped).toContainEqual([id, "review"]);
+        expect(world.logs.some(([, line]) => line.includes("rename the helper"))).toBe(true);
+
+        // The task still stands at its review: a fresh one follows, and the
+        // author is neither requeued nor charged.
+        world.spawnFails.clear();
+        const authors = authorRuns(world, id).length;
+        yield* tick(world);
+        yield* tick(world);
+        expect(world.spawned.at(-1)).toEqual([id, "review"]);
+        const after = world.tasks.get(id)!;
+        expect(after.runs.findLast((run) => run.role === "review")?.open).toBe(true);
+        expect(authorRuns(world, id)).toHaveLength(authors);
+        expect(after.status).toBe("in_progress");
+        expect(after.charges).toEqual([]);
+      }),
+  );
+
+  it.live("a round whose agent does not start beside a free slot leaves the reviewer at work", () =>
+    Effect.gen(function* () {
+      const id = "ts-round-open";
+      const world = yield* underReview(id);
+      world.spawnFails.add(id);
+      const before = world.tasks.get(id)!.runs;
+
+      yield* Effect.flip(correct(world, id, "rename the helper"));
+
+      expect(world.tasks.get(id)!.runs).toEqual(before);
+      expect(world.stopped).not.toContainEqual([id, "review"]);
+    }),
+  );
+
   it.live("a findings log that fails changes nothing: the reviewer stays and no round starts", () =>
     Effect.gen(function* () {
       const id = "ts-round-full";
@@ -6807,6 +7072,93 @@ describe("a route's workspace blocks", () => {
         }),
     );
   }
+
+  const retry = (world: World, id: string) =>
+    Dispatcher.use((dispatcher) =>
+      dispatcher.read.pipe(Effect.andThen(dispatcher.retry(world.tasks.get(id)!))),
+    ).pipe(Effect.provide(layerFor(world)));
+  /** The task's author whose terminal is gone, as the roster reads it. */
+  const vanish = (world: World, id: string) =>
+    world.workers.set(id, { ...worker(id, "author", "gone"), repository: "/build/test" });
+
+  it.live("an author and a reviewer are each launched for the run their record opened", () =>
+    Effect.gen(function* () {
+      const id = "ts-launched-for-run";
+      const world = yield* underReview(id);
+
+      const runs = world.tasks.get(id)!.runs;
+      const launched = [
+        runs.find((run) => run.role === "author")!.id,
+        runs.find((run) => run.role === "review")!.id,
+      ];
+      expect(world.spawned).toEqual([
+        [id, "author"],
+        [id, "review"],
+      ]);
+      expect(new Set(launched).size).toBe(2);
+      expect(world.spawnRuns).toEqual(launched);
+    }),
+  );
+
+  it.live("a salvage author is launched for the run its record opened", () =>
+    Effect.gen(function* () {
+      const id = "ts-salvage-run";
+      usePolicy(ALLOWED);
+      const world = new World(item(id, "open", [ONBOARD]));
+
+      yield* retry(world, id);
+
+      const open = authorRuns(world, id).filter((run) => run.open);
+      expect(world.spawned).toEqual([[id, "author"]]);
+      expect(open).toHaveLength(1);
+      expect(world.spawnRuns).toEqual([open[0]!.id]);
+    }),
+  );
+
+  it.live("a retried author is launched for the run that replaces the vanished one", () =>
+    Effect.gen(function* () {
+      const id = "ts-retry-run";
+      usePolicy(ALLOWED);
+      const world = new World(item(id, "open", []));
+      yield* tick(world);
+      vanish(world, id);
+
+      yield* retry(world, id);
+
+      const runs = authorRuns(world, id);
+      expect(runs).toMatchObject([
+        { open: false, ending: Option.some("vanished") },
+        { open: true },
+      ]);
+      expect(runs[1]!.id).not.toBe(runs[0]!.id);
+      expect(world.spawnRuns).toEqual([runs[0]!.id, runs[1]!.id]);
+    }),
+  );
+
+  // The replacement is recorded before its spawn, so a failed spawn finds the
+  // vanished run already closed: only the new run is taken back.
+  it.live("a retry whose agent does not start leaves the vanished run closed and requeues", () =>
+    Effect.gen(function* () {
+      const id = "ts-retry-fails";
+      usePolicy(ALLOWED);
+      const world = new World(item(id, "open", []));
+      yield* tick(world);
+      vanish(world, id);
+      world.spawnFails.add(id);
+
+      yield* Effect.flip(retry(world, id));
+
+      const task = world.tasks.get(id)!;
+      expect(task.runs).toMatchObject([
+        { role: "author", open: false, ending: Option.some("vanished") },
+      ]);
+      expect(task.status).toBe("open");
+      expect(world.spawned).toEqual([[id, "author"]]);
+      expect(world.writes.filter((write) => write.startsWith("records.abandon"))).toEqual([
+        "records.abandon",
+      ]);
+    }),
+  );
 
   it.live("a round's author whose pane vanished ends the round", () =>
     Effect.gen(function* () {

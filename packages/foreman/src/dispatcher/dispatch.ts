@@ -11,7 +11,7 @@ import { pacedSeats, walledSeats } from "../quota.ts";
 import { Repository } from "../repository.ts";
 import { type Seats } from "../reviewers.ts";
 import { Tracker } from "../tracker.ts";
-import { freshSession, instrumentRun, runFor, spawnAs } from "./agents.ts";
+import { freshSession, instrumentRun, openRunStarted, runFor, spawnAs } from "./agents.ts";
 import type { Dispatchable } from "./dispatch-plan.ts";
 import { DispatcherState, makeFailures } from "./state.ts";
 import { type Authored, breakEndFor, noAuthorBlock, noSeat, type Park } from "./model.ts";
@@ -35,6 +35,7 @@ export const makeDispatch = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const repository = yield* Repository;
   const prompts = yield* Prompts;
+
   const state = (yield* DispatcherState).fleet;
   const { seatsNow } = yield* makeReading;
   const {
@@ -250,12 +251,13 @@ export const makeDispatch = Effect.gen(function* () {
       { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base, session) },
       undefined,
     );
+    const run = yield* openRunStarted(records, task.id, "author");
     const agent = yield* instrumentRun(
       task,
       rung,
       "author",
       seats.ladder,
-      fleet.spawn(worker, spawnAs(rung, prompt, "author", session)).pipe(
+      fleet.spawn(worker, spawnAs(rung, prompt, "author", { run, session })).pipe(
         // The agent never started, so the claim would strand the task until
         // the stale sweep noticed, and its run never happened. Hand both back
         // immediately instead.
@@ -322,13 +324,14 @@ export const makeDispatch = Effect.gen(function* () {
       },
       undefined,
     );
+    const run = yield* openRunStarted(records, task.id, "review");
     const agent = yield* instrumentRun(
       task,
       rung,
       "review",
       seats.ladder,
       fleet
-        .spawn(worker, spawnAs(rung, prompt, "review"))
+        .spawn(worker, spawnAs(rung, prompt, "review", { run }))
         .pipe(Effect.tapError(() => records.abandon(task, "review"))),
     );
     yield* tracker.log(task.id, agentLog("review", rung, agent));
@@ -391,13 +394,14 @@ export const makeDispatch = Effect.gen(function* () {
       { _tag: "AuthorStarted", run: runFor(task, rung, block, undefined, base, session) },
       undefined,
     );
+    const run = yield* openRunStarted(records, task.id, "author");
     const agent = yield* instrumentRun(
       task,
       rung,
       "author",
       seats.ladder,
       fleet
-        .spawn(worker, spawnAs(rung, prompt, "author", session))
+        .spawn(worker, spawnAs(rung, prompt, "author", { run, session }))
         .pipe(Effect.tapError(() => records.abandon(task, "author"))),
     );
     yield* tracker.log(task.id, agentLog("author", rung, agent));

@@ -39,6 +39,7 @@ import {
   waitStepOf,
 } from "./dispatcher/index.ts";
 import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
+import { callerRun, fencedOut, refuseFenced } from "./fenced-write.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import {
@@ -654,12 +655,15 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
     // and names an exit on whichever agent run is open.
     const fromEnv = process.env[ROLE_ENV];
     const role = Schema.is(AgentRole)(fromEnv) ? fromEnv : undefined;
+    const caller = yield* callerRun;
     const named = yield* (yield* Dispatcher).exit(
       args.id,
       args.name,
       text === "" ? Option.none() : Option.some(text),
       role,
+      caller,
     );
+    if (named._tag === "Fenced") return yield* fencedOut(args.id, named.line);
     if (named._tag === "NoRun") {
       return yield* new Refused({
         detail: `${args.id} has no open ${role ?? "agent"} run to name an exit on`,
@@ -710,8 +714,15 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
         detail: `foreman wall runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
       });
     }
-    // A task with no open run of the role fails in the store, naming why.
-    yield* (yield* Records).recordWall(args.id, fromEnv, args.reason);
+    const caller = yield* callerRun;
+    const records = yield* Records;
+    // A task with no open run of the role fails in the store, naming why. A
+    // caller that names its run lands only while that run is open, checked in
+    // the store's own write.
+    const written = yield* records.recordWall(args.id, fromEnv, args.reason, caller);
+    if (written === "stale" && caller !== undefined) {
+      return yield* refuseFenced(args.id, "wall", caller, fromEnv);
+    }
     yield* Console.log(`${args.id}: usage wall recorded on the ${fromEnv} run`);
   }),
 ).pipe(
@@ -750,7 +761,17 @@ const usage = Command.make(
           detail: `foreman usage runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
         });
       }
-      yield* (yield* Records).recordUsage(task, fromEnv, { ...tokens, costUsd: cost });
+      const caller = yield* callerRun;
+      const records = yield* Records;
+      const written = yield* records.recordUsage(
+        task,
+        fromEnv,
+        { ...tokens, costUsd: cost },
+        caller,
+      );
+      if (written === "stale" && caller !== undefined) {
+        return yield* refuseFenced(task, "usage", caller, fromEnv);
+      }
       yield* Console.log(`${task}: usage recorded on the ${fromEnv} run`);
     }),
 ).pipe(Command.withDescription("Record your run's tokens and cost; a harness plugin runs this"));

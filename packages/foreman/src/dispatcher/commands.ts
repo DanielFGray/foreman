@@ -13,13 +13,21 @@ import { Prompts, roundPrompt } from "../prompt.ts";
 import { agentLog, type DiagnosticIntent, type Item, isOnboarding, Records } from "../records.ts";
 import { Paths } from "../paths.ts";
 import { openAgentOf } from "../run-step.ts";
+import { refusalOf } from "../run-fence.ts";
 import { handsOn, isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { isRound, lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
 import { blockedReasonOf } from "tasks";
 import { freeSlots, isLive, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
-import { freshSession, killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
+import {
+  freshSession,
+  killLogLine,
+  makeAgents,
+  openRunStarted,
+  runFor,
+  spawnAs,
+} from "./agents.ts";
 import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -216,9 +224,9 @@ export const makeCommands = Effect.gen(function* () {
               `foreman: no free slot, so correction round ${roundsOf(task) + 1} asks for the reviewer's slot. The reviewer's findings:\n${findings}`,
             );
           }
-          const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });
           // One write opens the round and, on a full fleet, closes the reviewer
-          // as `released`, so no failure leaves a round without its record.
+          // as `released`. It comes before the spawn, so the agent is launched
+          // for its run's id and no round runs without its record.
           yield* record(
             task,
             {
@@ -227,12 +235,25 @@ export const makeCommands = Effect.gen(function* () {
               takesReviewSlot: fullFleet,
             },
             pipeline,
-          ).pipe(Effect.tapError(() => fleet.stop(worker, "author").pipe(Effect.ignore)));
+          );
           // The reviewer's pane is the caller's terminal, and this command runs
           // in it, so it stops last: the fleet holds one agent over its slots
           // until then. Its run is closed by now, so the pane stops whether or
-          // not the count and the log after the write succeed.
+          // not the spawn, the count and the log after the write succeed.
           const stopReviewer = fullFleet ? fleet.stop(worker, "review") : Effect.void;
+          const run = yield* openRunStarted(records, id, "author");
+          // A round that did not start takes its run back. A reviewer whose
+          // slot it took is released already: its findings are in the log, and
+          // a fresh review follows.
+          const agent = yield* fleet
+            .spawn(worker, { ...spawnAs(rung, prompt, "author", { run }), resume })
+            .pipe(
+              Effect.tapError(() =>
+                Effect.ignore(records.abandonRound(task)).pipe(
+                  Effect.andThen(Effect.ignore(stopReviewer)),
+                ),
+              ),
+            );
           yield* records.countRound(id).pipe(
             Effect.andThen(
               tracker.log(
@@ -282,8 +303,9 @@ export const makeCommands = Effect.gen(function* () {
           // losing them.
           const { worker, prompt } = yield* authorWorkspace(task, project, block);
           const session = freshSession(rung);
-          const agent = yield* fleet.spawn(worker, spawnAs(rung, prompt, "author", session));
-          // The vanished author's run is still open; the new author starts a new lap.
+          // The vanished author's run is still open until the new one is
+          // recorded; the new author starts a new lap. The run is recorded
+          // before the spawn, so the agent is launched for its id.
           yield* record(
             task,
             {
@@ -292,6 +314,10 @@ export const makeCommands = Effect.gen(function* () {
             },
             undefined,
           );
+          const run = yield* openRunStarted(records, task.id, "author");
+          const agent = yield* fleet
+            .spawn(worker, spawnAs(rung, prompt, "author", { run, session }))
+            .pipe(Effect.tapError(() => records.abandon(task, "author")));
           yield* tracker.log(task.id, agentLog("author", rung, agent));
         }),
       ),
@@ -465,6 +491,10 @@ export const makeCommands = Effect.gen(function* () {
      * together, and each ends only with its own exit. A caller with no role
      * names it on the newest open agent run.
      *
+     * An agent that also names the run it was launched for (`run`) exits
+     * only that run, and only while it is open; otherwise the answer is
+     * `Fenced`, with the audit line written to the task's log.
+     *
      * Any agent run but a correction round may also name a blocked ending
      * (`blocked-<reason>`), which no block declares: it ends the run with no
      * route, and settle parks the task (`docs/agent-exits.md`, "Blocked").
@@ -479,7 +509,13 @@ export const makeCommands = Effect.gen(function* () {
      * and can merge; a review of that branch could never land
      * (`docs/design/review-gate.md`).
      */
-    exit: (id: string, name: string, notes: Option.Option<string>, role?: AgentRole) =>
+    exit: (
+      id: string,
+      name: string,
+      notes: Option.Option<string>,
+      role?: AgentRole,
+      run?: number,
+    ) =>
       commanded(
         Effect.gen(function* () {
           const task = yield* records.show(id);
@@ -489,7 +525,16 @@ export const makeCommands = Effect.gen(function* () {
             task.project,
           );
           const open = openAgentOf(pipeline, task, role);
-          if (open === undefined) return { _tag: "NoRun" } as const;
+          // An exit from a run that is no longer open, such as a requeued
+          // author's or a settled one's, must not end the run that replaced
+          // it: it changes nothing and leaves a line in the task's log.
+          const fenced = (line: string) =>
+            tracker.log(task.id, line).pipe(Effect.as({ _tag: "Fenced", line } as const));
+          const refusal = run === undefined ? undefined : refusalOf(task.runs, run, "exit");
+          if (refusal !== undefined) return yield* fenced(refusal);
+          if (open === undefined || (run !== undefined && run !== open.run.id)) {
+            return { _tag: "NoRun" } as const;
+          }
           const { block } = open;
           const blocked = isRound(open.run) ? undefined : blockedReasonOf(name);
           if (
@@ -531,11 +576,29 @@ export const makeCommands = Effect.gen(function* () {
             project && open.run.role === "author"
               ? yield* rangeOf(task, project, commit)
               : undefined;
-          yield* record(
+          // Reading the world and git took time, and another process may have
+          // closed the run meanwhile. The store writes the step only while
+          // the run it was decided against is open; a failed write is read
+          // again here, so a run that closed in between answers as a closed
+          // run does, and the run that replaced it is left alone.
+          const closedSince = yield* record(
             task,
             { _tag: "ExitNamed", exit: exit.id, commit, notes, range, role },
             pipeline,
+          ).pipe(
+            Effect.as(undefined),
+            Effect.catch((error) =>
+              records.show(id).pipe(
+                Effect.flatMap((now) => {
+                  const line = refusalOf(now.runs, open.run.id, "exit");
+                  return line === undefined ? Effect.fail(error) : Effect.succeed(line);
+                }),
+              ),
+            ),
           );
+          if (closedSince !== undefined) {
+            return run === undefined ? ({ _tag: "NoRun" } as const) : yield* fenced(closedSince);
+          }
           return { _tag: "Named", block: block.id, commit } as const;
         }),
       ),

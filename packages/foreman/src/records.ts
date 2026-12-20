@@ -21,6 +21,7 @@ import { usageWallScopeOf, type Seat, type UsageWallScope } from "./ladder.ts";
 import { seatOf, type Seats } from "./reviewers.ts";
 import type { Row } from "./run-step.ts";
 import { EventKind, oneLine } from "./fleet-events.ts";
+import { refusalOf } from "./run-fence.ts";
 import { ProjectTracker, Tracker } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { RecordsError } from "./errors.ts";
@@ -238,6 +239,7 @@ export class Records extends Context.Service<Records>()("Records", {
             if (row.close !== undefined) yield* runs.closeOpenRuns(task, row.close);
             if (row.exit !== undefined)
               yield* runs.recordExit(task, {
+                run: row.exit.run,
                 ending: row.exit.ending,
                 commit: row.exit.commit,
                 notes: Option.getOrUndefined(row.exit.notes),
@@ -424,11 +426,31 @@ export class Records extends Context.Service<Records>()("Records", {
       /**
        * Records the usage wall a harness reported on the task's open run of
        * this role (`foreman wall`); settle reads it to end the run `walled`.
+       * A caller that names its run (`run`) writes only while that run is
+       * open, and the answer says whether the write landed (`"stale"` if not).
        */
-      recordWall: (task: string, role: AgentRole, reason: string) =>
-        runs.recordWall(task, role, reason).pipe(as(`record wall ${task}`)),
-      recordUsage: (task: string, role: AgentRole, usage: Usage) =>
-        runs.recordUsage(task, role, usage).pipe(as(`record usage ${task}`)),
+      recordWall: (task: string, role: AgentRole, reason: string, run?: number) =>
+        runs.recordWall(task, role, reason, run).pipe(as(`record wall ${task}`)),
+      recordUsage: (task: string, role: AgentRole, usage: Usage, run?: number) =>
+        runs.recordUsage(task, role, usage, run).pipe(as(`record usage ${task}`)),
+
+      /**
+       * Appends the note of the agent launched for `run` to its task's log, if
+       * that run still makes a `log` write (`refusalOf`); otherwise appends the
+       * refusal's audit line instead, and answers it. The read of the runs and
+       * the write are one transaction, so with a tracker in foreman's own
+       * store a run taken between the two never leaves its note. A tracker on
+       * another service shares no transaction: there the gap is one request.
+       */
+      logFromRun: (task: string, run: number, note: string) =>
+        together(
+          `log ${task}`,
+          Effect.gen(function* () {
+            const refusal = refusalOf((yield* show(task)).runs, run, "log");
+            yield* tracker.log(task, refusal ?? note);
+            return refusal;
+          }),
+        ),
 
       /**
        * Ends the task's open review run with a reason the reviewer did not
@@ -464,6 +486,13 @@ export class Records extends Context.Service<Records>()("Records", {
             ),
           ),
         ),
+
+      /**
+       * Takes back a correction round whose agent never started: deletes its
+       * open run. The task keeps its status, because a round claims nothing.
+       */
+      abandonRound: ({ id: task }: Subject) =>
+        runs.deleteOpenRunOf(task, "author").pipe(as(`abandon round of ${task}`)),
 
       release,
 

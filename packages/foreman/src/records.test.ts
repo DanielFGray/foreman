@@ -572,7 +572,7 @@ layer(recordsLayer, { excludeTestServices: true })("Records against a scratch st
             { id, project: "foreman" },
             {
               ...NO_WRITES,
-              exit: { ending: "returned", commit: "c1", notes: Option.none() },
+              exit: { run: undefined, ending: "returned", commit: "c1", notes: Option.none() },
               move: "reopen",
             },
           ),
@@ -584,6 +584,71 @@ layer(recordsLayer, { excludeTestServices: true })("Records against a scratch st
       expect(after.status).toBe("in_progress");
       expect(after.runs).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "a note from a run lands while the run holds its task, and leaves an audit line once it is taken",
+    () =>
+      Effect.gen(function* () {
+        const id = yield* addTask("fenced note");
+        yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+        const author = (yield* run((records) => records.show(id))).runs[0]!.id;
+
+        const held = yield* run((records) => records.logFromRun(id, author, "found the cause"));
+        yield* run((records) => records.release(id));
+        const taken = yield* run((records) => records.logFromRun(id, author, "still working"));
+        const detail = yield* run((records) => records.detail(id));
+        const logs = Option.getOrThrow(detail).logs.map((entry) => entry.message);
+
+        const line = `foreman: ignored the log note from run ${author}: it ended released`;
+        expect([held, taken]).toEqual([undefined, line]);
+        expect(logs).toContain("found the cause");
+        expect(logs).toContain(line);
+        expect(logs).not.toContain("still working");
+      }),
+  );
+
+  it.effect("a round that never started takes its run back, and the task keeps its claim", () =>
+    Effect.gen(function* () {
+      const id = yield* addTask("round did not start");
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+      yield* run((records) => records.endRuns(id, { author: "done" }));
+      yield* record(id, {
+        _tag: "RoundStarted",
+        run: { ...dispatchOf(id, "author", "cheap"), work: "correction" },
+        takesReviewSlot: false,
+      });
+      yield* run((records) => records.abandonRound({ id, project: "foreman" }));
+
+      const task = yield* run((records) => records.show(id));
+      expect(task.status).toBe("in_progress");
+      expect(task.runs.map((entry) => [entry.work, entry.open])).toEqual([["build", false]]);
+    }),
+  );
+
+  it.effect(
+    "a replacement that never started leaves the vanished run closed and the task queued",
+    () =>
+      Effect.gen(function* () {
+        const id = yield* addTask("replacement did not start");
+        yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+        yield* record(id, { _tag: "AuthorReplaced", run: dispatchOf(id, "author", "cheap") });
+        yield* run((records) => records.abandon({ id, project: "foreman" }, "author"));
+
+        const task = yield* run((records) => records.show(id));
+        const feed = (yield* run((records) => records.newestEvents(1000))).filter(
+          (event) => event.task === id,
+        );
+        expect(task.status).toBe("open");
+        expect(task.runs.map((entry) => [entry.open, entry.ending])).toEqual([
+          [false, Option.some("vanished")],
+        ]);
+        expect(feed.map((event) => [event.kind, event.text])).toEqual([
+          ["dispatched", "to cheap at author"],
+          ["dispatched", "to cheap at author"],
+          ["returned", "its author did not start"],
+        ]);
+      }),
   );
 
   it.effect("an author that never started is returned in the feed, after its dispatch", () =>

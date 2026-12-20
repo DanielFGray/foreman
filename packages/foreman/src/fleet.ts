@@ -1,6 +1,7 @@
 import { Context, Effect, Option, Schema } from "effect";
 import { FleetError } from "./errors.ts";
 import type { Seat } from "./ladder.ts";
+import { RUN_ENV } from "./run-fence.ts";
 
 /**
  * The multiplexer, as foreman needs it.
@@ -270,6 +271,11 @@ export interface SpawnOptions {
   readonly thinking?: string | undefined;
   readonly prompt: string;
   readonly role: AgentRole;
+  /**
+   * The store id of the run this agent is launched for, which its own writes
+   * name. Absent for an agent no run was recorded for (a diagnostic intervention).
+   */
+  readonly run?: number | undefined;
   /** A harness session to resume: `prompt` is its next message. Absent for a fresh start. */
   readonly resume?: string | undefined;
   /** The session id foreman chose for a fresh start, for a harness that takes one. */
@@ -325,6 +331,7 @@ export const TASK_ENV = "FOREMAN_TASK";
 export const agentEnv = (
   task: string,
   role: AgentRole,
+  run: number | undefined,
   checkout: string | undefined,
   scratch: string,
 ): Readonly<Record<string, string>> => ({
@@ -334,6 +341,7 @@ export const agentEnv = (
   TMPDIR: scratch,
   // The agent rules refuse the verbs that revert work in this checkout.
   ...(checkout === undefined ? {} : { [CHECKOUT_ENV]: checkout }),
+  ...(run === undefined ? {} : { [RUN_ENV]: String(run) }),
 });
 
 /** The environment variable that names the operator's checkout of the task's project. */

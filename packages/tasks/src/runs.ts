@@ -5,7 +5,7 @@
 import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, store } from "./connection.ts";
-import { Ending, isNamed } from "./endings.ts";
+import { Ending, isNamed, PROCESS_ENDINGS } from "./endings.ts";
 import { TaskEvent } from "./item.ts";
 import {
   CommitRange,
@@ -247,6 +247,11 @@ export type RoleEndingsInput = typeof RoleEndings.Encoded;
  * It is checked when written, so a process ending fails as a `TaskError`.
  */
 export const ExitRecord = S.Struct({
+  /**
+   * The run the exit was decided against. With it the exit lands only while
+   * that run is still open; absent, on the task's newest open agent run.
+   */
+  run: S.OptionFromOptional(S.Int),
   ending: S.String,
   /** The task's tip when the exit is named; absent when the task has no tip to read. */
   commit: S.OptionFromOptional(S.String),
@@ -677,33 +682,59 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * role, and nothing else: settle decides how the run ends. A second report
      * replaces the first. Fails when no run of the role is open, so a report
      * never lands on another role's run.
+     *
+     * A caller that names the run it was launched for (`run`) writes only
+     * while that very run is open: the check and the write are one statement,
+     * so a run that replaced it between a read and this write is never
+     * touched. A write the fence refuses answers `"stale"` and changes nothing.
      */
-    const recordWall = (task: string, role: Role, reason: string) =>
+    const recordWall = (task: string, role: Role, reason: string, run?: number) =>
       Effect.gen(function* () {
         const changed = yield* sql`UPDATE runs SET wall = ${reason}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
-                        AND ${ofRole(role)})
+                        AND ${ofRole(role)} AND (${run ?? null} IS NULL OR id = ${run ?? null}))
           RETURNING id`;
-        if (changed.length === 0)
-          return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
       });
 
     /**
      * Writes a run's token counts and cost, as the harness's totals for the
      * whole run, over any it reported before. It lands on the latest run of
-     * the role, open or closed: a harness reports after the agent's last
-     * turn, and settle may close the run first.
+     * the role that carries a lap's totals (`carrying`), open or closed: a
+     * harness reports after the agent's last turn, and settle may close the
+     * run first.
+     *
+     * A caller that names the run it was launched for (`run`) writes only
+     * while that run is open, or closed on an ending its agent named
+     * (`isNamed`) and still the role's latest row: a run that closed with a
+     * process ending, or that a newer row of its role replaced, was taken
+     * from its agent. The totals land on the run that carries the named run's
+     * lap: the named run itself, or for a correction round the lap run before
+     * it. The check is part of the same statement, so a replacement between a
+     * read and this write never receives it. Foreman's `standingOf`
+     * (`run-fence.ts`) states the same rule. A write the fence refuses answers
+     * `"stale"` and changes nothing.
      */
-    const recordUsage = (task: string, role: Role, usage: Usage) =>
+    const recordUsage = (task: string, role: Role, usage: Usage, run?: number) =>
       Effect.gen(function* () {
+        const latest = sql`SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)}`;
+        const named = run ?? null;
         const changed = yield* sql`UPDATE runs
           SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
             reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
             cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying(role)})
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying(role)}
+                        AND (${named} IS NULL OR id <= ${named}))
+            AND (${named} IS NULL OR EXISTS (SELECT 1 FROM runs AS named
+              WHERE named.id = ${named} AND named.task = ${task} AND ${ofRole(role)}
+                AND (named.closed_at IS NULL
+                  OR (NOT ${sql.in("named.ending", PROCESS_ENDINGS)} AND named.id = (${latest})))))
           RETURNING id`;
-        if (changed.length === 0)
-          return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
       });
 
     /**
@@ -712,17 +743,23 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * transaction when it wants the two together. The notes are replaced, not
      * kept, so an exit without notes clears those of the exit it replaces.
      * Fails when the task has no open agent run, since a closed run cannot
-     * change its exit, or when `ending` is a process ending.
+     * change its exit, or when `ending` is a process ending. An exit that
+     * names its run fails the same way once that run has closed, whatever run
+     * is open in its place: the check is part of the statement, so the
+     * caller's transaction writes nothing for a run that was replaced after
+     * it was read.
      */
     const writeExit = (task: string, exit: ExitRecord) =>
       Effect.gen(function* () {
         if (!isNamed(exit.ending))
           return yield* new TaskError({ id: task, detail: `${exit.ending} is no exit` });
+        const named = Option.getOrNull(exit.run);
         const changed = yield* sql`UPDATE runs
           SET ending = ${exit.ending}, "commit" = coalesce(${Option.getOrNull(exit.commit)}, "commit"),
             notes = ${Option.getOrNull(exit.notes)}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
                         AND ${Option.match(exit.role, { onNone: () => sql`work NOT IN ('check', 'land')`, onSome: ofRole })})
+            AND (${named} IS NULL OR id = ${named})
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const run = changed[0];
         if (run === undefined)

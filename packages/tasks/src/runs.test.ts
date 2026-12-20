@@ -346,6 +346,199 @@ layer(freshRuns(), { buildPerTest: true })("a reported token usage", (it) => {
   );
 });
 
+layer(freshRuns(), { buildPerTest: true })("a write that names its run", (it) => {
+  const usage = { input: 10, output: 5, reasoning: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+
+  it.effect("lands while that run is open", () =>
+    Effect.gen(function* () {
+      const [wall, spent, row] = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const id = yield* runs.openRun(run({ work: "build" }));
+        return [
+          yield* runs.recordWall("ts-1", "author", "quota", id),
+          yield* runs.recordUsage("ts-1", "author", usage, id),
+          (yield* runs.recordsOf(["ts-1"]))[0]?.tokens,
+        ] as const;
+      });
+      expect([wall, spent, row]).toEqual(["written", "written", Option.some(15)]);
+    }),
+  );
+
+  it.effect("changes nothing once the run closed, with or without a successor", () =>
+    Effect.gen(function* () {
+      const [alone, replaced] = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const first = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.closeRun(first, { ending: "vanished" });
+        const alone = [
+          yield* runs.recordWall("ts-1", "author", "quota", first),
+          yield* runs.recordUsage("ts-1", "author", usage, first),
+        ];
+        const second = yield* runs.openRun(run({ work: "build" }));
+        const replaced = [
+          yield* runs.recordWall("ts-1", "author", "quota", first),
+          yield* runs.recordUsage("ts-1", "author", usage, first),
+          // The write that names the open run still lands.
+          yield* runs.recordUsage("ts-1", "author", usage, second),
+        ];
+        return [alone, replaced] as const;
+      });
+      expect(alone).toEqual(["stale", "stale"]);
+      expect(replaced).toEqual(["stale", "stale", "written"]);
+    }),
+  );
+
+  // The caller read run `first` open and decided an exit for it; the run was
+  // closed and replaced before the write.
+  it.effect(
+    "an exit decided against a run that has since been replaced fails and writes nothing",
+    () =>
+      Effect.gen(function* () {
+        const [refused, rows] = yield* Effect.gen(function* () {
+          const runs = yield* Runs;
+          const first = yield* runs.openRun(run({ work: "build" }));
+          yield* runs.closeRun(first, { ending: "released" });
+          const second = yield* runs.openRun(run({ work: "build" }));
+          const refused = yield* runs
+            .recordExit("ts-1", { run: first, ending: "done", commit: "stale" })
+            .pipe(Effect.flip);
+          yield* runs.recordExit("ts-1", { run: second, ending: "done", commit: "fresh" });
+          return [refused._tag, yield* runs.recordsOf(["ts-1"])] as const;
+        });
+        expect(refused).toBe("TaskError");
+        expect(rows.map((r) => [r.ending, Option.getOrUndefined(r.commit)])).toEqual([
+          [Option.some("released"), undefined],
+          [Option.some("done"), "fresh"],
+        ]);
+      }),
+  );
+
+  // A harness reports its totals after the agent's last turn, which may be
+  // after settle closed the run: a run closed on an ending its agent named
+  // takes its usage until a newer run of its role opens.
+  it.effect("lands on a run its agent ended until a newer run of its role opens", () =>
+    Effect.gen(function* () {
+      const later = { ...usage, input: 90 };
+      const [handedOff, blocked, reviewed, replaced, rows] = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const author = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.closeRun(author, { ending: "done" });
+        const review = yield* runs.openRun(run({ work: "review" }));
+        const handedOff = yield* runs.recordUsage("ts-1", "author", usage, author);
+        yield* runs.closeRun(review, { ending: "blocked-decision" });
+        const blocked = yield* runs.recordUsage("ts-1", "review", usage, review);
+        const reviewed = yield* runs.recordUsage("ts-1", "author", usage, author);
+        yield* runs.openRun(run({ work: "build" }));
+        const replaced = yield* runs.recordUsage("ts-1", "author", later, author);
+        return [handedOff, blocked, reviewed, replaced, yield* runs.recordsOf(["ts-1"])] as const;
+      });
+      expect([handedOff, blocked, reviewed, replaced]).toEqual([
+        "written",
+        "written",
+        "written",
+        "stale",
+      ]);
+      expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.some(15), Option.none()]);
+    }),
+  );
+
+  // A correction round resumes the lap's session, and the harness reports
+  // that session's totals: the round's report lands on the lap's first run,
+  // while the round holds its own run. The lap run the round replaced, and a
+  // round foreman took, write nothing.
+  it.effect("a correction round's report lands on the run that carries its lap", () =>
+    Effect.gen(function* () {
+      const [replaced, round, taken, rows] = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const lap = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.closeRun(lap, { ending: "done" });
+        yield* runs.openRun(run({ work: "review" }));
+        const correction = yield* runs.openRun(run({ work: "correction" }));
+        const replaced = yield* runs.recordUsage("ts-1", "author", usage, lap);
+        const round = yield* runs.recordUsage("ts-1", "author", usage, correction);
+        yield* runs.closeRun(correction, { ending: "vanished" });
+        const taken = yield* runs.recordUsage(
+          "ts-1",
+          "author",
+          { ...usage, input: 90 },
+          correction,
+        );
+        return [replaced, round, taken, yield* runs.recordsOf(["ts-1"])] as const;
+      });
+      expect([replaced, round, taken]).toEqual(["stale", "written", "stale"]);
+      expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
+    }),
+  );
+
+  it.effect("a returned review's report lands while the next author run is open", () =>
+    Effect.gen(function* () {
+      const written = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const review = yield* runs.openRun(run({ work: "review" }));
+        yield* runs.closeRun(review, { ending: "returned" });
+        yield* runs.openRun(run({ work: "build" }));
+        return yield* runs.recordUsage("ts-1", "review", usage, review);
+      });
+      expect(written).toBe("written");
+    }),
+  );
+
+  // A hand-recorded row of the role, written beside foreman's open run, does
+  // not take the open run from its agent; it does replace a finished one.
+  it.effect("a hand-recorded row of the role takes a finished run, never an open one", () =>
+    Effect.gen(function* () {
+      const hand = {
+        project: "p",
+        task: "ts-1",
+        slice: "by hand",
+        kind: "pi",
+        pool: "Pool",
+        model: "m1",
+        work: "build",
+        outcome: "committed",
+        startedAt: new Date("2026-11-16T10:00:00.000Z"),
+        closedAt: new Date("2026-11-16T10:30:00.000Z"),
+        rounds: 0,
+        size: 1,
+        reportAccurate: true,
+        defects: [],
+      } as const;
+      const [answers, rows] = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const open = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.recordHandRun(hand);
+        const whileOpen = [
+          yield* runs.recordWall("ts-1", "author", "quota", open),
+          yield* runs.recordUsage("ts-1", "author", usage, open),
+        ];
+        yield* runs.closeRun(open, { ending: "done" });
+        yield* runs.recordHandRun(hand);
+        const answers = [...whileOpen, yield* runs.recordUsage("ts-1", "author", usage, open)];
+        return [answers, yield* runs.recordsOf(["ts-1"])] as const;
+      });
+      expect(answers).toEqual(["written", "written", "stale"]);
+      // The open run's report lands on the open run, not on the hand row after it.
+      expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
+    }),
+  );
+
+  it.effect("never reaches a replacement run, wherever the check and the write fall", () =>
+    Effect.gen(function* () {
+      const rows = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const first = yield* runs.openRun(run({ work: "build" }));
+        // The caller read `first` as open; a replacement opens before it writes.
+        yield* runs.closeRun(first, { ending: "vanished" });
+        yield* runs.openRun(run({ work: "build" }));
+        yield* runs.recordWall("ts-1", "author", "quota", first);
+        yield* runs.recordUsage("ts-1", "author", usage, first);
+        return yield* runs.recordsOf(["ts-1"]);
+      });
+      expect(rows.map((r) => r.tokens)).toEqual([Option.none(), Option.none()]);
+    }),
+  );
+});
+
 layer(freshRuns(), { buildPerTest: true })("check runs", (it) => {
   const check = { project: "p", task: "ts-1", node: "lint", command: "bun run lint" } as const;
 
