@@ -46,7 +46,6 @@ const Listing = Schema.Struct({
     Schema.Struct({
       address: Schema.String,
       cwd: Schema.optional(Schema.String),
-      where: Schema.optional(Schema.String),
     }),
   ),
 });
@@ -60,32 +59,32 @@ export interface Placement {
   readonly tab: string | undefined;
 }
 
-/** True when a terminal listing entry belongs to `project`: its `where` names it, or its folder is under `directory`. */
+/**
+ * True when a terminal listing entry belongs to the project whose folder is `directory`: its folder is that
+ * folder or one under it. The folder is the identity; hc's `where` label is not, because hc rewrites it after start.
+ */
 export const belongsTo = (
-  terminal: { readonly cwd?: string | undefined; readonly where?: string | undefined },
-  project: string,
+  terminal: { readonly cwd?: string | undefined },
   directory: string,
 ): boolean => {
-  if (terminal.where !== undefined) return terminal.where.split(" / ")[0] === project;
   const cwd = terminal.cwd ?? "";
   const root = directory.replace(/\/+$/, "");
   return cwd === root || cwd.startsWith(`${root}/`);
 };
 
 /**
- * The herdr-app space and tab of the project's first local terminal that has
- * a space, so a new terminal appears beside the project's others. None when
- * the project has no terminal in a herdr-app window.
+ * The herdr-app space and tab of the first local terminal in `directory` that
+ * has a space, so a new terminal appears beside the project's others. None when
+ * no such terminal is in a herdr-app window.
  */
 export const placementOf = async (
-  project: string,
   directory: string,
   run: (argv: ReadonlyArray<string>) => Promise<string> = exec,
 ): Promise<Placement | undefined> => {
   const listing = Schema.decodeUnknownSync(Listing)(JSON.parse(await run(["hc", "ls", "--json"])));
   // Another machine's terminals ("machine/t7") are in another herdr-app window.
   const own = listing.terminals.filter(
-    (terminal) => !terminal.address.includes("/") && belongsTo(terminal, project, directory),
+    (terminal) => !terminal.address.includes("/") && belongsTo(terminal, directory),
   );
   for (const { address } of own) {
     const { labels } = Schema.decodeUnknownSync(Described)(
@@ -133,7 +132,7 @@ export const openTerminal = async (
   request: { readonly project: string; readonly directory: string; readonly program: Program },
   run: (argv: ReadonlyArray<string>) => Promise<string> = exec,
 ): Promise<string> => {
-  const placement = await placementOf(request.project, request.directory, run);
+  const placement = await placementOf(request.directory, run);
   const out = await run(runArgv(request.program, request.directory, labelsOf(placement)));
   return Schema.decodeUnknownSync(Started)(JSON.parse(out)).address;
 };
