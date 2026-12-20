@@ -4,7 +4,6 @@ import { Fleet, labelFor, type AgentRole, type SpawnOptions, type Worker } from 
 import type { AgentNode } from "../pipeline.ts";
 import { attemptsOf, type Item, Records } from "../records.ts";
 import { openRunOf } from "../run-fence.ts";
-import type { AgentRole as Role } from "../fleet.ts";
 import { newRunFor } from "../run-record.ts";
 import { spendsName } from "../account.ts";
 
@@ -43,7 +42,7 @@ export const spawnAs = (
  * The agent is launched for this id, so its own writes are fenced to it. Dies
  * when no run is open, since the spawn would then have no run to name.
  */
-export const openRunStarted = (records: Records["Service"], taskId: string, role: Role) =>
+export const openRunStarted = (records: Records["Service"], taskId: string, role: AgentRole) =>
   Effect.gen(function* () {
     const item = yield* records.show(taskId);
     const run = openRunOf(item.runs, role);
