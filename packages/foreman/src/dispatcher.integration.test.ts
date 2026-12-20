@@ -98,7 +98,7 @@ import { spendsName, type Spends } from "./account.ts";
 import { breakNotes } from "./host.ts";
 import { fakeGh } from "./github-fixture.ts";
 import type { GhOptions, GhResult } from "./github.ts";
-import { countOf, scheduleLabel, SIZE, VERIFY_REQUEST_LABEL } from "./records.ts";
+import { countOf, ONBOARD, scheduleLabel, SIZE, VERIFY_REQUEST_LABEL } from "./records.ts";
 import { slotAtOrBefore } from "./cron-time.ts";
 import { scheduleCommand } from "./schedule-command.ts";
 import { logCommand } from "./store-commands.ts";
@@ -7072,6 +7072,93 @@ describe("a route's workspace blocks", () => {
         }),
     );
   }
+
+  const retry = (world: World, id: string) =>
+    Dispatcher.use((dispatcher) =>
+      dispatcher.read.pipe(Effect.andThen(dispatcher.retry(world.tasks.get(id)!))),
+    ).pipe(Effect.provide(layerFor(world)));
+  /** The task's author whose terminal is gone, as the roster reads it. */
+  const vanish = (world: World, id: string) =>
+    world.workers.set(id, { ...worker(id, "author", "gone"), repository: "/build/test" });
+
+  it.live("an author and a reviewer are each launched for the run their record opened", () =>
+    Effect.gen(function* () {
+      const id = "ts-launched-for-run";
+      const world = yield* underReview(id);
+
+      const runs = world.tasks.get(id)!.runs;
+      const launched = [
+        runs.find((run) => run.role === "author")!.id,
+        runs.find((run) => run.role === "review")!.id,
+      ];
+      expect(world.spawned).toEqual([
+        [id, "author"],
+        [id, "review"],
+      ]);
+      expect(new Set(launched).size).toBe(2);
+      expect(world.spawnRuns).toEqual(launched);
+    }),
+  );
+
+  it.live("a salvage author is launched for the run its record opened", () =>
+    Effect.gen(function* () {
+      const id = "ts-salvage-run";
+      usePolicy(ALLOWED);
+      const world = new World(item(id, "open", [ONBOARD]));
+
+      yield* retry(world, id);
+
+      const open = authorRuns(world, id).filter((run) => run.open);
+      expect(world.spawned).toEqual([[id, "author"]]);
+      expect(open).toHaveLength(1);
+      expect(world.spawnRuns).toEqual([open[0]!.id]);
+    }),
+  );
+
+  it.live("a retried author is launched for the run that replaces the vanished one", () =>
+    Effect.gen(function* () {
+      const id = "ts-retry-run";
+      usePolicy(ALLOWED);
+      const world = new World(item(id, "open", []));
+      yield* tick(world);
+      vanish(world, id);
+
+      yield* retry(world, id);
+
+      const runs = authorRuns(world, id);
+      expect(runs).toMatchObject([
+        { open: false, ending: Option.some("vanished") },
+        { open: true },
+      ]);
+      expect(runs[1]!.id).not.toBe(runs[0]!.id);
+      expect(world.spawnRuns).toEqual([runs[0]!.id, runs[1]!.id]);
+    }),
+  );
+
+  // The replacement is recorded before its spawn, so a failed spawn finds the
+  // vanished run already closed: only the new run is taken back.
+  it.live("a retry whose agent does not start leaves the vanished run closed and requeues", () =>
+    Effect.gen(function* () {
+      const id = "ts-retry-fails";
+      usePolicy(ALLOWED);
+      const world = new World(item(id, "open", []));
+      yield* tick(world);
+      vanish(world, id);
+      world.spawnFails.add(id);
+
+      yield* Effect.flip(retry(world, id));
+
+      const task = world.tasks.get(id)!;
+      expect(task.runs).toMatchObject([
+        { role: "author", open: false, ending: Option.some("vanished") },
+      ]);
+      expect(task.status).toBe("open");
+      expect(world.spawned).toEqual([[id, "author"]]);
+      expect(world.writes.filter((write) => write.startsWith("records.abandon"))).toEqual([
+        "records.abandon",
+      ]);
+    }),
+  );
 
   it.live("a round's author whose pane vanished ends the round", () =>
     Effect.gen(function* () {

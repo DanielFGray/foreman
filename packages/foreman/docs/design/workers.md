@@ -64,6 +64,13 @@ abandoned one from one whose owner is away. So such a claim shows as working, wi
 how long it has been idle, and is never a decision: its work sits on that
 session's own branch, which no foreman answer would continue.
 
+The retry action starts a fresh author where one vanished. It records the
+replacement before the spawn, so the new agent is launched for its own run
+("An agent's writes name its run"). When that agent does not start, the new run
+is taken back and the vanished run stays closed `vanished`: the task returns to
+the queue with a `returned` event in the feed, which is where settle leaves a
+vanished author.
+
 A lost exit is a decision too. A run stores the id of the exit it named, and a
 rename changes only the name, so a rename leaves the task where it was. When
 the drawing lacks the stored exit, or its block, the run says where the

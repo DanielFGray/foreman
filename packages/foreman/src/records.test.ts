@@ -626,6 +626,31 @@ layer(recordsLayer, { excludeTestServices: true })("Records against a scratch st
     }),
   );
 
+  it.effect(
+    "a replacement that never started leaves the vanished run closed and the task queued",
+    () =>
+      Effect.gen(function* () {
+        const id = yield* addTask("replacement did not start");
+        yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+        yield* record(id, { _tag: "AuthorReplaced", run: dispatchOf(id, "author", "cheap") });
+        yield* run((records) => records.abandon({ id, project: "foreman" }, "author"));
+
+        const task = yield* run((records) => records.show(id));
+        const feed = (yield* run((records) => records.newestEvents(1000))).filter(
+          (event) => event.task === id,
+        );
+        expect(task.status).toBe("open");
+        expect(task.runs.map((entry) => [entry.open, entry.ending])).toEqual([
+          [false, Option.some("vanished")],
+        ]);
+        expect(feed.map((event) => [event.kind, event.text])).toEqual([
+          ["dispatched", "to cheap at author"],
+          ["dispatched", "to cheap at author"],
+          ["returned", "its author did not start"],
+        ]);
+      }),
+  );
+
   it.effect("an author that never started is returned in the feed, after its dispatch", () =>
     Effect.gen(function* () {
       const id = yield* run((_, tracker) =>
