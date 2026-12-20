@@ -210,7 +210,7 @@ export const makeLanding = Effect.gen(function* () {
           );
         }
         if (step._tag === "Waits") {
-          if (pr.mergeState === "BEHIND") yield* Effect.logWarning(`${task.id}: ${step.why}`);
+          if (step.on === "behind") yield* Effect.logWarning(`${task.id}: ${step.why}`);
           return;
         }
         if (checks.verdict === "none") {

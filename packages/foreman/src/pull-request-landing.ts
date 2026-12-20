@@ -78,7 +78,12 @@ export type OpenLanding =
   | { readonly _tag: "Conflicted" }
   | { readonly _tag: "Broke" }
   | { readonly _tag: "Merges"; readonly review: boolean }
-  | { readonly _tag: "Waits"; readonly review: boolean; readonly why: string };
+  | {
+      readonly _tag: "Waits";
+      readonly review: boolean;
+      readonly on: "checks" | "behind" | "github";
+      readonly why: string;
+    };
 
 export const openLandingOf = (
   { pr, checks }: Extract<PullRequestReading, { readonly _tag: "Open" }>,
@@ -91,20 +96,26 @@ export const openLandingOf = (
     return {
       _tag: "Waits",
       review,
+      on: "checks",
       why: `pull request #${pr.number} waits for its required checks`,
     };
   }
   if (MERGEABLE.has(pr.mergeState)) return { _tag: "Merges", review };
   // A review GitHub still wants clears when the operator gives it; a branch
   // that must be brought up to date does not clear by itself.
-  return {
-    _tag: "Waits",
-    review,
-    why:
-      pr.mergeState === "BEHIND"
-        ? `pull request #${pr.number} must be brought up to date with its base`
-        : `GitHub does not merge pull request #${pr.number} yet (${pr.mergeState})`,
-  };
+  return pr.mergeState === "BEHIND"
+    ? {
+        _tag: "Waits",
+        review,
+        on: "behind",
+        why: `pull request #${pr.number} must be brought up to date with its base`,
+      }
+    : {
+        _tag: "Waits",
+        review,
+        on: "github",
+        why: `GitHub does not merge pull request #${pr.number} yet (${pr.mergeState})`,
+      };
 };
 
 /** The issue number a PR body closes: the task's own, when the task is an issue of the same repo. */

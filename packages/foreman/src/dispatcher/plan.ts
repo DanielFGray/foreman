@@ -108,8 +108,12 @@ export const planFrom = (
       continue;
     }
     if (node.kind === "agent") {
-      if (held(task) || !enters(task)) {
+      if (held(task)) {
         wait(task, "the checkout is held");
+        continue;
+      }
+      if (!enters(task)) {
+        wait(task, "the checkout has uncommitted changes");
         continue;
       }
       if (failed.has(task.id)) {

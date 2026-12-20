@@ -7366,6 +7366,11 @@ describe("a route's workspace blocks", () => {
               "uncommitted changes to uncommitted.txt; a start in the checkout waits for them",
           },
         ]);
+        expect(floorOf(state).stalls?.author).toEqual({
+          _tag: "no-input",
+          waiting: 1,
+          why: "the checkout has uncommitted changes",
+        });
         expect(world.merged).toEqual(["c1"]);
       }),
   );
