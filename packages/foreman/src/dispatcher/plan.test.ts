@@ -4,6 +4,7 @@ import { planFrom as plan } from "./plan.ts";
 import { DEFAULT_POLICY, type Policy } from "../policy.ts";
 import { place, type PipelineNode } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
+import { labelFor } from "../fleet.ts";
 import { authoredOn, authorDone, charged, withRuns } from "../task-fixture.ts";
 import type { Item } from "../records.ts";
 import { active, PROJECT_PIPELINES, task, worker } from "./test-fixtures.ts";
@@ -314,6 +315,46 @@ describe("the plan", () => {
       }),
     );
     expect(result.lands.map(({ task }) => task.id)).toEqual(["ts-pr"]);
+  });
+
+  test("a landing that a hold keeps this tick says which hold, and moves nothing", () => {
+    const land = active(
+      withRuns(task("ts-land", []), [authorDone("cheap", "c1")], "c1"),
+      undefined,
+    );
+    const pipeline = {
+      nodes: [
+        { kind: "source" as const, id: "queue", filter: "", next: "author" },
+        { kind: "branch" as const, id: "branch", next: "author" },
+        { kind: "worktree" as const, id: "worktree", next: "author" },
+        {
+          kind: "agent" as const,
+          id: "author",
+          role: "author" as const,
+          model: "ladder",
+          exits: [{ id: "done", name: "done", to: "land" }],
+        },
+        { kind: "land" as const, id: "land" },
+      ],
+    };
+    const result = plan(
+      dispatchState(policyWith(), {
+        pipelines: new Map([["foreman", { _tag: "Runs" as const, pipeline, drawn: false }]]),
+        review: [land],
+        held: [
+          {
+            project: "foreman",
+            reason: "busy",
+            detail: "ts-other works in the checkout until it leaves the pipeline",
+            branch: labelFor("ts-other"),
+          },
+        ],
+      }),
+    );
+    expect(result.lands).toEqual([]);
+    expect(result.landWaits.get("ts-land")).toBe(
+      "ts-other works in the checkout until it leaves the pipeline",
+    );
   });
 });
 

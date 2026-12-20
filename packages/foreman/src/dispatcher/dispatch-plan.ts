@@ -366,6 +366,7 @@ export const dispatchFrom = (
     }),
     dispatches: plan.dispatches,
     lands: plan.lands,
+    landWaits: plan.landWaits,
     merging: new Set(
       plan.lands.flatMap((land) =>
         land.pullRequest?.reading._tag === "Open" ? [land.task.id] : [],

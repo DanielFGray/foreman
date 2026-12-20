@@ -70,6 +70,12 @@ the fix task is unfinished, ordinary landings hold without another proof.
 Moving the target or closing the fix task clears the hold. The next proof
 can establish whether the target is still red.
 
+A landing that the plan leaves for a tick names its blocker on its row, as a
+`landing held:` line: the hold on the task's checkout, such as another task's
+busy hold, or a start the same pass plans into it. The plan records that
+reason without a store write, so the row clears on the first tick the landing
+runs. A tick that finds the project's proof still at work writes no reason yet.
+
 When the target passes alone, the failure belongs to the batch, and foreman
 charges it as landing the branches one at a time would. It halves the batch to
 find the first branch whose merge turns the passing branches before it red.

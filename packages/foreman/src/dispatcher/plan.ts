@@ -37,6 +37,7 @@ export const planFrom = (
   let free = freeSlots(current);
   let fallbackLeft = current.fallbackLimit ?? 0;
   const reviewHolds = new Map<string, string>();
+  const landWaits = new Map<string, string>();
   const running = runningAt(current.placed);
 
   const quotaHolds: Array<Plan["quotaHolds"][number]> = [];
@@ -53,10 +54,19 @@ export const planFrom = (
   // gate reads `changes` and not that row. Holds with reason `dirty` are not
   // read here: landings answer a dirty tree per path in `mergeBatch`, and a worktree
   // task never touches the checkout.
-  const held = (task: Item) =>
-    current.held.some(
-      (entry) => entry.project === task.project && entry.reason !== "dirty" && !holder(task)(entry),
-    ) || (taken.get(task.project) ?? task.id) !== task.id;
+  // The reason a task's project holds it back from a step in the checkout, or
+  // undefined when nothing does. A landing records this reason on its row.
+  const blockerOf = (task: Item): string | undefined => {
+    const entry = current.held.find(
+      (held) => held.project === task.project && held.reason !== "dirty" && !holder(task)(held),
+    );
+    if (entry !== undefined) return entry.detail;
+    const first = taken.get(task.project);
+    return first !== undefined && first !== task.id
+      ? `${first} starts in ${task.project}'s checkout this tick`
+      : undefined;
+  };
+  const held = (task: Item) => blockerOf(task) !== undefined;
   // A task that works in the checkout starts there from a clean tree, unless
   // it already holds the checkout and the changes are its own.
   const enters = (task: Item) =>
@@ -97,7 +107,13 @@ export const planFrom = (
       continue;
     }
     // A landing moves the operator's branch, which a task working there holds.
-    if ((node.kind === "land" || node.kind === "done") && held(task)) continue;
+    if (node.kind === "land" || node.kind === "done") {
+      const blocker = blockerOf(task);
+      if (blocker !== undefined) {
+        landWaits.set(task.id, blocker);
+        continue;
+      }
+    }
     if (node.kind === "agent") {
       if (held(task) || !enters(task)) continue;
       if (failed.has(task.id)) continue;
@@ -157,7 +173,7 @@ export const planFrom = (
     }
   }
 
-  return { dispatches, lands, checks, reviewHolds, quotaHolds };
+  return { dispatches, lands, checks, reviewHolds, landWaits, quotaHolds };
 };
 
 /**

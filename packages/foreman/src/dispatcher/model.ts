@@ -516,6 +516,8 @@ export interface Plan {
     readonly fallback: boolean;
   }>;
   readonly reviewHolds: ReadonlyMap<string, string>;
+  /** A landing the plan would take that a hold keeps this tick, by task, with the hold's reason. Moves nothing. */
+  readonly landWaits: ReadonlyMap<string, string>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;
   readonly lands: ReadonlyArray<PlannedLanding>;

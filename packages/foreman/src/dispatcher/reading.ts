@@ -423,10 +423,16 @@ export const makeReading = Effect.gen(function* () {
         // A hold says why a landing the plan takes did not happen, so a task
         // that left the landing (a new commit, closed by hand, the gate turned
         // off) takes its hold with it, and an approval later starts clean.
-        landingHolds: yield* Ref.updateAndGet(landingHolds, (holds) => {
-          const landing = new Set(current.lands.map(({ task }) => task.id));
-          return new Map([...holds].filter(([task]) => landing.has(task)));
-        }),
+        // A wait is the plan's reason a landing does not run this tick. It
+        // shows on the row beside the holds the landings wrote, and is not
+        // stored, so it clears on the first tick the plan takes the landing.
+        landingHolds: new Map([
+          ...(yield* Ref.updateAndGet(landingHolds, (holds) => {
+            const landing = new Set(current.lands.map(({ task }) => task.id));
+            return new Map([...holds].filter(([task]) => landing.has(task)));
+          })),
+          ...current.landWaits,
+        ]),
         targetRed: new Map(
           [...(yield* Ref.get(targetRed))].map(([project, red]) => [project, red.output]),
         ),
