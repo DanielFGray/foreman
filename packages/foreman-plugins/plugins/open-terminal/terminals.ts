@@ -61,7 +61,7 @@ export interface Placement {
 
 /**
  * True when a terminal listing entry belongs to the project whose folder is `directory`: its folder is that
- * folder or one under it. The folder is the identity; hc's `where` label is not, because hc rewrites it after start.
+ * folder or one under it. The folder is the identity; hc's `where` label is not: it is a display label that other writers may change.
  */
 export const belongsTo = (
   terminal: { readonly cwd?: string | undefined },

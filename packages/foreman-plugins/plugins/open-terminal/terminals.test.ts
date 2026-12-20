@@ -39,7 +39,7 @@ describe("programs", () => {
 
 describe("placement", () => {
   test("a terminal in the project's folder lends its tab whatever hc names it", async () => {
-    // hc rewrites `where` from the terminal's folder or title after start, so ownership must not read it.
+    // `where` is a display label that other writers may change, so ownership must not read it.
     const calls: Array<string> = [];
     const run = async (argv: ReadonlyArray<string>) => {
       calls.push(argv.join(" "));
@@ -153,12 +153,6 @@ describe.skipIf(!hcAvailable)("against hc", () => {
         yield* waitFor(
           Effect.promise(async () => (await placementOf(directory)) !== undefined),
           "hc to list the project's terminal",
-        );
-        // hc names a terminal's `where` once its shell reports its folder, after start. Wait for that
-        // first, so the conflicting label below is the last write: a later hc name would overwrite it.
-        yield* waitFor(
-          Effect.promise(async () => (await labelsOfTerminal(first)).where !== undefined),
-          "hc to name the terminal after its folder",
         );
         // Ownership is by folder, so placement must still find this terminal when its `where` names another project.
         yield* Effect.promise(() => exec(["hc", "label", first, "where=some-other-folder / 1"]));
