@@ -1,5 +1,5 @@
 // The Foreman pane's header, over every view: the view switch, the project,
-// what the dispatcher is doing and how old its reading is, pause or resume,
+// what the dispatcher is doing and how old its reading is, fleet controls,
 // the agent limit, and the alerts.
 //
 // Every button runs `foreman policy ...`, and the next reading shows the change.

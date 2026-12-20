@@ -177,6 +177,23 @@ describe("the top bar", () => {
     }),
   );
 
+  it.live("drain sends one request and a draining fleet offers pause and resume", () =>
+    Effect.gen(function* () {
+      const running = yield* mounted(reading());
+      yield* running.click("drain");
+      expect(running.calls).toEqual(["drain"]);
+
+      const draining = yield* mounted(
+        reading({ mode: "draining", dispatcher: { state: "draining" } }),
+      );
+      expect(draining.texts()).toContain("fleet draining");
+      expect(draining.texts()).not.toContain("drain");
+      expect(draining.texts()).toContain("pause");
+      yield* draining.click("resume");
+      expect(draining.calls).toEqual(["resume"]);
+    }),
+  );
+
   it.live("a paused fleet offers resume, and the slot count never goes under one", () =>
     Effect.gen(function* () {
       const bar = yield* mounted(

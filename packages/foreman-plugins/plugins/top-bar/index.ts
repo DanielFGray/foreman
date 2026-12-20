@@ -1,14 +1,11 @@
 /**
- * top-bar: the fleet's state in slot `hud.top`: the dispatcher (running,
- * paused, failed), a pause or resume button, running agents against slots
- * with a button each to take one away or add one, a meter per account's
- * quota, and the machine-wide heavy queue. It leads with a button for each
+ * The top bar shares slot `hud.top` with other plugins. It leads with a button for each
  * panel another plugin lists on its `Panels` board (`panels.ts`), such as the
  * ladder and the tasks panel. The RAM meter is the `power`
  * plugin's, in the same slot. The bar flows: where the screen runs out it
  * wraps to a second line.
  *
- * Pausing, resuming and the slot count are the operator's explicit clicks,
+ * Changes to fleet mode and slot count are the operator's explicit clicks,
  * sent as policy verbs through the `Fleet` service; the bar never sends one on
  * its own. A verb foreman refuses shows its reason in the bar.
  */
@@ -16,7 +13,7 @@ import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
-import type { FactoryView } from "foreman/factory-view";
+import { FactoryView } from "foreman/factory-view";
 import { Factory, Fleet, type FleetControl } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
@@ -33,7 +30,7 @@ const Meter = Schema.Struct({
 
 const Reading = Schema.Struct({
   fleet: Schema.Struct({ text: Schema.String, role: Schema.String, tip: Schema.String }),
-  mode: Schema.Literals(["running", "draining", "paused"]),
+  mode: FactoryView.fields.mode,
   slots: Schema.Int,
   slotsMeter: Meter,
   meters: Schema.Array(Meter),
