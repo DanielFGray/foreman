@@ -190,10 +190,14 @@ before each.
    the permission.
 
 6. **The prompt's contract section comes from the drawing.** Foreman makes the
-   prompt from four sections, in this order:
+   prompt from these sections, in this order:
    - the task: id, title, project, and how to read it (`tasks show`);
    - the workspace: the directory and which git commands to avoid, from the
      workspace blocks;
+   - the Ripwire task map for a real task brief, generated after workspace setup
+     from the title and description with a 4,000-token budget and a five-second
+     timeout. A prompt preview without a worktree reads the repository. An empty
+     map, failure or timeout yields a short note and the prompt still renders;
    - the operator's instructions for the block;
    - the exits: one line per exit with its command and where it goes, then "Name
      exactly one exit. If you name none, the task <retries | parks>." An author

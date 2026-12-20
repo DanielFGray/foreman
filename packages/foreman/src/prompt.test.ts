@@ -2,8 +2,9 @@ import { afterAll, describe, expect, it, test } from "@effect/vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BunServices } from "@effect/platform-bun";
-import { Effect, Layer, Option, Schema as S } from "effect";
+import { BunFileSystem, BunPath } from "@effect/platform-bun";
+import { Effect, Layer, Option, Schema as S, Sink, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Paths } from "./paths.ts";
 import { isRunSchedule, Policy, schedulesOf } from "./policy.ts";
 import { type AgentNode, instructionProblems, instructionsOf, type Workspace } from "./pipeline.ts";
@@ -20,13 +21,50 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 // Prompts are prose wrapped at about 85 columns; the tests check what a rule says,
 // not where a line happens to break, so whitespace runs read as one space.
-const promptsLayer = Prompts.Default.pipe(
-  Layer.provideMerge(Paths.layer.pipe(Layer.provideMerge(BunServices.layer))),
-);
+const layerWithRipwire = (stdout = "", code = 0, hang = false, ran: string[][] = []) => {
+  const exitCode = hang ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(code));
+  const output = Stream.make(new TextEncoder().encode(stdout));
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (!ChildProcess.isStandardCommand(command) || command.command !== "ripwire") {
+      throw new Error("unexpected command");
+    }
+    ran.push(command.args.map(String));
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
+        isRunning: Effect.succeed(hang),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        stdout: output,
+        stderr: Stream.empty,
+        all: output,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      }),
+    );
+  });
+  return Layer.effect(Prompts, Prompts.make).pipe(
+    Layer.provide(Paths.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        BunFileSystem.layer,
+        BunPath.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      ),
+    ),
+  );
+};
+const promptsLayer = layerWithRipwire();
 
-const run = (f: (prompts: Prompts["Service"]) => Effect.Effect<string, unknown>) =>
+const run = (
+  f: (prompts: Prompts["Service"]) => Effect.Effect<string, unknown>,
+  layer = promptsLayer,
+) =>
   Prompts.use(f).pipe(
-    Effect.provide(promptsLayer),
+    Effect.provide(layer),
     Effect.map((prompt) => prompt.replace(/\s+/g, " ")),
   );
 
@@ -116,6 +154,84 @@ const ready = {
 } as const;
 
 describe("Prompts", () => {
+  it.live("ships blast-radius checks in rendered author and reviewer prompts", () =>
+    Effect.gen(function* () {
+      const author = yield* run((prompts) =>
+        authorPrompt(prompts, ready, scratch, scratch, "worktree"),
+      );
+      const review = yield* run((prompts) =>
+        reviewPrompt(prompts, item, scratch, scratch, "worktree", "abc1234", undefined),
+      );
+      expect(author).toContain("ripwire . --situ=<files>");
+      expect(author).toContain("ripwire . --test-gate=<files>");
+      expect(review).toContain("ripwire . --situ=<files>");
+      expect(review).toContain("git diff --name-only abc1234 HEAD");
+      expect(author).toContain("comma-separated");
+      expect(review).toContain("comma-separated");
+    }),
+  );
+
+  const populatedMap =
+    '<ctx><sigs><d n="labelFor">const labelFor</d></sigs><tail total="0"></tail></ctx>';
+
+  it.live(
+    "includes signatures even when the tail is empty and falls back to the repository for previews",
+    () =>
+      Effect.gen(function* () {
+        const ran: string[][] = [];
+        const layer = layerWithRipwire(populatedMap, 0, false, ran);
+        const worktree = mkdtempSync(join(scratch, "worktree-"));
+        const author = yield* run(
+          (prompts) => authorPrompt(prompts, ready, worktree, scratch, "worktree"),
+          layer,
+        );
+        const review = yield* run(
+          (prompts) =>
+            reviewPrompt(
+              prompts,
+              item,
+              join(scratch, "absent"),
+              scratch,
+              "worktree",
+              "abc1234",
+              undefined,
+            ),
+          layer,
+        );
+        expect(author).toContain(populatedMap);
+        expect(review).toContain(populatedMap);
+        expect(ran).toEqual([
+          [worktree, `--for=${ready.title}\n${ready.description}`, "--token-budget=4000"],
+          [scratch, `--for=${item.title}\n${item.description}`, "--token-budget=4000"],
+        ]);
+      }),
+  );
+
+  it.live("explains empty maps and failed commands without preventing a prompt", () =>
+    Effect.gen(function* () {
+      const prompt = (layer: typeof promptsLayer) =>
+        run((prompts) => authorPrompt(prompts, ready, scratch, scratch, "worktree"), layer);
+      expect(
+        yield* prompt(layerWithRipwire('<ctx><sigs></sigs><tail total="0"></tail></ctx>')),
+      ).toContain("Ripwire has no useful map for this task.");
+      expect(yield* prompt(layerWithRipwire(populatedMap, 3))).toContain("Ripwire failed.");
+    }),
+  );
+
+  it.live(
+    "continues rendering when ripwire times out",
+    () =>
+      Effect.gen(function* () {
+        const prompt = yield* run(
+          (prompts) => authorPrompt(prompts, ready, scratch, scratch, "worktree"),
+          layerWithRipwire("", 0, true),
+        );
+        expect(prompt).toContain("Ripwire timed out.");
+        expect(prompt).toContain("## Exits");
+      }),
+    10_000,
+  );
+
   it.live("takes the operator's checkout away from the author", () =>
     Effect.gen(function* () {
       const prompt = yield* run((prompts) =>
@@ -125,6 +241,7 @@ describe("Prompts", () => {
       // Trivial work skips the reviewer, never the landing gate. An author told
       // to merge for itself is the one route past the verification foreman runs.
       expect(prompt).toContain("foreman exit ts-123456 done");
+      expect(prompt).toContain("## Ripwire task map");
       expect(prompt).not.toContain("git -C /tmp/repository merge");
       expect(prompt).not.toContain("tasks done ts-123456");
       expect(prompt).toContain("git diff develop...HEAD");
