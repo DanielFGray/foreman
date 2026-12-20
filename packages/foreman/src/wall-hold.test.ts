@@ -79,6 +79,28 @@ describe("a usage wall on an account with no readable quota", () => {
     expect(wallHoldsOf([wallRun({})], seats, hourAfter(HOLD_HOURS + 1), HOLD_HOURS)).toEqual([]);
   });
 
+  test("a free workspace wall leaves the same account's metered rungs available", () => {
+    const paid = rung("zen-paid", { model: "opencode/zen-paid", level: 2 });
+    expect(spendsName(paid.spends)).toBe(spendsName(zen.spends));
+    const withPaid = { ladder: [zen, paid, haiku], reviewers: [] };
+    const holds = wallHoldsOf([wallRun({})], withPaid, hourAfter(1), HOLD_HOURS);
+    const walled = walledSeats(withWallHolds([], holds, withPaid));
+    expect(walled.author.has(zen.name)).toBe(true);
+    expect(walled.author.has(paid.name)).toBe(false);
+  });
+
+  test("a workspace hold and an account hold on one account are both kept", () => {
+    const paid = rung("zen-paid", { model: "opencode/zen-paid", level: 2 });
+    const withPaid = { ladder: [zen, paid, haiku], reviewers: [] };
+    const holds = wallHoldsOf(
+      [wallRun({}), wallRun({ id: 2, rung: Option.some("zen-paid") })],
+      withPaid,
+      hourAfter(1),
+      HOLD_HOURS,
+    );
+    expect(holds.map((hold) => hold.scope._tag).sort()).toEqual(["Account", "Workspace"]);
+  });
+
   test("a wall on an account with a readable quota holds nothing", () => {
     const claude = rung("claude-sub", { harness: "claude", level: 1 });
     const readable = wallRun({ rung: Option.some("claude-sub") });

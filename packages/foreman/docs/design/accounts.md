@@ -232,8 +232,10 @@ the ordinary rung is chosen again once the account resets.
   default) from the wall. No usage endpoint says when such an account has room,
   so the window is a default, not a reading. `wallHoldsOf` derives each hold from
   the runs the wall ended, so a restart keeps it. `withWallHolds` applies it to
-  the readings: the account's rungs and reviewers are every seat the wall
-  stopped, metered or not, and the account is on break with the wall's text.
+  the readings. A hold has the scope of its wall: a metered wall holds the
+  account's metered seats, a wall on the free workspace pool holds its unmetered
+  seats, and each scope is a separate hold. The row carries only the seats in
+  its scope, and the row is on break with the wall's text.
   A held seat counts as spent (`walledSeats`), so the author search steps round
   it as it does round an exhausted allowance. It is not a pace break
   (`pacedSeats`), which holds a task instead of letting it climb. The hold is

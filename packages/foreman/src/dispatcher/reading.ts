@@ -1,7 +1,7 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
 import { activeBreak, breakOf, Quota } from "../quota.ts";
-import { wallHoldsOf, withWallHolds } from "../wall-hold.ts";
+import { readWallHolds, withWallHolds } from "../wall-hold.ts";
 import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
 import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
@@ -223,8 +223,6 @@ export const makeReading = Effect.gen(function* () {
       const previousByAccount = new Map(
         previous.providers.map((provider) => [provider.account, provider]),
       );
-      const holdWindow = new Date(now.getTime() - settings.wallHold * 3_600_000);
-      const walls = yield* records.closedSince(holdWindow);
       const readings = yield* Effect.forEach(
         accountsOf(seats.ladder, seats.reviewers),
         (spends) => {
@@ -267,7 +265,8 @@ export const makeReading = Effect.gen(function* () {
         },
         { concurrency: "unbounded" },
       );
-      return withWallHolds(readings, wallHoldsOf(walls, seats, now, settings.wallHold), seats);
+      const holds = yield* readWallHolds(records.closedSince, settings.wallHold, seats, now);
+      return withWallHolds(readings, holds, seats);
     });
 
   /** What fill decides from: one reading, narrowed to what a dispatch turns on. */

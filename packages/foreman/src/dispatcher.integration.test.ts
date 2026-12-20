@@ -5766,7 +5766,8 @@ describe("a usage wall", () => {
 
   it.live("a second task skips the account a wall held, and takes the next rung", () =>
     Effect.gen(function* () {
-      const world = new World(item("ts-next", "open", []));
+      // Sized 1 so the author starts at the bottom rung, the free one the wall held.
+      const world = new World(item("ts-next", "open", ["size:1"]));
       // The walled run an earlier task ended on the free rung, an hour ago.
       const closedAt = new Date(Date.now() - 60 * 60_000);
       world.closedRuns.push({
@@ -5777,10 +5778,15 @@ describe("a usage wall", () => {
         wall: Option.some("Free usage limit reached."),
       });
 
-      yield* tick(world);
+      const state = yield* Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world)));
 
       expect(world.spawned).toContainEqual(["ts-next", "author"]);
       expect(authoredBy(world.tasks.get("ts-next")!)).toBe("dear");
+      // The published account shows why it is on break: the wall's text.
+      const held = state.providers.find((provider) => provider.onBreak?.wall !== undefined);
+      expect(held?.onBreak?.wall).toBe("Free usage limit reached.");
     }),
   );
 
