@@ -109,11 +109,6 @@ git reads (`scripts/first-reading.ts` measures the wait).
   and colours the ones that hold work back, and the herdr floor's top bar says
   how many slots are free and why, or that all work, and each slot's task or
   reason in its tooltip.
-- **Throughput** is the web floor's production strip: landings, author runs
-  and review returns per hour over the last day, each with its series
-  (`ProductionView.throughput`, from the `Production` call). Author runs count
-  every closed author run, whatever its ending; review returns count the
-  reviews that sent a task back.
 - **Alerts** are what needs the operator: a failed dispatcher, a policy file
   error, stopped pipelines, unreachable trackers, and the attention rows.
 - **Meters** are each account's usage windows.

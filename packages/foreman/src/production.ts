@@ -13,7 +13,6 @@ import {
   type ProductionQuery,
   type ProductionView,
   type Range,
-  type Rate,
   type RunTime,
   type StepRow,
   type WasteRow,
@@ -92,11 +91,6 @@ export const production = (
     return counts;
   };
   const perHour = (total: number) => total / hours;
-  const rate = <T>(items: ReadonlyArray<T>, at: (item: T) => number): Rate => ({
-    total: items.length,
-    perHour: perHour(items.length),
-    series: series(items, at).map((count) => (count * HOUR_MS) / bucketMs),
-  });
 
   // The pipeline's own runs have no rung, and foreman launched every one.
   const launched = (run: RunRecord) =>
@@ -195,17 +189,6 @@ export const production = (
     waste,
     // Blocks are every project's, so the project filter does not apply.
     blocks: blockStats(ranged, perHour),
-    throughput: {
-      landings: rate(landed, (task) => task.lastActivityAt.getTime()),
-      authorRuns: rate(
-        scoped.filter((run) => isAuthorWork(run.work)),
-        (run) => run.at,
-      ),
-      reviewReturns: rate(
-        reviewed.filter((run) => Option.contains(run.ending, "returned")),
-        (run) => run.at,
-      ),
-    },
   };
 };
 

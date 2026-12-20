@@ -140,21 +140,6 @@ export const BlockStat = S.Struct({
 });
 export type BlockStat = typeof BlockStat.Type;
 
-/**
- * How fast one kind of event happened over the range: the `total`, the
- * average per hour, and the rate per hour in each bucket, oldest first.
- */
-export const Rate = S.Struct({ total: S.Int, perHour: S.Finite, series: S.Array(S.Finite) });
-export type Rate = typeof Rate.Type;
-
-/**
- * The floor's production strip: tasks landed, author runs that closed however
- * they ended, and reviews that returned the work. A stage that starves the
- * next shows as the next one's falling line.
- */
-export const Throughput = S.Struct({ landings: Rate, authorRuns: Rate, reviewReturns: Rate });
-export type Throughput = typeof Throughput.Type;
-
 export const ProductionView = S.Struct({
   query: ProductionQuery,
   /** The range's start and end, in milliseconds since the epoch, and each bucket's width. */
@@ -167,6 +152,5 @@ export const ProductionView = S.Struct({
   models: S.Array(ModelRow),
   waste: WasteRow,
   blocks: S.Array(BlockStat),
-  throughput: Throughput,
 });
 export type ProductionView = typeof ProductionView.Type;

@@ -59,7 +59,7 @@ describe("the floor page", () => {
     await expect.element(page.getByTestId("hud")).toBeInTheDocument();
   });
 
-  it("says why each of the five stages and each slot stands still, and draws the day's production", async () => {
+  it("says why each of the five stages and each slot stands still", async () => {
     mountFloor("amux");
     const STAGES = ["queue", "author", "review", "proof", "landing"];
     const stall = (stage: string) => page.getByTestId("floor-stall").nth(STAGES.indexOf(stage));
@@ -78,16 +78,6 @@ describe("the floor page", () => {
     await expect.element(stall("landing")).toHaveTextContent("landing no input");
     expect(page.getByTestId("floor-slot").first().element().textContent).toMatch(
       /^slot 1 no power: openai subscription, back \d/,
-    );
-    await expect.element(page.getByTestId("floor-rate").first()).toBeInTheDocument();
-    expect(
-      page
-        .getByTestId("floor-rate")
-        .elements()
-        .map((element) => element.getAttribute("data-rate")),
-    ).toEqual(["landings", "authorRuns", "reviewReturns"]);
-    expect(page.getByTestId("floor-rate").nth(1).element().textContent).toMatch(
-      /^author runs\s+\d+\.\d\/h$/,
     );
   });
 });
