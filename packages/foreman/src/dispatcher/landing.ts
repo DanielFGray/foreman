@@ -7,7 +7,7 @@ import {
 import { Effect, Exit, FiberMap, Match, Predicate, Queue, Ref, SubscriptionRef } from "effect";
 import { Fleet, labelFor, type Worker } from "../fleet.ts";
 import { Github, createPullRequest, mergePullRequest, reviewPullRequest } from "../github.ts";
-import { closingLine, MERGEABLE } from "../pull-request-landing.ts";
+import { closingLine, openLandingOf } from "../pull-request-landing.ts";
 import { type Policy, pullRequestOf, trackerOf } from "../policy.ts";
 import { type CommandNode, type DoneNode, exitsOf, LANDED, type LandNode } from "../pipeline.ts";
 import { Paths, verifyIn } from "../paths.ts";
@@ -179,7 +179,8 @@ export const makeLanding = Effect.gen(function* () {
       case "Open": {
         const { pr, checks } = reading;
         const repo = yield* repoOf(task.project);
-        if (pr.mergeState === "DIRTY") {
+        const step = openLandingOf(reading, approved);
+        if (step._tag === "Conflicted") {
           yield* tracker.log(
             task.id,
             `foreman: pull request #${pr.number} no longer merges into its base, because the trunk moved after the branch was cut. The task is ${returnDestination(task)}. Merge the current trunk into ${branch} and resolve the conflicts before anything else.`,
@@ -187,7 +188,7 @@ export const makeLanding = Effect.gen(function* () {
           yield* record(task, { _tag: "Conflicted" }, undefined);
           return yield* fleet.notify("Landing failed", `${task.id}: PR #${pr.number} conflicts`);
         }
-        if (checks.verdict === "fail") {
+        if (step._tag === "Broke") {
           yield* tracker.log(
             task.id,
             `foreman: a required check failed on pull request #${pr.number}, so it was not merged and the task is ${returnDestination(task)}.\n\n${checks.output}`,
@@ -197,7 +198,7 @@ export const makeLanding = Effect.gen(function* () {
         }
         if (!(yield* inspectProtection(task, worker, project, approved, { base: pr.base }))) return;
         // The review run's verdict goes on the PR once per approved commit.
-        if (!pr.reviewed.includes(approved)) {
+        if (step.review) {
           const token = reviewToken(settings.reviewTokenEnv);
           yield* reviewPullRequest(
             repo,
@@ -208,15 +209,8 @@ export const makeLanding = Effect.gen(function* () {
             yield* reviewSummary(task),
           );
         }
-        if (checks.verdict === "pending") return;
-        if (!MERGEABLE.has(pr.mergeState)) {
-          // A review GitHub still wants clears when the operator gives it;
-          // a branch that must be brought up to date does not clear by itself.
-          if (pr.mergeState === "BEHIND") {
-            yield* Effect.logWarning(
-              `PR #${pr.number} of ${task.id} must be brought up to date with its base before it merges`,
-            );
-          }
+        if (step._tag === "Waits") {
+          if (step.on === "behind") yield* Effect.logWarning(`${task.id}: ${step.why}`);
           return;
         }
         if (checks.verdict === "none") {

@@ -4,7 +4,6 @@ import { planFrom as plan } from "./plan.ts";
 import { DEFAULT_POLICY, type Policy } from "../policy.ts";
 import { place, type PipelineNode } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { labelFor } from "../fleet.ts";
 import { authoredOn, authorDone, charged, withRuns } from "../task-fixture.ts";
 import type { Item } from "../records.ts";
 import { active, PROJECT_PIPELINES, task, worker } from "./test-fixtures.ts";
@@ -41,7 +40,7 @@ describe("the plan", () => {
     fallbackLimit: 0,
     held: [],
     review: [],
-    outOfQuota: new Set<string>(),
+    outOfQuota: new Map(),
     policy,
     pipelines: PROJECT_PIPELINES,
     placed: [],
@@ -93,6 +92,34 @@ describe("the plan", () => {
     );
 
     expect(planned(dispatches)).toEqual(["review:ts-r"]);
+  });
+
+  test("the plan says why a paused or draining policy holds each task it passes over", () => {
+    const offered = {
+      queue: [ready("ts-a")],
+      fallback: [ready("ts-f")],
+      review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
+    };
+    const whys = (policy: Policy) =>
+      [...plan(dispatchState(policy, offered)).waits].map(([id, wait]) => [
+        id,
+        wait._tag === "Held" ? wait.why : wait._tag,
+      ]);
+
+    expect(whys(policyWith({ mode: "draining" }))).toEqual([
+      ["ts-a", "the fleet is draining"],
+      ["ts-f", "the fleet is draining"],
+    ]);
+    expect(whys(policyWith({ mode: "paused" }))).toEqual([
+      ["ts-r", "the fleet is paused"],
+      ["ts-a", "the fleet is paused"],
+      ["ts-f", "the fleet is paused"],
+    ]);
+    expect(whys(policyWith({ projects: { foreman: { paused: true } } }))).toEqual([
+      ["ts-r", "the project is paused"],
+      ["ts-a", "the project is paused"],
+      ["ts-f", "the project is paused"],
+    ]);
   });
 
   test("a paused project starts nothing in it", () => {
@@ -316,46 +343,6 @@ describe("the plan", () => {
     );
     expect(result.lands.map(({ task }) => task.id)).toEqual(["ts-pr"]);
   });
-
-  test("a landing that a hold keeps this tick says which hold, and moves nothing", () => {
-    const land = active(
-      withRuns(task("ts-land", []), [authorDone("cheap", "c1")], "c1"),
-      undefined,
-    );
-    const pipeline = {
-      nodes: [
-        { kind: "source" as const, id: "queue", filter: "", next: "author" },
-        { kind: "branch" as const, id: "branch", next: "author" },
-        { kind: "worktree" as const, id: "worktree", next: "author" },
-        {
-          kind: "agent" as const,
-          id: "author",
-          role: "author" as const,
-          model: "ladder",
-          exits: [{ id: "done", name: "done", to: "land" }],
-        },
-        { kind: "land" as const, id: "land" },
-      ],
-    };
-    const result = plan(
-      dispatchState(policyWith(), {
-        pipelines: new Map([["foreman", { _tag: "Runs" as const, pipeline, drawn: false }]]),
-        review: [land],
-        held: [
-          {
-            project: "foreman",
-            reason: "busy",
-            detail: "ts-other works in the checkout until it leaves the pipeline",
-            branch: labelFor("ts-other"),
-          },
-        ],
-      }),
-    );
-    expect(result.lands).toEqual([]);
-    expect(result.landWaits.get("ts-land")).toBe(
-      "ts-other works in the checkout until it leaves the pipeline",
-    );
-  });
 });
 
 describe("the quota gate", () => {
@@ -380,7 +367,7 @@ describe("the quota gate", () => {
     fallbackLimit: 0,
     held: [],
     review: [],
-    outOfQuota: new Set<string>(),
+    outOfQuota: new Map(),
     policy: { ...DEFAULT_POLICY, slots: 3 },
     pipelines: PROJECT_PIPELINES,
     placed: [],
@@ -391,7 +378,10 @@ describe("the quota gate", () => {
 
   test("passes over a queued task whose rung has no allowance left", () => {
     const dispatches = dispatchesFor(
-      state({ queue: [ready("ts-walled"), ready("ts-open")], outOfQuota: new Set(["ts-walled"]) }),
+      state({
+        queue: [ready("ts-walled"), ready("ts-open")],
+        outOfQuota: new Map([["ts-walled", []]]),
+      }),
     );
     expect(dispatches.map((dispatch) => dispatch.task.id)).toEqual(["ts-open"]);
   });
@@ -400,7 +390,7 @@ describe("the quota gate", () => {
     const dispatches = dispatchesFor(
       state({
         review: [active(authoredOn(task("ts-walled", []), "cheap", true), undefined)],
-        outOfQuota: new Set(["ts-walled"]),
+        outOfQuota: new Map([["ts-walled", []]]),
       }),
     );
     expect(dispatches).toEqual([]);
@@ -408,7 +398,7 @@ describe("the quota gate", () => {
 
   test("leaves the task in the queue rather than counting an attempt", () => {
     const walled = ready("ts-walled");
-    const current = state({ queue: [walled], outOfQuota: new Set([walled.id]) });
+    const current = state({ queue: [walled], outOfQuota: new Map([[walled.id, []]]) });
     expect(dispatchesFor(current)).toEqual([]);
     expect(current.queue).toHaveLength(1);
   });

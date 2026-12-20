@@ -15,7 +15,7 @@ import {
 } from "./placement.ts";
 import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
-import { starvedBlocks } from "../starved.ts";
+import { stepsOf } from "./steps.ts";
 import { modeOf } from "../policy.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
@@ -354,7 +354,7 @@ export const dispatchFrom = (
     held,
     orphans,
     providers,
-    starved: starvedBlocks(pipelines, seats, providers),
+    steps: stepsOf(plan, landingHolds, seats, providers),
     outOfQuota,
     queue: readyOrder,
     yours,
@@ -366,7 +366,6 @@ export const dispatchFrom = (
     }),
     dispatches: plan.dispatches,
     lands: plan.lands,
-    landWaits: plan.landWaits,
     merging: new Set(
       plan.lands.flatMap((land) =>
         land.pullRequest?.reading._tag === "Open" ? [land.task.id] : [],

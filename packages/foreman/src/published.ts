@@ -13,7 +13,8 @@
 import { protectedHoldOf } from "./protected-hold.ts";
 import { accountView } from "./account.ts";
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
-import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
+import { EMPTY_FLEET, isLive, type FleetState } from "./dispatcher/index.ts";
+import type { Step } from "./dispatcher/steps.ts";
 import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
 import { terminalOf } from "./fleet.ts";
@@ -28,6 +29,9 @@ import {
   Published,
   PublishedPlacement,
   PublishedRow,
+  type PublishedStep,
+  type BlockStage,
+  type Stage,
 } from "./published-schema.ts";
 
 /** The status of a dispatcher that is running, read off its last reading's policy. */
@@ -90,11 +94,11 @@ export const publishedOf = (
       rungs: account.rungs,
       reviewers: account.reviewers,
     })),
-    starved: state.starved.map(({ project, node, accounts }) => ({
-      project,
-      node,
-      accounts: [...accounts],
-    })),
+    agents: state.workers.flatMap((worker) =>
+      [...worker.roles].flatMap(([role, pane]) =>
+        isLive(pane) ? [{ task: worker.task, role }] : [],
+      ),
+    ),
     rows: PUBLISHED_VIEWS.flatMap((view) =>
       rowsForView(view, state).map(publishedRow(view, state)),
     ),
@@ -109,6 +113,9 @@ export const publishedOf = (
               parent: Option.getOrNull(task.parent),
               ...placementOf(placement),
               column: columnOf(task, placement, decisionIds.has(task.id)),
+              stage: placement._tag === "At" ? stageOf(placement.node) : null,
+              handedBy: handedBy(state, task.project, placement),
+              step: stepOf(state.steps.get(task.id)),
               ...linksOf(state, task.id),
               terminal:
                 terminalOf(
@@ -170,6 +177,56 @@ export const taskRowOf = (state: FleetState, task: string) => {
     detail: published.detail,
     actions: published.actions,
   };
+};
+
+/** The stage of the block that handed a task on to where it waits (`handedBy` on a placement). */
+const handedBy = (state: FleetState, project: string, placement: Placement): Stage | null => {
+  if (placement._tag !== "At" || placement.handedBy === null) return null;
+  const found = state.pipelines.get(project);
+  const node =
+    found?._tag === "Runs"
+      ? found.pipeline.nodes.find((candidate) => candidate.id === placement.handedBy)
+      : undefined;
+  switch (node?.kind) {
+    case "source":
+      return "queue";
+    case "agent":
+    case "command":
+    case "land":
+    case "done":
+      return stageOf(node);
+    default:
+      return null;
+  }
+};
+
+/** The stage a work block belongs to (`BLOCK_STAGES`). */
+const stageOf = (node: Extract<Placement, { readonly _tag: "At" }>["node"]): BlockStage => {
+  switch (node.kind) {
+    case "agent":
+      return node.role;
+    case "command":
+      return "proof";
+    case "land":
+    case "done":
+      return "landing";
+  }
+};
+
+const stepOf = (step: Step | undefined): PublishedStep | null => {
+  if (step === undefined) return null;
+  switch (step._tag) {
+    case "Moves":
+      return { _tag: "moves" };
+    case "NoPower":
+      return {
+        _tag: "no-power",
+        accounts: [...step.accounts],
+        freeAt: step.freeAt?.toISOString() ?? null,
+      };
+    case "Held":
+      return { _tag: "held", why: step.why };
+  }
 };
 
 const placementOf = (

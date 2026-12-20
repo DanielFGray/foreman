@@ -6,8 +6,8 @@ import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { Item } from "../records.ts";
 import type { Seats } from "../reviewers.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { modeOf } from "../policy.ts";
 import { reviewable } from "./fleet-state.ts";
+import { holdNotice, holdOf } from "./hold.ts";
 import {
   freeSlots,
   intoCheckout,
@@ -26,6 +26,7 @@ import type {
   Park,
   Plan,
   PlannedCheck,
+  Wait,
   PlannedDispatch,
   PlannedLanding,
 } from "./model.ts";
@@ -37,10 +38,11 @@ export const planFrom = (
   let free = freeSlots(current);
   let fallbackLeft = current.fallbackLimit ?? 0;
   const reviewHolds = new Map<string, string>();
-  const landWaits = new Map<string, string>();
   const running = runningAt(current.placed);
 
   const quotaHolds: Array<Plan["quotaHolds"][number]> = [];
+  const waits = new Map<string, Wait>();
+  const wait = (task: Item, why: string) => waits.set(task.id, { _tag: "Held", why });
   const dispatches: Array<PlannedDispatch> = [];
   const lands: Array<PlannedLanding> = [];
   const checks: Array<PlannedCheck> = [];
@@ -54,19 +56,10 @@ export const planFrom = (
   // gate reads `changes` and not that row. Holds with reason `dirty` are not
   // read here: landings answer a dirty tree per path in `mergeBatch`, and a worktree
   // task never touches the checkout.
-  // The reason a task's project holds it back from a step in the checkout, or
-  // undefined when nothing does. A landing records this reason on its row.
-  const blockerOf = (task: Item): string | undefined => {
-    const entry = current.held.find(
-      (held) => held.project === task.project && held.reason !== "dirty" && !holder(task)(held),
-    );
-    if (entry !== undefined) return entry.detail;
-    const first = taken.get(task.project);
-    return first !== undefined && first !== task.id
-      ? `${first} starts in ${task.project}'s checkout this tick`
-      : undefined;
-  };
-  const held = (task: Item) => blockerOf(task) !== undefined;
+  const held = (task: Item) =>
+    current.held.some(
+      (entry) => entry.project === task.project && entry.reason !== "dirty" && !holder(task)(entry),
+    ) || (taken.get(task.project) ?? task.id) !== task.id;
   // A task that works in the checkout starts there from a clean tree, unless
   // it already holds the checkout and the changes are its own.
   const enters = (task: Item) =>
@@ -91,42 +84,59 @@ export const planFrom = (
   const continuing = current.review
     .flatMap(({ task, worker }) => at(task, worker, false))
     .sort((first, second) => first.placement.ahead - second.placement.ahead);
-  // A draining fleet starts nothing new, so the queue and fallback are not offered.
-  const starting = modeOf(current.policy) !== "draining";
-  const queued = starting ? current.queue.flatMap((task) => at(task, undefined, false)) : [];
-  const fallbackTasks = starting
-    ? (current.fallback ?? []).flatMap((task) => at(task, undefined, true))
-    : [];
+  const queued = current.queue.flatMap((task) => at(task, undefined, false));
+  const fallbackTasks = (current.fallback ?? []).flatMap((task) => at(task, undefined, true));
+  const starts = new Set([...queued, ...fallbackTasks]);
   const candidates = [...continuing, ...queued, ...fallbackTasks];
-  const paused = modeOf(current.policy) === "paused";
 
-  for (const { task, worker, pipeline, placement, fallback } of candidates) {
-    if (paused || current.policy.projects[task.project]?.paused) continue;
+  for (const candidate of candidates) {
+    const { task, worker, pipeline, placement, fallback } = candidate;
+    // A draining fleet holds only new starts: work under way goes on.
+    const hold = holdOf(current, task, starts.has(candidate));
+    if (hold !== undefined) {
+      wait(task, holdNotice(hold));
+      continue;
+    }
     const { node } = placement;
     if ((node.kind === "land" || node.kind === "done") && !readyToLand(pipeline, task, worker)) {
+      wait(task, "its agent is still at work");
       continue;
     }
     // A landing moves the operator's branch, which a task working there holds.
-    if (node.kind === "land" || node.kind === "done") {
-      const blocker = blockerOf(task);
-      if (blocker !== undefined) {
-        landWaits.set(task.id, blocker);
-        continue;
-      }
+    if ((node.kind === "land" || node.kind === "done") && held(task)) {
+      wait(task, "the checkout is held");
+      continue;
     }
     if (node.kind === "agent") {
-      if (held(task) || !enters(task)) continue;
-      if (failed.has(task.id)) continue;
+      if (held(task)) {
+        wait(task, "the checkout is held");
+        continue;
+      }
+      if (!enters(task)) {
+        wait(task, "the checkout has uncommitted changes");
+        continue;
+      }
+      if (failed.has(task.id)) {
+        wait(task, "its last dispatch failed");
+        continue;
+      }
       const branchHold = branchHolds.get(task.id);
       if (node.role === "review" && branchHold !== undefined) {
         reviewHolds.set(task.id, branchHold);
+        wait(task, branchHold);
         continue;
       }
-      if (worker && isBusy(worker)) continue;
+      if (worker && isBusy(worker)) {
+        wait(task, "its agent is still at work");
+        continue;
+      }
     }
     // A check runs on the branch tip, so a live pane that can still commit
     // waits for its turn to end, as it does at a landing.
-    if (node.kind === "command" && (held(task) || (worker && isBusy(worker)))) continue;
+    if (node.kind === "command" && (held(task) || (worker && isBusy(worker)))) {
+      wait(task, held(task) ? "the checkout is held" : "its agent is still at work");
+      continue;
+    }
 
     // A pull-request landing acts on what its PR reads: publish opens or pushes
     // it, open reviews and merges it when checks pass, merged completes it, and
@@ -135,7 +145,10 @@ export const planFrom = (
     let pullRequest: PlannedLanding["pullRequest"];
     if (node.kind === "land" && node.how === "pull-request") {
       const reading = current.pullRequests.get(task.id);
-      if (reading === undefined || reading._tag === "Unreadable") continue;
+      if (reading === undefined || reading._tag === "Unreadable") {
+        wait(task, "its pull request cannot be read");
+        continue;
+      }
       pullRequest = { reading };
     }
     const hasRoom =
@@ -145,8 +158,15 @@ export const planFrom = (
       (fallback && current.fallbackOnHold) ||
       (node.kind === "agent" && current.outOfQuota.has(task.id));
     if (quotaHeld) {
-      if (hasRoom)
-        quotaHolds.push({ task, block: node.kind === "agent" ? node : undefined, fallback });
+      const block = node.kind === "agent" ? node : undefined;
+      if (hasRoom) quotaHolds.push({ task, block, fallback });
+      waits.set(task.id, {
+        _tag: "Quota",
+        task,
+        block,
+        fallback,
+        seats: block === undefined ? undefined : current.outOfQuota.get(task.id),
+      });
       continue;
     }
     if (node.kind === "land" || node.kind === "done") {
@@ -159,7 +179,9 @@ export const planFrom = (
       running.add(task, node);
       if (intoCheckout(current.pipelines, task)) taken.set(task.project, task.id);
       dispatches.push({ role: node.role, task, block: node });
-    } else if (node.role === "review" && !fallback) {
+    } else if (free > 0 && running.roomAt(task.project, node)) {
+      wait(task, "the fallback limit is reached");
+    } else {
       const holders =
         free > 0
           ? running.holders(task.project, node)
@@ -169,11 +191,13 @@ export const planFrom = (
             ];
       const limit = free > 0 ? ` at ${node.id}` : "";
       const takenBy = holders.length ? ` (taken by ${holders.join(", ")})` : "";
-      reviewHolds.set(task.id, `no free slot${limit}${takenBy}`);
+      const why = `no free slot${limit}${takenBy}`;
+      if (node.role === "review" && !fallback) reviewHolds.set(task.id, why);
+      wait(task, why);
     }
   }
 
-  return { dispatches, lands, checks, reviewHolds, landWaits, quotaHolds };
+  return { dispatches, lands, checks, reviewHolds, quotaHolds, waits };
 };
 
 /**
@@ -228,8 +252,8 @@ export const candidatesFrom = (reading: {
       },
     ];
   });
-  const outOfQuota = new Set(
-    rungs.filter(({ rung }) => rung._tag === "Waiting").map(({ task }) => task.id),
+  const outOfQuota = new Map(
+    rungs.flatMap(({ task, rung }) => (rung._tag === "Waiting" ? [[task.id, rung.seats]] : [])),
   );
   // A claimed task that an exit sent to a park block waits at no agent, so
   // it is not a candidate; it is parked from the claimed column.

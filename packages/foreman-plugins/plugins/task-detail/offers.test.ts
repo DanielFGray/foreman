@@ -68,6 +68,7 @@ const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
   dispatcher: null,
   mode: "running",
   slots: 1,
+  slotStalls: [],
   running: 0,
   availableMemory: null,
   power: null,
@@ -81,7 +82,13 @@ const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
       stopped: [],
       unreachable: null,
       tokens: [...tokens],
-      starved: [],
+      stalls: {
+        queue: IDLE_STALL,
+        author: IDLE_STALL,
+        review: IDLE_STALL,
+        proof: IDLE_STALL,
+        landing: IDLE_STALL,
+      },
     },
   ],
   links: [],
@@ -136,3 +143,5 @@ describe("the task offers", () => {
     }),
   );
 });
+
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

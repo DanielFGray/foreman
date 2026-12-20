@@ -67,7 +67,56 @@ export const readingOf = (
  * The `mergeStateStatus` values a merge can go through on: clean, clean but
  * for pre-receive hooks, and failing only checks that are not required.
  */
-export const MERGEABLE: ReadonlySet<string> = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+const MERGEABLE: ReadonlySet<string> = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+
+/**
+ * What the landing does with an open pull request at the approved commit.
+ * `review` says the approval is not on the pull request yet, so the landing
+ * posts it first. `Waits` merges nothing: `why` is what the merge waits for.
+ */
+export type OpenLanding =
+  | { readonly _tag: "Conflicted" }
+  | { readonly _tag: "Broke" }
+  | { readonly _tag: "Merges"; readonly review: boolean }
+  | {
+      readonly _tag: "Waits";
+      readonly review: boolean;
+      readonly on: "checks" | "behind" | "github";
+      readonly why: string;
+    };
+
+export const openLandingOf = (
+  { pr, checks }: Extract<PullRequestReading, { readonly _tag: "Open" }>,
+  approved: string,
+): OpenLanding => {
+  if (pr.mergeState === "DIRTY") return { _tag: "Conflicted" };
+  if (checks.verdict === "fail") return { _tag: "Broke" };
+  const review = !pr.reviewed.includes(approved);
+  if (checks.verdict === "pending") {
+    return {
+      _tag: "Waits",
+      review,
+      on: "checks",
+      why: `pull request #${pr.number} waits for its required checks`,
+    };
+  }
+  if (MERGEABLE.has(pr.mergeState)) return { _tag: "Merges", review };
+  // A review GitHub still wants clears when the operator gives it; a branch
+  // that must be brought up to date does not clear by itself.
+  return pr.mergeState === "BEHIND"
+    ? {
+        _tag: "Waits",
+        review,
+        on: "behind",
+        why: `pull request #${pr.number} must be brought up to date with its base`,
+      }
+    : {
+        _tag: "Waits",
+        review,
+        on: "github",
+        why: `GitHub does not merge pull request #${pr.number} yet (${pr.mergeState})`,
+      };
+};
 
 /** The issue number a PR body closes: the task's own, when the task is an issue of the same repo. */
 export const closingLine = (task: string, tracker: string): string | undefined => {

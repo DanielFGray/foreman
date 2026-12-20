@@ -13,6 +13,7 @@ import type { Published } from "./published-schema.ts";
 import type { HeavyView } from "./heavy-view.ts";
 import type { HudView } from "./hud-view.ts";
 import { Tracker } from "./tracker.ts";
+import { slotStalls, stageStalls } from "./stalls.ts";
 import type { ChangesSummary } from "./task-changes-view.ts";
 import {
   FACTORY_LANES,
@@ -121,15 +122,14 @@ export const factoryOf = (
     stopped: [...(reading.stopped.find((stop) => stop.project === project)?.problems ?? [])],
     unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
     tokens: tokens.filter((token) => token.project === project),
-    starved: reading.starved
-      .filter((block) => block.project === project)
-      .map(({ node, accounts }) => ({ node, accounts: [...accounts] })),
+    stalls: stageStalls(reading.placements.filter((placement) => placement.project === project)),
   }));
   return {
     observedAt: reading.observedAt,
     dispatcher: reading.dispatcher,
     mode: reading.policy.mode,
     slots: reading.policy.slots,
+    slotStalls: [...slotStalls(reading)],
     running: runningOf(reading),
     availableMemory: reading.availableMemory,
     power: reading.power,
