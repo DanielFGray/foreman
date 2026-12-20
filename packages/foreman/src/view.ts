@@ -203,8 +203,8 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   "author vanished": ["retry", "takeOver", "intervene", "release"],
   "reviewer vanished": ["retry", "takeOver", "intervene", "release"],
   "orphaned workspace": ["intervene", "close", "unassign"],
-  // A one-shot action cannot clear the running dispatcher's failure tally.
-  "dispatch failed": [],
+  // Retry clears the shared failure tally, so the task is offered again.
+  "dispatch failed": ["retry", "intervene", "release"],
   // No retry: nothing says which block the task would go to. The operator
   // releases it to the queue, or sends an agent at it by hand.
   "exit gone": ["release", "intervene"],

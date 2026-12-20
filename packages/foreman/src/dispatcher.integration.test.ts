@@ -27,14 +27,15 @@ import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { factoryOf } from "./factory.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
-import { subcommands } from "./commands.ts";
+import { statusReading, subcommands } from "./commands.ts";
+import { holdLock, lockPath } from "./serve-lock.ts";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
 import { projectRemove } from "./project-command.ts";
 import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
 import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
 import { rowsForView, type ColumnRow } from "./view.ts";
-import type { FleetState } from "./dispatcher/model.ts";
+import { EMPTY_FLEET, type FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
@@ -1651,41 +1652,65 @@ describe("Dispatcher tick", () => {
     }),
   );
 
-  it.live("a failed review dispatch explains how to clear the running dispatcher's tally", () =>
-    Effect.gen(function* () {
-      const task = item("ts-failed", "in_progress", [], "test", [authorDone("cheap")]);
-      const world = new World(task);
-      const branch = `foreman/${task.id}`;
-      world.branches.set(branch, {
-        branch,
-        tip: "c1",
-        empty: false,
-        merged: false,
-        stale: undefined,
-      });
-      world.spawnFails.add(task.id);
-      const held = yield* Effect.gen(function* () {
-        const dispatcher = yield* Dispatcher;
-        yield* dispatcher.tick;
-        yield* dispatcher.tick;
-        yield* dispatcher.tick;
-        return yield* SubscriptionRef.get(dispatcher.state);
-      }).pipe(Effect.provide(layerFor(world)));
-      const fresh = yield* Effect.gen(function* () {
-        const dispatcher = yield* Dispatcher;
-        yield* dispatcher.read;
-        expect(yield* dispatcher.prompt("review", task.id)).toBe("review from base");
-        return yield* SubscriptionRef.get(dispatcher.state);
-      }).pipe(Effect.provide(layerFor(world)));
-      expect(rowFor(fresh, task.id, "retry")).toBeUndefined();
-      const decision = rowsForView("attention", held).find((row) => row.key === task.id);
-      expect(decision?.detail).toContain("harness would not start");
-      expect(decision?.detail).toContain("retry the task");
-      expect(rowFor(held, task.id, "retry")).toBeUndefined();
-      world.spawnFails.clear();
-      yield* tick(world);
-      expect(world.spawned).toEqual([[task.id, "review"]]);
-    }),
+  it.live(
+    "a twice-failed dispatch is a decision row with the error, in serve's reading and in `status` while serve runs",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-failed", "in_progress", [], "test", [authorDone("cheap")]);
+        const world = new World(task);
+        const branch = `foreman/${task.id}`;
+        world.branches.set(branch, {
+          branch,
+          tip: "c1",
+          empty: false,
+          merged: false,
+          stale: undefined,
+        });
+        world.spawnFails.add(task.id);
+        const held = yield* Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }).pipe(Effect.provide(layerFor(world)));
+        const decision = rowsForView("attention", held).find((row) => row.key === task.id);
+        expect(decision?.detail).toContain("harness would not start");
+        expect(decision?.detail).toContain("retry the task");
+        expect(rowFor(held, task.id, "retry")).toBeDefined();
+
+        // `foreman status` builds a dispatcher of its own, whose tally is empty:
+        // while serve runs it must print serve's published reading instead.
+        const root = mkdtempSync(join(tmpdir(), "foreman-status-"));
+        const statePath = join(root, "state.json");
+        writeFileSync(
+          statePath,
+          JSON.stringify(publishedOf(held, Option.some({ state: "running" }))),
+        );
+        const ownReading = publishedOf(EMPTY_FLEET, Option.none());
+        const shown = yield* Effect.scoped(
+          holdLock(lockPath(statePath)).pipe(
+            Effect.andThen(statusReading(statePath, Effect.succeed(ownReading))),
+          ),
+        ).pipe(Effect.provide(BunServices.layer));
+        // Without that lock held, serve is not running: the process's own reading stands.
+        const alone = yield* statusReading(statePath, Effect.succeed(ownReading)).pipe(
+          Effect.provide(BunServices.layer),
+        );
+        rmSync(root, { recursive: true, force: true });
+        const row = shown.rows.find(
+          (candidate) =>
+            candidate.key === task.id && candidate.detail?.includes("harness would not start"),
+        );
+        expect(row?.detail).toContain("harness would not start");
+        expect(row?.actions).toContain("retry");
+        expect(shown.dispatcher).toEqual({ state: "running" });
+        expect(alone).toEqual(ownReading);
+
+        world.spawnFails.clear();
+        yield* tick(world);
+        expect(world.spawned).toEqual([[task.id, "review"]]);
+      }),
   );
 
   it.live("kills a live attempt, logs the reason, and requeues without climbing", () =>

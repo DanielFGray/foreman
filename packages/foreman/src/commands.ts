@@ -5,6 +5,7 @@ import {
   Console,
   Duration,
   Effect,
+  FileSystem,
   type Layer,
   Option,
   Queue,
@@ -52,9 +53,10 @@ import {
   type Intervention,
 } from "./view-names.ts";
 import { publishedOf, taskRowOf } from "./published.ts";
-import type { Published } from "./published-schema.ts";
+import { Published } from "./published-schema.ts";
 import { publishedPath } from "./paths.ts";
 import { serveNotice } from "./serve-notice.ts";
+import { serveRunning } from "./serve-lock.ts";
 import { Settings } from "./config.ts";
 import { Tracker } from "./tracker.ts";
 import { prose, type RunRecord } from "tasks";
@@ -99,12 +101,43 @@ export const statusLines = (published: Published, notice: Option.Option<string>)
   return [...Option.toArray(notice), ...body];
 };
 
+/**
+ * What `foreman status` shows: serve's own published reading while serve runs,
+ * else a reading this process takes.
+ *
+ * Only serve holds what it learnt by trying (a dispatch failure's tally), so a
+ * reading taken here would show a task serve has held out as an ordinary
+ * waiting row. An unreadable file falls back to this process's reading.
+ */
+export const statusReading = <E, R>(
+  statePath: string,
+  own: Effect.Effect<Published, E, R>,
+): Effect.Effect<Published, E, R | FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    if (yield* serveRunning(statePath).pipe(Effect.orElseSucceed(() => false))) {
+      const fs = yield* FileSystem.FileSystem;
+      const served = yield* fs
+        .readFileString(statePath)
+        .pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Published))),
+          Effect.option,
+        );
+      if (Option.isSome(served)) return served.value;
+    }
+    return yield* own;
+  });
+
 /** Every row of every view, with the actions each one takes. */
 const status = Command.make("status", { json }, ({ json }) =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher;
-    yield* dispatcher.read;
-    const published = publishedOf(yield* SubscriptionRef.get(dispatcher.state), Option.none());
+    const published = yield* statusReading(
+      publishedPath(),
+      dispatcher.read.pipe(
+        Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+        Effect.map((state) => publishedOf(state, Option.none())),
+      ),
+    );
     const notice = yield* serveNotice(publishedPath());
     if (json) {
       // stdout stays valid JSON, so the notice goes to stderr.
