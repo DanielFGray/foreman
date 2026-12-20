@@ -972,7 +972,7 @@ class World {
           )
         : Effect.succeed({
             target: "main",
-            base: "base",
+            base: this.movedTips.get("main") ?? "base",
             tip,
             patch:
               typeof this.protectedPatch === "function"
@@ -2236,6 +2236,34 @@ describe("Dispatcher tick", () => {
             );
             yield* Deferred.succeed(world.proofGate, undefined);
           }
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a proof running on a target that moved off the red tip is a step, not a hold", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 1, fallback: 0 });
+      const task = approvedAt("ts-on-red", "c1");
+      const world = new World(task);
+      withBranches(world, [[task.id, "c1"]]);
+      world.movedTips.set(TRUNK, "t1");
+      world.landing = redAt("t1");
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          const proofsWhileRed = world.proofRuns;
+          world.movedTips.set(TRUNK, "t2");
+          world.landing = { _tag: "Merged", commit: "m1", base: "t0", verified: true };
+          world.proofGate = yield* Deferred.make<void>();
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          const reading = yield* SubscriptionRef.get(dispatcher.state);
+          expect(world.proofRuns).toBe(proofsWhileRed + 1);
+          expect(reading.landingHolds.has(task.id)).toBe(false);
+          expect(reading.steps.get(task.id)?._tag).toBe("Moves");
+          yield* Deferred.succeed(world.proofGate, undefined);
         }),
       ).pipe(Effect.provide(layerFor(world)));
     }),

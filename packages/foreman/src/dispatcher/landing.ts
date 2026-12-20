@@ -782,13 +782,17 @@ export const makeLanding = Effect.gen(function* () {
       });
       const result = yield* proofOf(task, project, approved, start);
       // The project's proving fiber is still at work, on this task or another.
-      // The tick moves on and reads the verdict when it arrives. A healthy
-      // proof is a step under way, so it writes no hold: a hold reads as
-      // "held until someone acts" to the idle check and the step view. A
-      // target known red is held, and the attempt's start cleared that row,
-      // so it states the hold again.
+      // The tick moves on and reads the verdict when it arrives. A proof under
+      // way is a step, so it writes no hold: a hold reads as "held until
+      // someone acts" to the idle check and the step view. The exception is a
+      // target still at the tip recorded red: that answer comes without a suite
+      // run, the attempt's start cleared the row, and the landing is held, so
+      // the hold is stated again. A target that moved off that tip gets a real
+      // proof, which is a step.
       if (result === undefined) {
-        if (knownRed !== undefined) yield* holdLanding(task, redHold(project.name, knownRed));
+        if (knownRed !== undefined && knownRed === inspected.base) {
+          yield* holdLanding(task, redHold(project.name, knownRed));
+        }
         return;
       }
       // The hold was stated when the target was found red; restating it each
