@@ -88,19 +88,30 @@ A harness reports the model it ran under its own spelling (`sonnet`,
 canonical name is the `models` row the ladder launches; every other spelling is
 a row of `aliases` pointing at it.
 
-- `Runs.openRun` and `recordHandRun` file a run under the canonical name and
-  keep the spelling in `runs.raw_model`.
+A spelling belongs to one harness. `aliases` is keyed by `(harness, alias)`, and
+its harness is the target model's. The same name can be an alias in one harness
+and a model of another: `claude-opus-5-5` is the claude harness's spelling of
+`opus`, and antigravity's own model of that name. A seat is `(harness, model)`,
+and a run's `kind` is its harness, so a run resolves its spelling in its own
+harness only.
+
+- `Runs.openRun` and `recordHandRun` file a run under the canonical name of its
+  harness's alias, and keep the spelling in `runs.raw_model`.
 - The views (`run_identity`, `run_cost`, `model_summary`, `size_summary`,
   `model_status`) read the canonical name through `run_identity.cmodel`, so a
   run stored under a spelling still counts for its model.
-- `foreman models alias <spelling> <model>` makes the spelling an alias,
-  rewrites the runs filed under it (keeping `raw_model`), and folds a models row
-  of that spelling into the target: each field the target lacks (catalog
-  identity, notes) and its price move to the target. Two different values for
-  one field are refused, and so is a spelling a rung or reviewer still
-  launches. Everything is one transaction.
+- `foreman models alias <spelling> <model>` makes the spelling an alias within
+  the model's harness, rewrites the runs of that harness filed under it (keeping
+  `raw_model`), and folds a models row of that spelling in the same harness into
+  the target: each field the target lacks (catalog identity, notes) and its
+  price move to the target. A models row of the spelling in another harness is
+  left as it is. Two different values for one field are refused, and so is a
+  spelling a rung or reviewer still launches. Everything is one transaction.
 - Moving a price to the target applies it to every run of that model, including
   runs that had no price before; the command says so.
-- `Registry.poolOf` resolves an alias, so a terminal launched under a spelling
-  still finds its model.
-- A name is a model or an alias, never both: `models add` refuses an alias.
+- `Registry.seatsNamed` resolves an alias within each harness, so a terminal
+  launched under a spelling still finds its model. A name listed in two
+  harnesses is two seats; a hand run takes the one whose harness program is its
+  terminal's program (`seatOfHand`).
+- A name is a model or an alias within one harness, never both: `models add`
+  refuses an alias of its own harness only.

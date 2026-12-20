@@ -11,6 +11,7 @@
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Clock, Console, Effect, Option, Schema as S, Stream } from "effect";
+import { basename } from "node:path";
 import {
   AGENT_WORK,
   AUTHOR_WORK,
@@ -25,7 +26,8 @@ import {
 import { Refused } from "./errors.ts";
 import { AgentStatus } from "./hc.ts";
 import { Records } from "./records.ts";
-import { Registry } from "./registry.ts";
+import { Registry, type SeatName } from "./registry.ts";
+import { harnessProgram } from "./harness.ts";
 import { parseRange, rangeNamed, rangeOfWorktree, type WorktreeRange } from "./runs-commits.ts";
 import { Tracker } from "./tracker.ts";
 
@@ -159,21 +161,34 @@ export const modelOf = (terminal: HandTerminal, flag: Option.Option<string>) => 
 };
 
 /**
- * The pool and harness of the model's registry row, the row dispatch reads. A
- * model with no row is refused rather than filed under a guessed pool.
+ * The seat a hand run ran in. A model name listed in one harness is that seat.
+ * A name listed in several (the same id in two harnesses) is told apart by the
+ * terminal's program, which `harnessProgram` names for each harness. A model
+ * with no row is refused rather than filed under a guessed pool.
  */
-export const registeredOf = (
+export const seatOfHand = (
+  terminal: HandTerminal,
   model: string,
-  row: Option.Option<{ readonly pool: string; readonly harness: string }>,
-) =>
-  Effect.fromOption(row).pipe(
-    Effect.mapError(
-      () =>
+  seats: ReadonlyArray<SeatName>,
+): Effect.Effect<SeatName, Refused> => {
+  if (seats.length === 1) return Effect.succeed(seats[0]!);
+  if (seats.length === 0) {
+    return Effect.fail(
+      new Refused({
+        detail: `model ${model} has no row in the models table; add it before recording its run: foreman models add ${model} --harness <kind> --provider <id> --pool <name>`,
+      }),
+    );
+  }
+  const program = basename(terminal.foreground?.argv[0] ?? terminal.argv?.[0] ?? "");
+  const matched = seats.filter((seat) => harnessProgram(seat.harness) === program);
+  return matched.length === 1
+    ? Effect.succeed(matched[0]!)
+    : Effect.fail(
         new Refused({
-          detail: `model ${model} has no row in the models table; add it before recording its run: foreman models add ${model} --harness <kind> --provider <id> --pool <name>`,
+          detail: `model ${model} is listed in ${seats.map((seat) => seat.harness).join(", ")}; the terminal's program ${program || "(none)"} does not say which one ran it`,
         }),
-    ),
-  );
+      );
+};
 
 /**
  * The commits to store with a hand run, from what its worktree gave. A run
@@ -359,7 +374,7 @@ export const recordCommand = Command.make(
       const task = yield* taskOf(hand);
       const model = yield* modelOf(hand, flags.model);
       const registry = yield* Registry;
-      const registered = yield* registeredOf(model, yield* registry.poolOf(model));
+      const registered = yield* seatOfHand(hand, model, yield* registry.seatsNamed(model));
       const started = new Date(hand.created_ms);
       const stored = yield* Option.match(args.range, {
         onNone: () =>

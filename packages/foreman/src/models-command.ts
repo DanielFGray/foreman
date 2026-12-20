@@ -93,9 +93,9 @@ export const modelsWrite = (write: ModelWrite) =>
   });
 
 /**
- * `foreman models alias`: another spelling of one model. A harness reports the
- * model it ran under its own name (`sonnet`, `claude-sonnet-5-5`), and the
- * records count one model by one name.
+ * `foreman models alias`: another spelling of one model, within the model's
+ * harness. A harness reports the model it ran under its own name (`sonnet`,
+ * `claude-sonnet-5-5`), and the records count one model by one name.
  */
 function alias() {
   return Command.make(
@@ -116,7 +116,7 @@ function alias() {
       }),
   ).pipe(
     Command.withDescription(
-      "Make a spelling another name for a listed model, and file the runs recorded under it under the model",
+      "Make a spelling another name for a listed model within its harness, and file that harness's runs recorded under it under the model",
     ),
   );
 }
