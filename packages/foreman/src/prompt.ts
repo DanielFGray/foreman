@@ -1,5 +1,6 @@
 import { BunServices } from "@effect/platform-bun";
-import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { Context, Duration, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { labelFor } from "./fleet.ts";
 import { authorClaim, submissionOf } from "./lap.ts";
 import {
@@ -23,11 +24,10 @@ import type { CatchUp } from "./repository.ts";
  * The messages workers receive.
  *
  * A worker has no memory of foreman and no way to ask it anything, so a prompt
- * carries everything the agent needs. An agent block's prompt has four
- * sections: the task, the workspace, the operator's instructions for the
- * block, and the exits. Foreman makes the first, second and fourth from the
- * task and the drawing, so a change to the drawing changes the prompt; the
- * operator writes the third, which is the most-tuned text in the system.
+ * carries everything the agent needs: the task, the workspace, a Ripwire task
+ * map when there is a real brief, the operator's instructions for the block,
+ * and the exits. The task and drawing determine the workspace and exits; the
+ * operator writes the instructions.
  *
  * Instructions are files `<name>.md`, read at dispatch time so an edit takes
  * effect on the next task without a restart. A file in the operator's
@@ -39,6 +39,7 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const paths = yield* Paths;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const packaged = path.join(import.meta.dirname, "..", "prompts");
     const own = () => path.join(paths.configDirectory, "prompts");
 
@@ -138,24 +139,64 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
 
       /** The full prompt for an agent block's run on a task. */
       agent: (block: AgentNode, run: AgentRun) =>
-        render(instructionsOf(block), {
-          ...block.vars,
-          task: run.task.id,
-          branch: labelFor(run.task.id),
-          base: run.base,
-          worktree: run.worktree,
-        }).pipe(
-          Effect.map((instructions) =>
-            [
-              taskSection(block, run),
-              workspaceSection(block, run),
-              instructions,
-              exitsSection(block, run),
-            ]
-              .map((section) => section.trim())
-              .join("\n\n"),
-          ),
-        ),
+        Effect.gen(function* () {
+          const instructions = yield* render(instructionsOf(block), {
+            ...block.vars,
+            task: run.task.id,
+            branch: labelFor(run.task.id),
+            base: run.base,
+            worktree: run.worktree,
+          });
+          // Pipeline previews have no real task brief, so they have no task map.
+          const lens =
+            run.task.description === undefined
+              ? undefined
+              : yield* Effect.scoped(
+                  Effect.gen(function* () {
+                    const process = yield* spawner.spawn(
+                      ChildProcess.make("ripwire", [
+                        (yield* fs.exists(run.worktree)) ? run.worktree : run.repository,
+                        `--for=${run.task.title}\n${run.task.description}`,
+                        "--token-budget=4000",
+                      ]),
+                    );
+                    const [code, stdout] = yield* Effect.all(
+                      [
+                        process.exitCode,
+                        Stream.decodeText(process.stdout).pipe(Stream.mkString),
+                        Stream.decodeText(process.stderr).pipe(Stream.mkString),
+                      ],
+                      { concurrency: 3 },
+                    ).pipe(Effect.map(([exitCode, out]) => [exitCode, out] as const));
+                    if (Number(code) !== 0)
+                      return "## Ripwire task map\n\nRipwire failed. Start with the task and its definition of done.";
+                    return /<sigs\b[^>]*>\s*<d\b/.test(stdout)
+                      ? `## Ripwire task map\n\nWhere to start reading for this task:\n\n${stdout.trim()}`
+                      : "## Ripwire task map\n\nRipwire has no useful map for this task. Start with the task and its definition of done.";
+                  }),
+                ).pipe(
+                  Effect.timeoutOrElse({
+                    duration: Duration.seconds(5),
+                    orElse: () =>
+                      Effect.succeed(
+                        "## Ripwire task map\n\nRipwire timed out. Start with the task and its definition of done.",
+                      ),
+                  }),
+                  Effect.orElseSucceed(
+                    () =>
+                      "## Ripwire task map\n\nRipwire failed. Start with the task and its definition of done.",
+                  ),
+                );
+          return [
+            taskSection(block, run),
+            workspaceSection(block, run),
+            ...(lens === undefined ? [] : [lens]),
+            instructions,
+            exitsSection(block, run),
+          ]
+            .map((section) => section.trim())
+            .join("\n\n");
+        }),
 
       /**
        * Sends an agent into a checkout that is not foreman's, to preserve what
@@ -201,7 +242,8 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
  * told about.
  */
 export interface AgentRun {
-  readonly task: Pick<Item, "id" | "title" | "project" | "labels" | "runs">;
+  readonly task: Pick<Item, "id" | "title" | "project" | "labels" | "runs"> &
+    Partial<Pick<Item, "description">>;
   readonly worktree: string;
   readonly repository: string;
   readonly workspace: Workspace | undefined;

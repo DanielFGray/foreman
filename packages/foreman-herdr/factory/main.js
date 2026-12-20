@@ -7,8 +7,8 @@
 // The top bar holds the floor's controls: the needs-you, working and idle
 // filters, pause, say, slots and tidy. What is global to the fleet and the
 // machine (its state, the needs-you count, the machine meter, plan usage) is
-// in the window bar (`chrome-bar.js`). The side panel shows the selected
-// token and the alerts, each with the actions foreman offers for it.
+// in the window bar (`chrome-bar.js`). The agent rail shows alerts and
+// questions. The selected token has its own inspector.
 //
 // The mod talks to `foreman serve`'s UI server through the UI contract
 // (`rpc.js`), at ws://127.0.0.1:7341/rpc unless the `url` prop names another.
@@ -43,7 +43,6 @@ import {
   floorOrder,
   handsOf,
   LANE_NAMES,
-  needsYouOf,
   startCommand,
 } from "./floor.js";
 import { button, card, chip, handStrip, iconButton, picker, row, stateColour, statusColour, tag } from "./parts.js";
@@ -58,17 +57,17 @@ import {
 } from "./triage.js";
 import { fade } from "./style.js";
 import { doingNow, paceOf, paceText, stepOf } from "./progress.js";
-import { killCommand, panelOf, powerBadges } from "./power.js";
-import { badgeView, powerPanel } from "./power-panel.js";
+import { killCommand, powerBadges } from "./power.js";
+import { badgeView } from "./power-panel.js";
 import { GLANCE_TURNS, glanceText, shouldAskHistory } from "./glance.js";
 import { lastLines } from "./screen.js";
 import { INITIAL_PICKS, toggled } from "./chart.js";
 import { productionPage } from "./production.js";
 import { choicesOf } from "./actions.js";
-import { findingsOf, findingText } from "./findings.js";
+import { findingsOf } from "./findings.js";
 import { setupOf } from "./setup.js";
 import { setupView } from "./setup-view.js";
-import { agentRailModel, followAgent, stripAgents } from "./agent-strip.js";
+import { agentRailModel, attentionOf, followAgent, stripAgents } from "./agent-strip.js";
 import { agentStripView } from "./agent-strip-view.js";
 import { agentRailView, agentSort, initRail } from "./agent-rail-view.js";
 import { cardOf } from "./card.js";
@@ -130,9 +129,7 @@ const GLANCE_LINES = 8;
 const PEEK_LINES = 16;
 const PEEK_REFRESH_MS = 2000;
 const TASK_DETAIL_REFRESH_MS = 10000;
-const ASK_REFRESH_MS = 3000;
 const TABS = ["floor", "production"];
-const SIDE_TABS = ["info", "power"];
 // The opacity of what a floor filter does not light.
 const DIM = 0.3;
 // The most rows the switcher shows at once.
@@ -168,12 +165,9 @@ export default class Factory extends View {
     this.connection = "connecting";
     this.selected = null;
     this.armed = null;
-    // The side panel's tab ("info" or "power") and the power graph's history level.
-    this.sideTab = "info";
     // The selection the side panel was hidden with, or null while it is shown:
     // a later selection (the switcher's, or `n` stepping) shows it again.
     this.sideHiddenWith = localStorage.getItem("side") === "hidden" ? this.selectionKey() : null;
-    this.powerLevel = 0;
     this.badgeCache = null;
     // The last screen read of an agent, { key, text }: `glance` for a hover
     // tooltip, `peek` for the selected token's detail. One read per slot runs at a time.
@@ -255,16 +249,19 @@ export default class Factory extends View {
     // init's cx outlives the call; a stream value arrives long after any
     // event handler's cx has expired, so every redraw from a stream uses it,
     // and so does work a stream value starts.
-    this.redraw = () => cx.notify();
+    this.redraw = () => {
+      if (this.factory !== null) {
+        const findings = this.currentFindings();
+        if (JSON.stringify(shared("factory.findings")) !== JSON.stringify(findings))
+          setShared("factory.findings", findings);
+      }
+      cx.notify();
+    };
     this.after = (ms, fn) => cx.timer.after(ms, fn);
     this.later = (fn) => cx.spawn(async (cx) => fn(cx));
     // Each task's window this floor opened: its overlay id, the terminal it
     // shows and its spec, so a tidy can open it again.
     this.windows = new Map();
-    // The questions blocked agents wait on, by terminal (`pollAsks`).
-    this.asks = new Map();
-    this.asking = false;
-    this.checking = false;
     // The open start menu, { key, target }, and the agents it offers (read once).
     this.menu = null;
     this.agents = null;
@@ -319,7 +316,6 @@ export default class Factory extends View {
       this.fetchProduction();
       this.fetchPace();
     });
-    cx.timer.every(ASK_REFRESH_MS, () => this.pollAsks());
     // Only the selected token's agent is polled.
     cx.timer.every(PEEK_REFRESH_MS, () => {
       const token = this.selectedToken();
@@ -397,7 +393,7 @@ export default class Factory extends View {
     ];
   }
 
-  // Presses the keys of option `index`; a refusal shows in the side panel.
+  // Presses the keys of option `index`; a refusal shows in the rail.
   answerAsk(terminal, entry, index, cx) {
     const label = entry.ask.options[index];
     cx.spawn(async (cx) => {
@@ -420,6 +416,7 @@ export default class Factory extends View {
   // panel then shows its detail.
   selectTask(key) {
     this.selected = key;
+    this.sideHiddenWith = null;
     this.redraw();
   }
 
@@ -931,7 +928,8 @@ export default class Factory extends View {
     const focus = focused()?.terminal ?? null;
     const before = this.zoomAgent()?.project;
     this.agentStrip = stripAgents(boxes, agents(), terminals(), panes());
-    const railModel = agentRailModel(this.agentStrip, { sort: agentSort() });
+    const { tied } = attentionOf(boxes, this.factory?.alerts ?? [], this.agentStrip);
+    const railModel = agentRailModel(this.agentStrip, { sort: agentSort(), tied });
     setAgentOrder(railModel.order);
     this.agentFollow = followAgent(this.agentFollow, this.agentStrip.find((agent) => agent.terminal === focus));
     const zoomed = this.zoomAgent();
@@ -1029,16 +1027,6 @@ export default class Factory extends View {
             .when(age !== null, (el) => el.child(div().text_color(t.muted).child(age)));
         }),
       );
-  }
-
-  // Foreman's alerts and the herdr agents that wait on the operator (`needsYouOf`).
-  needsYou() {
-    const f = this.factory;
-    return needsYouOf(
-      f.alerts,
-      agents(),
-      f.boxes.flatMap((box) => box.tokens.map((token) => token.terminal)),
-    );
   }
 
   // The floor's scroll area with its overview. The area holds two children:
@@ -1554,13 +1542,6 @@ export default class Factory extends View {
           ),
       )
       .child(chip(t, "tidy", "tidy", () => this.tidy()))
-      .when(this.sideHidden(), (el) =>
-        el.child(
-          iconButton(t, "side-show", "panel-right", "Show the panel: what needs you, and power", (cx) =>
-            this.showSide(true, cx),
-          ),
-        ),
-      )
       .when(this.following !== null, (el) =>
         el.child(chip(t, "stop following", "follow-stop", (cx) => (this.stopNavigating(), cx.notify()))),
       )
@@ -1574,8 +1555,8 @@ export default class Factory extends View {
           .when(!live, (el) =>
             el.child(div().flex_none().text_color(t.blocked).child(this.connection)),
           )
-          // The panel shows the last action's result; with it hidden, the strip does.
-          .when(this.sideHidden() && this.flash !== null, (el) =>
+          // The strip shows the last action's result.
+          .when(this.flash !== null, (el) =>
             el.child(
               div()
                 .flex_none()
@@ -1700,6 +1681,19 @@ export default class Factory extends View {
     });
   }
 
+  currentFindings() {
+    const f = this.factory;
+    return findingsOf(
+      this.production,
+      f.boxes.map((box) => ({
+        project: box.project,
+        drawing: this.desk.drawingOf(box.project),
+        tokens: box.tokens,
+      })),
+      f.power ?? null,
+    );
+  }
+
   // Brings each project's retained card (`card-entity.js`) in line with the
   // floor: creates the missing, pushes props to a card whose props changed,
   // releases a card whose project left. Everything a card draws is in its
@@ -1715,15 +1709,7 @@ export default class Factory extends View {
     }
     const hands = this.handsNow(f);
     const width = this.cardWidth(this.scroll.viewport_size(), this.zoom);
-    const findings = findingsOf(
-      this.production,
-      f.boxes.map((box) => ({
-        project: box.project,
-        drawing: this.desk.drawingOf(box.project),
-        tokens: box.tokens,
-      })),
-      f.power ?? null,
-    );
+    const findings = this.currentFindings();
     const badges = this.badges();
     const now = Date.now();
     const zoomed = this.zoomAgent();
@@ -1984,14 +1970,12 @@ export default class Factory extends View {
       .child("!");
   }
 
-  // The side panel floats over the floor's top right corner, only as tall as
-  // what it shows, so the floor runs under it to the pane's edge instead of
-  // stopping at a column that is mostly empty. Past the floor's height it
-  // scrolls.
+  // The selected task's inspector is independent of fleet attention.
   side(t) {
-    if (this.sideHidden()) return div();
+    const token = this.selectedToken();
+    if (this.sideHidden() || token === undefined) return div();
     const room = this.scroll.viewport_size().height - 2 * SIDE_MARGIN;
-    const panel = v_flex()
+    return v_flex()
       .id("side")
       .absolute()
       .top(SIDE_MARGIN)
@@ -2004,49 +1988,9 @@ export default class Factory extends View {
       .border_color(t.border)
       .bg(t.surface)
       .p(10)
-      .gap(10);
-    const f = this.factory;
-    if (f === null) return panel;
-    const needs = this.needsYou();
-    const token = this.selectedToken();
-    const power = f.power ?? null;
-    return panel
-      .when(this.flash !== null, (el) =>
-        el.child(
-          div()
-            .text_color(this.flash?.failed ? t.blocked : t.done)
-            .child(this.flash?.text ?? ""),
-        ),
-      )
-      .child(
-        h_flex()
-          .items_center()
-          .gap(6)
-          .when(power !== null, (el) =>
-            el.child(
-              picker(t, "panel", SIDE_TABS, this.sideTab, (tab, cx) => {
-                this.sideTab = tab;
-                cx.notify();
-              }),
-            ),
-          )
-          .child(div().flex_1())
-          .child(button(t, "side-hide", "hide", (cx) => this.showSide(false, cx))),
-      )
-      .when(power !== null && this.sideTab === "power", (el) =>
-        el.child(
-          powerPanel(t, panelOf(power, Date.now()), power, { level: this.powerLevel, armed: this.armed }, {
-            level: (index, cx) => {
-              this.powerLevel = index;
-              cx.notify();
-            },
-            end: (leftover, cx) => this.endLeftover(leftover, cx),
-          }),
-        ),
-      )
-      .when(this.sideTab === "info" || power === null, (el) =>
-        el.child(this.sideInfo(t, needs, token)),
-      );
+      .gap(10)
+      .child(button(t, "side-hide", "hide", (cx) => this.showSide(false, cx)))
+      .child(this.detail(t, token));
   }
 
   // The panel is hidden until the selection changes: selecting something
@@ -2064,87 +2008,6 @@ export default class Factory extends View {
   // What is selected on the floor: a token.
   selectionKey() {
     return this.selected ?? "";
-  }
-
-  sideInfo(t, needs, token) {
-    return v_flex()
-      .gap(10)
-      .when(token !== undefined, (el) => el.child(this.detail(t, token)))
-      .children(token === undefined ? [] : this.askCard(t, token.terminal, token.label))
-      .child(this.findings(t))
-      .child(
-        div()
-          .font_semibold()
-          .child(needs.count === 0 ? "nothing needs you" : `needs you (${needs.count})`),
-      )
-      .children(
-        needs.agents.map((agent) =>
-          v_flex().gap(4).child(row(t, `needs-${agent.terminal}`, () =>
-            showTerminal({ terminal: agent.terminal, title: agent.title, status: "blocked" }),
-          )
-            .flex()
-            .flex_col()
-            .gap(2)
-            .p(6)
-            .rounded(4)
-            .border_l(2)
-            .border_color(t.blocked)
-            .tooltip("Show this terminal")
-            .child(div().child(`${agent.program}: ${agent.title}`))
-            .child(div().text_color(t.muted).text_size(11).child(agent.space)))
-            .children(this.askCard(t, agent.terminal, agent.title)),
-        ),
-      )
-      .children(
-        needs.alerts.map((alert, index) =>
-          card(t, null)
-            .flex()
-            .flex_col()
-            .gap(4)
-            .p(8)
-            .child(div().child(alert.text))
-            .when(alert.detail !== null, (el) =>
-              el.child(div().text_color(t.muted).text_size(11).child(alert.detail)),
-            )
-            .when(alert.key !== null && alert.actions.length > 0, (el) =>
-              el.child(
-                this.actions(t, `alert-${index}`, alert.key, alert.actions, alert.protectedHold),
-              ),
-            ),
-        ),
-      );
-  }
-
-  // What the production numbers say (`findings.js`), one line each; a click
-  // selects the block the finding is about. Empty while there is nothing to say.
-  findings(t) {
-    const lines = this.factory.boxes.map((box) => ({
-      project: box.project,
-      drawing: this.desk.drawingOf(box.project),
-      tokens: box.tokens,
-    }));
-    const found = findingsOf(this.production, lines, this.factory.power ?? null);
-    return v_flex()
-      .gap(4)
-      .when(found.length > 0, (el) => el.child(div().font_semibold().child("findings")))
-      .children(
-        found.map((finding, index) => {
-          const toPower = finding.kind === "hog" || finding.kind === "leftover";
-          const onClick = toPower
-            ? (_event, cx) => {
-                this.sideTab = "power";
-                cx.notify();
-              }
-            : finding.block !== undefined
-              ? () => this.editProject(finding.project)
-              : undefined;
-          return card(t, `finding-${index}`, { onClick })
-            .p(6)
-            .text_size(11)
-            .text_color(t.muted)
-            .child(findingText(finding));
-        }),
-      );
   }
 
   detail(t, token) {
@@ -2244,7 +2107,7 @@ export default class Factory extends View {
     openEvidence({ key, label: token?.label ?? "", actions }, this.client.url);
   }
 
-  // Sends one call, and shows what came of it in the side panel.
+  // Sends one call and shows its result in the owning view.
   run(cx, tag, payload, done) {
     cx.spawn(async (cx) => {
       try {
