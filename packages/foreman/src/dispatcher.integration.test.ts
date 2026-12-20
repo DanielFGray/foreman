@@ -6998,6 +6998,19 @@ describe("a route's workspace blocks", () => {
         ]);
         expect(world.stopped).toContainEqual([id, "review"]);
         expect(world.logs.some(([, line]) => line.includes("rename the helper"))).toBe(true);
+
+        // The task still stands at its review: a fresh one follows, and the
+        // author is neither requeued nor charged.
+        world.spawnFails.clear();
+        const authors = authorRuns(world, id).length;
+        yield* tick(world);
+        yield* tick(world);
+        expect(world.spawned.at(-1)).toEqual([id, "review"]);
+        const after = world.tasks.get(id)!;
+        expect(after.runs.findLast((run) => run.role === "review")?.open).toBe(true);
+        expect(authorRuns(world, id)).toHaveLength(authors);
+        expect(after.status).toBe("in_progress");
+        expect(after.charges).toEqual([]);
       }),
   );
 

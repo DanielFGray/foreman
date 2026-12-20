@@ -503,7 +503,7 @@ layer(freshRuns(), { buildPerTest: true })("a write that names its run", (it) =>
         reportAccurate: true,
         defects: [],
       } as const;
-      const answers = yield* Effect.gen(function* () {
+      const [answers, rows] = yield* Effect.gen(function* () {
         const runs = yield* Runs;
         const open = yield* runs.openRun(run({ work: "build" }));
         yield* runs.recordHandRun(hand);
@@ -513,9 +513,12 @@ layer(freshRuns(), { buildPerTest: true })("a write that names its run", (it) =>
         ];
         yield* runs.closeRun(open, { ending: "done" });
         yield* runs.recordHandRun(hand);
-        return [...whileOpen, yield* runs.recordUsage("ts-1", "author", usage, open)];
+        const answers = [...whileOpen, yield* runs.recordUsage("ts-1", "author", usage, open)];
+        return [answers, yield* runs.recordsOf(["ts-1"])] as const;
       });
       expect(answers).toEqual(["written", "written", "stale"]);
+      // The open run's report lands on the open run, not on the hand row after it.
+      expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
     }),
   );
 
