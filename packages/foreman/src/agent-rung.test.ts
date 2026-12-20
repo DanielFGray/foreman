@@ -98,6 +98,49 @@ const seatOf = (choice: ReturnType<typeof seatAt>) =>
 const at = (ladder: Ladder, block: AgentNode, on: ReturnType<typeof task>, walled = walls()) =>
   seatOf(seatAt({ ladder, reviewers: REVIEWERS }, block, on, walled, walls()));
 
+/** The seats a waiting block names: the ones whose account holds the task back. */
+const waitsOn = (
+  ladder: Ladder,
+  block: AgentNode,
+  on: ReturnType<typeof task>,
+  walled: PerRole<ReadonlySet<string>>,
+  paced = walls(),
+) => {
+  const choice = seatAt({ ladder, reviewers: REVIEWERS }, block, on, walled, paced);
+  return choice._tag === "Waiting" ? choice.seats.map((seat) => seat.name) : choice._tag;
+};
+
+describe("the seats a waiting block names", () => {
+  test("a ladder block names the rungs at or above the task's floor, spent or on break", () => {
+    const both = walls(["cheap", "dear"]);
+    expect(waitsOn(LADDER, author("ladder"), task([]), both)).toEqual(["cheap", "dear"]);
+    expect(waitsOn(LADDER, author("ladder"), task(["cheap"]), both)).toEqual(["dear"]);
+    expect(waitsOn(LADDER, author("ladder"), task([]), walls(["cheap"]), walls(["dear"]))).toEqual([
+      "cheap",
+      "dear",
+    ]);
+  });
+
+  test("a pinned block names its rung, and none when the rung cannot take the block", () => {
+    expect(waitsOn(LADDER, author("dear"), task([]), walls(["dear"]))).toEqual(["dear"]);
+    expect(waitsOn(LADDER, author("dear"), task([]), walls(), walls(["dear"]))).toEqual(["dear"]);
+    const offDuty: Ladder = [LADDER[0]!, { ...LADDER[1]!, enabled: false }];
+    expect(waitsOn(offDuty, author("dear"), task([]), walls(["dear"]))).toEqual([]);
+  });
+
+  test("a review block names the reviewers left for the task", () => {
+    const stopped = reviewRun("dear", { open: false, ending: "stopped" });
+    const spent = walls([], ["dear", "keen"]);
+    expect(waitsOn(LADDER, reviewer("reviewers"), task([], [authorDone("cheap")]), spent)).toEqual([
+      "dear",
+      "keen",
+    ]);
+    expect(
+      waitsOn(LADDER, reviewer("reviewers"), task([], [authorDone("cheap"), stopped]), spent),
+    ).toEqual(["keen"]);
+  });
+});
+
 describe("the rung an agent block runs a task on", () => {
   test("ladder climbs above the task's failures", () => {
     expect(at(LADDER, author("ladder"), task([]))).toBe("cheap");

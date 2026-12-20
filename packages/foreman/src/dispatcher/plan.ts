@@ -161,7 +161,7 @@ export const planFrom = (
         task,
         block,
         fallback,
-        seats: block !== undefined && current.outOfQuota.has(task.id),
+        seats: block === undefined ? undefined : current.outOfQuota.get(task.id),
       });
       continue;
     }
@@ -248,8 +248,8 @@ export const candidatesFrom = (reading: {
       },
     ];
   });
-  const outOfQuota = new Set(
-    rungs.filter(({ rung }) => rung._tag === "Waiting").map(({ task }) => task.id),
+  const outOfQuota = new Map(
+    rungs.flatMap(({ task, rung }) => (rung._tag === "Waiting" ? [[task.id, rung.seats]] : [])),
   );
   // A claimed task that an exit sent to a park block waits at no agent, so
   // it is not a candidate; it is parked from the claimed column.

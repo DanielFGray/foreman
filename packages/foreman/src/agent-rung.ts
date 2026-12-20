@@ -34,8 +34,12 @@ export const NO_SEATS: PerRole<ReadonlySet<string>> = { author: new Set(), revie
  */
 export type BlockSeat<A extends Seat = Seat> =
   | { readonly _tag: "Dispatch"; readonly seat: A }
-  /** Every seat the block could run is on a spent account. A later reading asks again. */
-  | { readonly _tag: "Waiting" }
+  /**
+   * The block has no seat to run the task on now. `seats` are the ones the
+   * task would take, each on a spent account or one on break; none when the
+   * block's rule names no seat that can take it. A later reading asks again.
+   */
+  | { readonly _tag: "Waiting"; readonly seats: ReadonlyArray<A> }
   /** No seat of the block is left for this task: the task parks for the operator. */
   | { readonly _tag: "Exhausted" };
 
@@ -95,7 +99,12 @@ const rungAt = (
     return choice._tag === "Dispatch"
       ? { _tag: "Dispatch", seat: choice.rung }
       : choice._tag === "Waiting"
-        ? { _tag: "Waiting" }
+        ? {
+            _tag: "Waiting",
+            seats: ladder.filter(
+              (rung) => choice.walled.includes(rung.name) || choice.onBreak.includes(rung.name),
+            ),
+          }
         : { _tag: "Exhausted" };
   }
   if (failuresOf(task).includes(block.model)) return { _tag: "Exhausted" };
@@ -103,13 +112,12 @@ const rungAt = (
   // The operator can enable a rung or switch its author role on again, so a
   // pin to a rung that cannot take the block waits, as it does for a spent
   // account.
-  return rung !== undefined &&
-    isEnabled(rung) &&
-    mayAuthor(rung) &&
-    !walled.has(rung.name) &&
-    !paced.has(rung.name)
-    ? { _tag: "Dispatch", seat: rung }
-    : { _tag: "Waiting" };
+  if (rung === undefined || !isEnabled(rung) || !mayAuthor(rung)) {
+    return { _tag: "Waiting", seats: [] };
+  }
+  return walled.has(rung.name) || paced.has(rung.name)
+    ? { _tag: "Waiting", seats: [rung] }
+    : { _tag: "Dispatch", seat: rung };
 };
 
 /**
@@ -139,7 +147,11 @@ const reviewerAt = (
     lastStarts,
     paced,
   );
-  return choice._tag === "Dispatch" ? { _tag: "Dispatch", seat: choice.reviewer } : choice;
+  return choice._tag === "Dispatch"
+    ? { _tag: "Dispatch", seat: choice.reviewer }
+    : choice._tag === "Waiting"
+      ? { _tag: "Waiting", seats: choice.walled }
+      : choice;
 };
 
 /**

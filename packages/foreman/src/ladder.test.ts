@@ -397,6 +397,20 @@ describe("authorFor break", () => {
 
   test("a walled on-pace peer does not rescue a peer on break", () => {
     const choice = authorFor(peers(), [], 1, new Set(["b"]), new Set(), new Map(), new Set(["a"]));
-    expect(choice._tag).toBe("Waiting");
+    expect(choice).toEqual({ _tag: "Waiting", walled: ["b"], onBreak: ["a"] });
+  });
+
+  test("a break names the spent rungs the task would take first, and none above the break", () => {
+    const ladder = [
+      rung("low", { level: 0, model: "acct-a/m" }),
+      rung("mid", { level: 1, model: "acct-b/m" }),
+      rung("high", { level: 2, model: "acct-c/m" }),
+    ];
+    const walled = new Set(["low", "high"]);
+    expect(authorFor(ladder, [], 1, walled, new Set(), new Map(), new Set(["mid"]))).toEqual({
+      _tag: "Waiting",
+      walled: ["low"],
+      onBreak: ["mid"],
+    });
   });
 });

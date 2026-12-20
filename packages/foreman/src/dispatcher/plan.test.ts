@@ -40,7 +40,7 @@ describe("the plan", () => {
     fallbackLimit: 0,
     held: [],
     review: [],
-    outOfQuota: new Set<string>(),
+    outOfQuota: new Map(),
     policy,
     pipelines: PROJECT_PIPELINES,
     placed: [],
@@ -367,7 +367,7 @@ describe("the quota gate", () => {
     fallbackLimit: 0,
     held: [],
     review: [],
-    outOfQuota: new Set<string>(),
+    outOfQuota: new Map(),
     policy: { ...DEFAULT_POLICY, slots: 3 },
     pipelines: PROJECT_PIPELINES,
     placed: [],
@@ -380,7 +380,7 @@ describe("the quota gate", () => {
     const dispatches = dispatchesFor(
       state({
         queue: [ready("ts-walled"), ready("ts-open")],
-        outOfQuota: new Set(["ts-walled"]),
+        outOfQuota: new Map([["ts-walled", []]]),
       }),
     );
     expect(dispatches.map((dispatch) => dispatch.task.id)).toEqual(["ts-open"]);
@@ -390,7 +390,7 @@ describe("the quota gate", () => {
     const dispatches = dispatchesFor(
       state({
         review: [active(authoredOn(task("ts-walled", []), "cheap", true), undefined)],
-        outOfQuota: new Set(["ts-walled"]),
+        outOfQuota: new Map([["ts-walled", []]]),
       }),
     );
     expect(dispatches).toEqual([]);
@@ -398,7 +398,7 @@ describe("the quota gate", () => {
 
   test("leaves the task in the queue rather than counting an attempt", () => {
     const walled = ready("ts-walled");
-    const current = state({ queue: [walled], outOfQuota: new Set([walled.id]) });
+    const current = state({ queue: [walled], outOfQuota: new Map([[walled.id, []]]) });
     expect(dispatchesFor(current)).toEqual([]);
     expect(current.queue).toHaveLength(1);
   });

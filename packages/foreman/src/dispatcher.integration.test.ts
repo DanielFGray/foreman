@@ -4412,14 +4412,83 @@ describe("a spent account and the reviewers", () => {
 
     const fresh = () => new World(item("ts-fresh", "open", []));
 
-    it.live("every author rung on a spent account leaves the author stage without power", () =>
+    const SOON = new Date("2036-01-01T00:00:10Z");
+    const LATER = new Date("2036-01-01T00:00:20Z");
+
+    /** Both accounts spent: cheap's resets at `SOON`, dear's at `LATER`. */
+    const bothSpent = Layer.succeed(Quota, {
+      usage: (spends: Spends) =>
+        Effect.succeed({
+          account: spendsName(spends),
+          plan: undefined,
+          allowances: [
+            {
+              window: "weekly",
+              usedPercent: 100,
+              resetsAt: spendsName(spends) === "openai subscription" ? SOON : LATER,
+            },
+          ],
+        }),
+    });
+    const onDear = {
+      _tag: "no-power",
+      accounts: ["anthropic subscription"],
+      freeAt: LATER.toISOString(),
+    };
+
+    it.live("a small task waits on every rung's account, and returns with the first", () =>
       Effect.gen(function* () {
-        const world = fresh();
-        const { stalls, slots } = yield* floorWith(world, quotaSpending(BOTH));
+        const world = new World(item("ts-small", "open", ["size:1"]));
+        const { stalls, slots } = yield* floorWith(world, bothSpent);
 
         expect(world.spawned).toEqual([]);
-        expect(stalls?.author).toEqual({ _tag: "no-power", accounts: BOTH, freeAt: null });
+        expect(stalls?.author).toEqual({
+          _tag: "no-power",
+          accounts: BOTH,
+          freeAt: SOON.toISOString(),
+        });
         expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
+      }),
+    );
+
+    it.live("a task with no size waits only on the rungs above the bottom level", () =>
+      Effect.gen(function* () {
+        // Its start level is above cheap, so cheap's account coming back starts nothing.
+        const world = fresh();
+        const { stalls, slots } = yield* floorWith(world, bothSpent);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual(onDear);
+        expect(slots).toEqual([{ task: null, stall: onDear }]);
+      }),
+    );
+
+    it.live("a task that climbed past a failed rung does not wait on that rung's account", () =>
+      Effect.gen(function* () {
+        const world = new World({
+          ...item("ts-climbed", "open", ["size:1"]),
+          charges: [charged("cheap")],
+        });
+        const { stalls } = yield* floorWith(world, bothSpent);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual(onDear);
+      }),
+    );
+
+    it.live("a review does not wait on the account of a reviewer that failed it", () =>
+      Effect.gen(function* () {
+        const world = awaiting("ts-unread");
+        world.tasks.set(
+          "ts-unread",
+          withRuns(world.tasks.get("ts-unread")!, [
+            reviewRun("cheap", { open: false, ending: "stopped" }),
+          ]),
+        );
+        const { stalls } = yield* floorWith(world, bothSpent);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.review).toEqual(onDear);
       }),
     );
 
@@ -4901,9 +4970,10 @@ describe("a spent account and the reviewers", () => {
             const { stalls, slots } = floorOf(state);
 
             expect(world.spawned).toEqual([]);
+            // The task has no size, so it starts above cheap's level.
             expect(stalls?.author).toMatchObject({
               _tag: "no-power",
-              accounts: ["openai subscription", "anthropic subscription"],
+              accounts: ["anthropic subscription"],
             });
             const back = stalls?.author._tag === "no-power" ? stalls.author.freeAt : null;
             expect(Date.parse(back ?? "")).toBeGreaterThan(Date.now());

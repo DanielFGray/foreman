@@ -1,8 +1,6 @@
-import { taskWalls } from "../agent-rung.ts";
-import { isEnabled, mayAuthor, usageWallLabel, usageWallScopeOf, type Seat } from "../ladder.ts";
-import type { AgentNode } from "../pipeline.ts";
-import { exhausted, pacedSeats, walledSeats } from "../quota.ts";
-import { drawnBy, type Seats } from "../reviewers.ts";
+import { usageWallLabel, usageWallScopeOf } from "../ladder.ts";
+import { exhausted } from "../quota.ts";
+import type { Seats } from "../reviewers.ts";
 import { quotaFreesAt } from "./idle.ts";
 import type { Plan, Provider } from "./model.ts";
 
@@ -40,29 +38,25 @@ export const stepsOf = (
     const why = landingHolds.get(task.id);
     steps.set(task.id, why === undefined ? MOVES : { _tag: "Held", why });
   }
-  const walled = walledSeats(providers);
-  const paced = pacedSeats(providers);
   for (const [id, wait] of plan.waits) {
     if (wait._tag === "Held") {
       steps.set(id, wait);
       continue;
     }
     const { task, block, fallback } = wait;
+    // The seats are the dispatcher's own answer for this task, so the floor
+    // names the accounts whose return starts it and no other.
     const accounts =
-      block !== undefined && wait.seats
-        ? stoppedAccounts(
-            seatsOf(seats, block),
-            taskWalls(seats, task, walled)[block.role],
-            paced[block.role],
-          )
-        : providers.filter(stopped).map((provider) => provider.account);
+      wait.seats === undefined
+        ? providers.filter(stopped).map((provider) => provider.account)
+        : [...new Set(wait.seats.map((seat) => usageWallLabel(usageWallScopeOf(seat))))];
     steps.set(
       id,
       accounts.length === 0
         ? {
             _tag: "Held",
             why:
-              block !== undefined && wait.seats
+              block !== undefined && wait.seats !== undefined
                 ? `${block.id} has no seat it may draw`
                 : "no account has room for fallback work",
           }
@@ -80,32 +74,3 @@ const MOVES: Step = { _tag: "Moves" };
 
 const stopped = (provider: Provider): boolean =>
   exhausted(provider) || provider.onBreak !== undefined;
-
-/**
- * The accounts that stop seats of `drawn`, in the order the seats name them.
- * The sets are the dispatcher's own: `walled` holds the seats on a spent
- * account and those the task's agents stopped on a usage wall, `paced` those
- * on an account on break.
- */
-const stoppedAccounts = (
-  drawn: ReadonlyArray<Seat>,
-  walled: ReadonlySet<string>,
-  paced: ReadonlySet<string>,
-): ReadonlyArray<string> => [
-  ...new Set(
-    drawn
-      .filter((seat) => walled.has(seat.name) || paced.has(seat.name))
-      .map((seat) => usageWallLabel(usageWallScopeOf(seat))),
-  ),
-];
-
-/** The seats a block's model rule may draw: enabled author rungs, or the reviewers it names. */
-const seatsOf = (seats: Seats, block: AgentNode): ReadonlyArray<Seat> =>
-  block.role === "review"
-    ? drawnBy(seats.reviewers, block.model)
-    : seats.ladder.filter(
-        (rung) =>
-          isEnabled(rung) &&
-          mayAuthor(rung) &&
-          (block.model === "ladder" || rung.name === block.model),
-      );

@@ -69,15 +69,21 @@ git reads (`scripts/first-reading.ts` measures the wait).
   why it takes no step for each candidate it skips (`Plan.waits`), and
   `stepsOf` (`src/dispatcher/steps.ts`) turns that into one step per offered
   task, which the reading publishes on its placement. A step moves; or it
-  waits for power, naming the accounts that stop the block's seats (spent,
-  on break, or one the task's own agent stopped on a usage wall, which no
-  reading shows) and the first instant the dispatcher's own seat choice
-  could start it (`quotaFreesAt`; unknown for a usage wall); or another rule
-  holds it, in the plan's words. The plan records which quota rule made
-  the task wait: its block's own seat choice, or the fleet's gate that starts
-  fallback work only while some account has room, which names every stopped
-  account. A block whose seat choice waits with no seat stopped is held: no
-  seat it may draw. A stage is
+  waits for power, naming the accounts of the seats this task waits on and
+  the first instant the dispatcher's own seat choice could start it
+  (`quotaFreesAt`; unknown for a usage wall); or another rule holds it, in
+  the plan's words. The seats are the seat choice's own answer for the task
+  (`seatAt`'s `Waiting`), carried through `candidatesFrom` and the plan's
+  wait: the rungs at or above the task's start level and its failures, or the
+  reviewers that have not failed it on this lap, each spent, on break, or on
+  an account the task's own agent stopped on a usage wall, which no reading
+  shows. An account whose return would not start the task is not named. The
+  plan records which quota rule made the task wait: its block's own seat
+  choice, or the fleet's gate that starts fallback work only while some
+  account has room, which names every stopped account. A block whose seat
+  choice waits on no seat is held: no seat it may draw. A paused fleet or
+  project holds every task, and a draining fleet holds each new start, in
+  the words of `holdNotice`. A stage is
   the first of these that holds:
   - `working`: a task at the stage runs, has ended and waits to settle, or
     moves this tick (the queue works when a task it handed on moves).

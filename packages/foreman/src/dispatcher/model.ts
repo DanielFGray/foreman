@@ -1,6 +1,7 @@
 import { DateTime, Match } from "effect";
 import { clockLabel } from "../format.ts";
 import type { BlockSeat } from "../agent-rung.ts";
+import type { Seat } from "../ladder.ts";
 import type { Spends } from "../account.ts";
 import type { AgentRole, Worker } from "../fleet.ts";
 import type { SendBack } from "../lap.ts";
@@ -384,13 +385,11 @@ export interface Interpretation extends FleetState {
   readonly idleness: Idleness | undefined;
 
   /**
-   * Tasks whose next agent would run on an account with nothing left.
-   *
-   * Not part of `FleetState`: the dashboard shows the accounts themselves,
-   * which is what an operator can act on, while this is the same reading
-   * folded onto the tasks fill would otherwise have started.
+   * Tasks whose next agent has no seat to run on now, each with the seats
+   * that hold it back (`BlockSeat`'s `Waiting`): the quota reading folded
+   * onto the tasks fill would otherwise have started.
    */
-  readonly outOfQuota: ReadonlySet<string>;
+  readonly outOfQuota: DispatchState["outOfQuota"];
 
   /**
    * Tasks handed back for review whose branch holds no commits.
@@ -482,7 +481,11 @@ export const EMPTY_FLEET: FleetState = {
 
 export interface DispatchState {
   readonly workers: ReadonlyArray<Worker>;
-  readonly outOfQuota: ReadonlySet<string>;
+  /**
+   * The offered tasks whose agent block has no seat to run them on now, each
+   * with the seats that hold it back (`BlockSeat`'s `Waiting`).
+   */
+  readonly outOfQuota: ReadonlyMap<string, ReadonlyArray<Seat>>;
   /** Queued ready tasks, expanded in the operator's order. */
   readonly queue: ReadonlyArray<Item>;
   /** Fallback ready tasks offered when no queued task is ready, in score order. */
@@ -529,9 +532,9 @@ export interface Plan {
 
 /**
  * Why a candidate takes no step: it waits on quota (`Quota`), or another rule
- * holds it (`Held`). `seats` says which quota rule: its block's own seat
- * choice waits, or, when false, only the fleet has no account with room to
- * spare for fallback work.
+ * holds it (`Held`). `seats` says which quota rule: the seats its block's own
+ * choice waits on, or, when absent, only the fleet has no account with room
+ * to spare for fallback work.
  */
 export type Wait =
   | {
@@ -539,7 +542,7 @@ export type Wait =
       readonly task: Item;
       readonly block: AgentNode | undefined;
       readonly fallback: boolean;
-      readonly seats: boolean;
+      readonly seats: ReadonlyArray<Seat> | undefined;
     }
   | { readonly _tag: "Held"; readonly why: string };
 
