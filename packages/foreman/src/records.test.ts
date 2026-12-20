@@ -608,6 +608,24 @@ layer(recordsLayer, { excludeTestServices: true })("Records against a scratch st
       }),
   );
 
+  it.effect("a round that never started takes its run back, and the task keeps its claim", () =>
+    Effect.gen(function* () {
+      const id = yield* addTask("round did not start");
+      yield* record(id, { _tag: "AuthorStarted", run: dispatchOf(id, "author", "cheap") });
+      yield* run((records) => records.endRuns(id, { author: "done" }));
+      yield* record(id, {
+        _tag: "RoundStarted",
+        run: { ...dispatchOf(id, "author", "cheap"), work: "correction" },
+        takesReviewSlot: false,
+      });
+      yield* run((records) => records.abandonRound({ id, project: "foreman" }));
+
+      const task = yield* run((records) => records.show(id));
+      expect(task.status).toBe("in_progress");
+      expect(task.runs.map((entry) => [entry.work, entry.open])).toEqual([["build", false]]);
+    }),
+  );
+
   it.effect("an author that never started is returned in the feed, after its dispatch", () =>
     Effect.gen(function* () {
       const id = yield* run((_, tracker) =>
