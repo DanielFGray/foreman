@@ -267,12 +267,15 @@ git reads (`scripts/first-reading.ts` measures the wait).
     badge shows the terminal's CPU and top processes; a card's
     badge adds its terminals and leftovers.
   - _The meter_ is in the window bar (see "The window bar"): the machine's
-    CPU, RAM used over total, the 1-minute load, and the grid state from
-    memory pressure: `brownout` when `some` reaches 10%, `blackout` when
-    `full` reaches 5% (both show the "no power" icon). The tooltip says each
-    in words (`meterOf` in `power.js`). It reads the `Hud` stream, which
-    carries no history, so the meter has no sparkline; the Power section has the
-    graph. Without a power reading or a free-memory figure there is no meter.
+    CPU with a sparkline of its recent readings (`CPU_POINTS` in `power.ts`,
+    one bar per reading, warm from 75%), RAM used over total, the 1-minute
+    load, and the grid state from memory pressure: `brownout` when `some`
+    reaches 10%, `blackout` when `full` reaches 5% (both show the "no power"
+    icon). The tooltip says each in words (`meterOf` in `power.js`). The CPU
+    points are `Power.machine.cpuHistory`, kept by the same `Machine` sampler
+    that reads CPU for the power reading, so the bar and the Power section
+    never sample twice. The Power section keeps the memory and pressure graph.
+    Without a power reading or a free-memory figure there is no meter.
   - _The Power section_ of the agent rail
     has the history graph (used memory against the machine, and `some`
     pressure; a toggle picks the 5 s, 1 min, 10 min or 1 h level), the
