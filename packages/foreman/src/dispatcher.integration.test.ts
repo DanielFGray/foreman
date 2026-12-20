@@ -362,6 +362,9 @@ class World {
   proofGate: Deferred.Deferred<void> | undefined = undefined;
   /** How many runs took a heavy slot. */
   heavyRuns = 0;
+  /** The request of every run that took a heavy slot, in order. */
+  readonly heavyRequests: Array<{ readonly argv: ReadonlyArray<string>; readonly cwd: string }> =
+    [];
   /** The commit of every `Repository.mergeBatch` call that began, in order. */
   readonly proofsStarted: string[] = [];
   /** The commit message each landing passed to `Repository.mergeBatch`. */
@@ -828,7 +831,6 @@ class World {
         readonly commit: string;
         readonly message: string;
       }>,
-      _verify: string | undefined,
       _proving: string,
       _reuse?: unknown,
       red?: string,
@@ -898,8 +900,9 @@ class World {
         return true;
       }),
     // No queue on disk: a heavy run starts at once, with no wrapper.
-    heavy: ((_request, body) => {
+    heavy: ((request, body) => {
       this.heavyRuns += 1;
+      this.heavyRequests.push({ argv: request.argv, cwd: request.cwd });
       return body({ env: {}, wrap: (argv) => argv });
     }) as typeof withHeavySlot,
     treeOf: () => Effect.succeed(undefined),
@@ -3934,6 +3937,29 @@ describe("a project's proving fiber", () => {
             for (let tick = 0; tick < 5; tick++) yield* dispatcher.tick;
             expect(world.proofsStarted.length).toBeGreaterThan(0);
             expect(world.heavyRuns).toBe(1);
+          }),
+        ).pipe(Effect.provide(layerFor(world)));
+      }),
+  );
+
+  // The target's and the merged commit's own scripts/verify decide, so the
+  // operator's checkout having none (the project reads no verify) changes
+  // nothing: the proof still takes a slot, for the gate, in the proving ground.
+  it.live(
+    "a landing's heavy run is for the gate, in the proving ground, whatever the operator's checkout keeps",
+    () =>
+      Effect.gen(function* () {
+        usePolicy({ slots: 1, fallback: 0 });
+        const world = worldWith(["ts-gate", "c1"]);
+        world.verify = undefined;
+
+        yield* Dispatcher.use((dispatcher) =>
+          Effect.gen(function* () {
+            yield* dispatcher.tick;
+            yield* settleFibers;
+            expect(world.heavyRequests).toHaveLength(1);
+            expect(world.heavyRequests[0]!.argv).toEqual(["./scripts/verify"]);
+            expect(world.heavyRequests[0]!.cwd).toMatch(/\/verify\/[^/]+$/);
           }),
         ).pipe(Effect.provide(layerFor(world)));
       }),
