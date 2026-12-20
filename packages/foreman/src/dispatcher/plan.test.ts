@@ -94,6 +94,34 @@ describe("the plan", () => {
     expect(planned(dispatches)).toEqual(["review:ts-r"]);
   });
 
+  test("the plan says why a paused or draining policy holds each task it passes over", () => {
+    const offered = {
+      queue: [ready("ts-a")],
+      fallback: [ready("ts-f")],
+      review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
+    };
+    const whys = (policy: Policy) =>
+      [...plan(dispatchState(policy, offered)).waits].map(([id, wait]) => [
+        id,
+        wait._tag === "Held" ? wait.why : wait._tag,
+      ]);
+
+    expect(whys(policyWith({ mode: "draining" }))).toEqual([
+      ["ts-a", "the fleet is draining"],
+      ["ts-f", "the fleet is draining"],
+    ]);
+    expect(whys(policyWith({ mode: "paused" }))).toEqual([
+      ["ts-r", "the fleet is paused"],
+      ["ts-a", "the fleet is paused"],
+      ["ts-f", "the fleet is paused"],
+    ]);
+    expect(whys(policyWith({ projects: { foreman: { paused: true } } }))).toEqual([
+      ["ts-r", "the project is paused"],
+      ["ts-a", "the project is paused"],
+      ["ts-f", "the project is paused"],
+    ]);
+  });
+
   test("a paused project starts nothing in it", () => {
     const policy = policyWith({ projects: { foreman: { paused: true } } });
     expect(planned(dispatchesFor(dispatchState(policy, { queue: [ready("ts-a")] })))).toEqual([]);
@@ -350,7 +378,10 @@ describe("the quota gate", () => {
 
   test("passes over a queued task whose rung has no allowance left", () => {
     const dispatches = dispatchesFor(
-      state({ queue: [ready("ts-walled"), ready("ts-open")], outOfQuota: new Set(["ts-walled"]) }),
+      state({
+        queue: [ready("ts-walled"), ready("ts-open")],
+        outOfQuota: new Set(["ts-walled"]),
+      }),
     );
     expect(dispatches.map((dispatch) => dispatch.task.id)).toEqual(["ts-open"]);
   });

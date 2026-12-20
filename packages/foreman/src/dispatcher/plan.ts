@@ -6,8 +6,8 @@ import type { ProjectPipeline } from "../pipeline-file.ts";
 import type { Item } from "../records.ts";
 import type { Seats } from "../reviewers.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { modeOf } from "../policy.ts";
 import { reviewable } from "./fleet-state.ts";
+import { holdNotice, holdOf } from "./hold.ts";
 import {
   freeSlots,
   intoCheckout,
@@ -88,21 +88,13 @@ export const planFrom = (
   const fallbackTasks = (current.fallback ?? []).flatMap((task) => at(task, undefined, true));
   const starts = new Set([...queued, ...fallbackTasks]);
   const candidates = [...continuing, ...queued, ...fallbackTasks];
-  const mode = modeOf(current.policy);
 
   for (const candidate of candidates) {
     const { task, worker, pipeline, placement, fallback } = candidate;
-    if (mode === "paused") {
-      wait(task, "the fleet is paused");
-      continue;
-    }
-    // A draining fleet finishes what is under way and starts nothing new.
-    if (mode === "draining" && starts.has(candidate)) {
-      wait(task, "the fleet is draining");
-      continue;
-    }
-    if (current.policy.projects[task.project]?.paused) {
-      wait(task, `${task.project} is paused`);
+    // A draining fleet holds only new starts: work under way goes on.
+    const hold = holdOf(current, task, starts.has(candidate));
+    if (hold !== undefined) {
+      wait(task, holdNotice(hold));
       continue;
     }
     const { node } = placement;
