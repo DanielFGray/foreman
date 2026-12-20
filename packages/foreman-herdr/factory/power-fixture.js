@@ -31,6 +31,7 @@ export const POWER = {
     psi: { some: 18.4, full: 6.2 },
     load: { one: 9.8, five: 8.1, fifteen: 6.4 },
     cpu: 42.4,
+    cpuHistory: [12, 30, 8, 55, 71, 80, 64, 42.4],
   },
   terminals: [
     {
