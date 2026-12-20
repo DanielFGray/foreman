@@ -1,8 +1,10 @@
 import { usageWallLabel, usageWallScopeOf } from "../ladder.ts";
+import { routedCommit } from "../lap.ts";
+import { openLandingOf } from "../pull-request-landing.ts";
 import { exhausted } from "../quota.ts";
 import type { Seats } from "../reviewers.ts";
 import { quotaFreesAt } from "./idle.ts";
-import type { Plan, Provider } from "./model.ts";
+import type { Plan, PlannedLanding, Provider } from "./model.ts";
 
 /**
  * What one reading's plan does with a task it was offered. `freeAt` is the
@@ -34,9 +36,9 @@ export const stepsOf = (
 ): ReadonlyMap<string, Step> => {
   const steps = new Map<string, Step>();
   for (const { task } of [...plan.dispatches, ...plan.checks]) steps.set(task.id, MOVES);
-  for (const { task } of plan.lands) {
-    const why = landingHolds.get(task.id);
-    steps.set(task.id, why === undefined ? MOVES : { _tag: "Held", why });
+  for (const land of plan.lands) {
+    const why = landingHolds.get(land.task.id) ?? mergeWait(land);
+    steps.set(land.task.id, why === undefined ? MOVES : { _tag: "Held", why });
   }
   for (const [id, wait] of plan.waits) {
     if (wait._tag === "Held") {
@@ -71,6 +73,17 @@ export const stepsOf = (
 };
 
 const MOVES: Step = { _tag: "Moves" };
+
+/**
+ * What an open pull request's merge waits for, when the landing does nothing
+ * else this tick. A landing that still posts its review moves.
+ */
+const mergeWait = ({ task, pullRequest }: PlannedLanding): string | undefined => {
+  const approved = routedCommit(task);
+  if (pullRequest?.reading._tag !== "Open" || approved === undefined) return undefined;
+  const step = openLandingOf(pullRequest.reading, approved);
+  return step._tag === "Waits" && !step.review ? step.why : undefined;
+};
 
 const stopped = (provider: Provider): boolean =>
   exhausted(provider) || provider.onBreak !== undefined;

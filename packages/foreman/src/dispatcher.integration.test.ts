@@ -9167,6 +9167,59 @@ describe("a pull-request landing", () => {
     }),
   );
 
+  /** The floor after one tick over a pull request that already carries the review of c1. */
+  const floorAfterTick = (world: World) =>
+    Dispatcher.use((dispatcher) =>
+      dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+    ).pipe(Effect.provide(layerFor(world)), Effect.map(floorOf));
+  const reviewed = { reviews: [{ commit: { oid: "c1" } }] };
+
+  it.live("a reviewed pull request whose checks are pending holds the landing, on the floor", () =>
+    Effect.gen(function* () {
+      steps();
+      const { world } = approvedOn([pull(reviewed)], [{ name: "ci", bucket: "pending" }]);
+
+      const { stalls } = yield* floorAfterTick(world);
+
+      expect(verbs(world)).not.toContain("merge");
+      expect(stalls?.landing).toEqual({
+        _tag: "no-input",
+        waiting: 1,
+        why: "pull request #7 waits for its required checks",
+      });
+      expect(stalls?.review).toEqual({ _tag: "output-full", waitsOn: "landing" });
+    }),
+  );
+
+  it.live("a reviewed pull request GitHub does not merge yet holds the landing, on the floor", () =>
+    Effect.gen(function* () {
+      steps();
+      const { world } = approvedOn([pull({ ...reviewed, mergeStateStatus: "BLOCKED" })]);
+
+      const { stalls } = yield* floorAfterTick(world);
+
+      expect(verbs(world)).not.toContain("merge");
+      expect(stalls?.landing).toEqual({
+        _tag: "no-input",
+        waiting: 1,
+        why: "GitHub does not merge pull request #7 yet (BLOCKED)",
+      });
+      expect(stalls?.review).toEqual({ _tag: "output-full", waitsOn: "landing" });
+    }),
+  );
+
+  it.live("a pull request the landing still posts its review on works", () =>
+    Effect.gen(function* () {
+      steps();
+      const { world } = approvedOn([pull()], [{ name: "ci", bucket: "pending" }]);
+
+      const { stalls } = yield* floorAfterTick(world);
+
+      expect(verbs(world)).toContain("review");
+      expect(stalls?.landing).toEqual({ _tag: "working" });
+    }),
+  );
+
   it.live("a repo with no required checks merges on review alone, and says so", () =>
     Effect.gen(function* () {
       steps();

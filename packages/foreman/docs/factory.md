@@ -81,7 +81,10 @@ git reads (`scripts/first-reading.ts` measures the wait).
   plan records which quota rule made the task wait: its block's own seat
   choice, or the fleet's gate that starts fallback work only while some
   account has room, which names every stopped account. A block whose seat
-  choice waits on no seat is held: no seat it may draw. A paused fleet or
+  choice waits on no seat is held: no seat it may draw. A pull-request
+  landing whose review is posted and whose merge waits (required checks
+  pending, or a merge state GitHub does not merge) is held with that reason:
+  the landing and the step read one decision (`openLandingOf`). A paused fleet or
   project holds every task, and a draining fleet holds each new start, in
   the words of `holdNotice`. A stage is
   the first of these that holds:
