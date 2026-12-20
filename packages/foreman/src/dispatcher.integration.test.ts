@@ -4231,6 +4231,24 @@ describe("a draining fleet", () => {
     }),
   );
 
+  it.live("the floor says the queued task waits because the fleet is draining", () =>
+    Effect.gen(function* () {
+      const world = new World(item("ts-queued", "open", []));
+      usePolicy({ ...queuedOnly, mode: "draining" });
+
+      const state = yield* Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world)));
+
+      expect(world.spawned).toEqual([]);
+      expect(floorOf(state).stalls?.author).toEqual({
+        _tag: "no-input",
+        waiting: 1,
+        why: "the fleet is draining",
+      });
+    }),
+  );
+
   it.live("the control: a running tick starts the queued task over the same world", () =>
     Effect.gen(function* () {
       const queued = item("ts-queued", "open", []);
@@ -4979,6 +4997,43 @@ describe("a spent account and the reviewers", () => {
             expect(Date.parse(back ?? "")).toBeGreaterThan(Date.now());
             expect(stalls?.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
             expect(stalls?.review).toEqual({ _tag: "no-input", waiting: 0, why: null });
+            expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
+          }),
+      );
+
+      it.live(
+        "a rung on break beside a spent lower rung names both accounts, and returns with the first",
+        () =>
+          Effect.gen(function* () {
+            // A size:1 task takes cheap when its account resets, before dear's break ends.
+            const reset = new Date(Date.now() + 3_600_000);
+            const quota = Layer.succeed(Quota, {
+              usage: (spends: Spends) =>
+                Effect.succeed({
+                  account: spendsName(spends),
+                  plan: undefined,
+                  allowances:
+                    spendsName(spends) === "openai subscription"
+                      ? [{ window: "monthly", usedPercent: 100, resetsAt: reset }]
+                      : [
+                          {
+                            window: "seven_day",
+                            usedPercent: 12,
+                            minutes: WEEK / 60_000,
+                            resetsAt: new Date(Date.now() + WEEK * (1 - 0.055)),
+                          },
+                        ],
+                }),
+            });
+            const world = new World(item("ts-small", "open", ["size:1"]));
+            const { stalls, slots } = floorOf(yield* tickOn(world, quota));
+
+            expect(world.spawned).toEqual([]);
+            expect(stalls?.author).toEqual({
+              _tag: "no-power",
+              accounts: ["openai subscription", "anthropic subscription"],
+              freeAt: reset.toISOString(),
+            });
             expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
           }),
       );

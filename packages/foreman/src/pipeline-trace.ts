@@ -147,7 +147,7 @@ const stepJson = (step: TraceStep): TraceStepView => ({
       ? null
       : step.rung._tag === "Dispatch"
         ? { _tag: "Dispatch", name: step.rung.seat.name }
-        : step.rung,
+        : { _tag: step.rung._tag },
   parked: step.parked ?? null,
   tip: step.tip,
   route: step.route,
