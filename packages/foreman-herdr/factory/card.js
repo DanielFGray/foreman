@@ -3,6 +3,7 @@
 import { blockStatsOf, isIdle, tokensByBlock } from "./floor.js";
 import { BOTTLENECK_MIN_WAITING, clearsInHours, findingText } from "./findings.js";
 import { formatBytes } from "./power.js";
+import { stallLines } from "./stalls.js";
 
 // Only these blocks are steps on a card's belt; the rest (sources, routers,
 // workspace blocks) hold a task for no time worth a count.
@@ -105,6 +106,7 @@ export const cardOf = (box, production, power, findings, drawing = null, focused
     tasks: box.tokens.length,
     steps: beltOf(box.tokens, drawing, focusedTask).filter((step) => step.count > 0),
     flow,
+    stalls: stallLines(box.stalls),
     attention: {
       needsYou,
       stuck,

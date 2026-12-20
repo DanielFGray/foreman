@@ -15,13 +15,17 @@ export type Hold =
  * Whether the policy holds a task's next step: the fleet is paused or draining,
  * or its project is paused. Gates and steps need no permission of their own.
  * A front end asks the same question before a hand dispatch, to tell the
- * operator what the override overrides. Asked of a queued task, which is a new
- * start, so a draining fleet holds it.
+ * operator what the override overrides. A draining fleet holds a new start
+ * (`start`, as a queued task is) and not a task under way.
  */
-export const holdOf = (current: Pick<DispatchState, "policy">, task: Item): Hold | undefined => {
+export const holdOf = (
+  current: Pick<DispatchState, "policy">,
+  task: Item,
+  start = true,
+): Hold | undefined => {
   const mode = modeOf(current.policy);
   if (mode === "paused") return { _tag: "Paused", scope: "fleet" };
-  if (mode === "draining") return { _tag: "Draining" };
+  if (mode === "draining" && start) return { _tag: "Draining" };
   if (current.policy.projects[task.project]?.paused) return { _tag: "Paused", scope: "project" };
   return undefined;
 };

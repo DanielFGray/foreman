@@ -69,6 +69,12 @@ describe("reviewerFor", () => {
   test("waits when every reviewer left is on a spent account", () => {
     expect(reviewerFor(reviewers, author, new Set(["opus", "sol", "sonnet"]))).toEqual({
       _tag: "Waiting",
+      walled: reviewers,
+    });
+    // A reviewer that failed the task is not one it waits on.
+    expect(reviewerFor(reviewers, author, new Set(["opus", "sol", "sonnet"]), ["sol"])).toEqual({
+      _tag: "Waiting",
+      walled: reviewers.filter((reviewer) => reviewer.name !== "sol"),
     });
   });
 

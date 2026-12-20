@@ -51,6 +51,64 @@ git reads (`scripts/first-reading.ts` measures the wait).
   key, so the floor offers what the CLI offers.
 - **Order.** `placeGraph` puts the boxes in columns and rows by the links
   between projects, so a project stands after the projects it waits for.
+- **Stalls** say why each stage of a project's line, and each fleet slot, is
+  or is not moving: one reason each (`src/stalls.ts`). The stages are `queue`,
+  `author`, `review`, `proof` and `landing`; a placement's stage is its
+  block's kind and role (an agent block is `author` or `review`, a command
+  block `proof`, a land or done block `landing`). The stages group blocks
+  for display; their order is not the route, because a drawing may put a
+  check before a review or after a land. The queue is no block: a task stands
+  at its first block from the start, and the queue is the stage of the source
+  that took it. Which stage handed a task to the block it waits at comes from
+  its placement (`handedBy`, set by `place`): the stage of the source that
+  took it, or of the block whose exit moved it on. An exit that `fails` a
+  rung sends work back, so a task it placed at a block was handed on by no
+  stage; one it returned to the queue is the queue's to hand on again. The
+  reasons come from the
+  dispatcher's own plan, not a second judgement: each tick `planFrom` records
+  why it takes no step for each candidate it skips (`Plan.waits`), and
+  `stepsOf` (`src/dispatcher/steps.ts`) turns that into one step per offered
+  task, which the reading publishes on its placement. A step moves; or it
+  waits for power, naming the accounts of the seats this task waits on and
+  the first instant the dispatcher's own seat choice could start it
+  (`quotaFreesAt`; unknown for a usage wall); or another rule holds it, in
+  the plan's words. The seats are the seat choice's own answer for the task
+  (`seatAt`'s `Waiting`), carried through `candidatesFrom` and the plan's
+  wait: the rungs at or above the task's start level and its failures, or the
+  reviewers that have not failed it on this lap, each spent, on break, or on
+  an account the task's own agent stopped on a usage wall, which no reading
+  shows. An account whose return would not start the task is not named. The
+  plan records which quota rule made the task wait: its block's own seat
+  choice, or the fleet's gate that starts fallback work only while some
+  account has room, which names every stopped account. A block whose seat
+  choice waits on no seat is held: no seat it may draw. A pull-request
+  landing whose review is posted and whose merge waits (required checks
+  pending, or a merge state GitHub does not merge) is held with that reason:
+  the landing and the step read one decision (`openLandingOf`). A paused fleet or
+  project holds every task, and a draining fleet holds each new start, in
+  the words of `holdNotice`. A stage is
+  the first of these that holds:
+  - `working`: a task at the stage runs, has ended and waits to settle, or
+    moves this tick (the queue works when a task it handed on moves).
+  - `no-power`: a task at the stage waits for power; the accounts of all such
+    tasks, and the earliest return.
+  - `output-full`: a task this stage handed on waits at a block of another
+    stage, held or without power; `waitsOn` names that stage. Work sent
+    back to a block, such as a returned review or a check that fails its
+    author, fills no stage; work returned to the queue fills the queue.
+  - `no-input`: otherwise; with the count of tasks held at the stage and the
+    first reason, or none.
+
+  A single paced reviewer therefore shows `working` when the plan dispatches
+  it as the only seat that can read, because the plan did. Slots are the
+  policy's fleet slots (`slotStalls`): each live agent holds one, then each
+  agent the plan starts this tick; every free slot shares one reason, no power
+  when an agent step waits for power, else no input. The web floor draws every
+  stage and every slot (`stallText` in `src/floor-view.ts`); the herdr card
+  says every stage in the same words (`packages/foreman-herdr/factory/stalls.js`)
+  and colours the ones that hold work back, and the herdr floor's top bar says
+  how many slots are free and why, or that all work, and each slot's task or
+  reason in its tooltip.
 - **Alerts** are what needs the operator: a failed dispatcher, a policy file
   error, stopped pipelines, unreachable trackers, and the attention rows.
 - **Meters** are each account's usage windows.

@@ -6,7 +6,7 @@
  * Pure: no I/O, so a browser bundle can import it.
  */
 import { Schema as S } from "effect";
-import type { FactoryBox, FactoryToken } from "./factory-view.ts";
+import type { FactoryBox, FactoryToken, Stall } from "./factory-view.ts";
 import type { DrawingView } from "./pipeline-view.ts";
 
 /** The space kept between the outermost blocks and the region's edge. */
@@ -83,3 +83,23 @@ const pad = (rect: Rect, by: number): Rect => ({
   w: rect.w + by * 2,
   h: rect.h + by * 2,
 });
+
+/**
+ * A stall in one line. `clock` writes an ISO instant as the reader's local
+ * time; the herdr card (`stallText` in `packages/foreman-herdr/factory/stalls.js`)
+ * writes the same words.
+ */
+export const stallText = (stall: Stall, clock: (iso: string) => string): string => {
+  switch (stall._tag) {
+    case "working":
+      return "working";
+    case "no-input":
+      return stall.why === null ? "no input" : `no input: ${stall.waiting} held, ${stall.why}`;
+    case "output-full":
+      return `output full: waits on ${stall.waitsOn}`;
+    case "no-power":
+      return `no power: ${stall.accounts.join(", ")}, ${
+        stall.freeAt === null ? "return unknown" : `back ${clock(stall.freeAt)}`
+      }`;
+  }
+};

@@ -22,6 +22,7 @@ import {
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { lastPublished, publishedOf, writePublished } from "./published.ts";
+import { factoryOf } from "./factory.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
 import { subcommands } from "./commands.ts";
@@ -69,6 +70,8 @@ import { authoredBy, reviewFailedBy } from "./lap.ts";
 import {
   authorRun,
   authorDone,
+  checkRun,
+  landRun,
   charged,
   reviewRun,
   roundRun,
@@ -1205,6 +1208,14 @@ const layerFor = (
 
 const tick = (world: World) =>
   Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world)));
+
+/** The stage stalls of project `test` and the slots, as the floor and the HUD draw them. */
+const floorOf = (state: FleetState) => {
+  const published = publishedOf(state, Option.some({ state: "running" }));
+  const factory = factoryOf(published, []);
+  const box = factory.boxes.find((found) => found.project === "test");
+  return { stalls: box?.stalls, slots: factory.slotStalls };
+};
 
 /** Runs `foreman exit` for the agent of the task's open run. */
 const exit = (world: World, id: string, name: string, role?: AgentRole) =>
@@ -4220,6 +4231,24 @@ describe("a draining fleet", () => {
     }),
   );
 
+  it.live("the floor says the queued task waits because the fleet is draining", () =>
+    Effect.gen(function* () {
+      const world = new World(item("ts-queued", "open", []));
+      usePolicy({ ...queuedOnly, mode: "draining" });
+
+      const state = yield* Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(Effect.provide(layerFor(world)));
+
+      expect(world.spawned).toEqual([]);
+      expect(floorOf(state).stalls?.author).toEqual({
+        _tag: "no-input",
+        waiting: 1,
+        why: "the fleet is draining",
+      });
+    }),
+  );
+
   it.live("the control: a running tick starts the queued task over the same world", () =>
     Effect.gen(function* () {
       const queued = item("ts-queued", "open", []);
@@ -4356,6 +4385,296 @@ describe("a spent account and the reviewers", () => {
       Effect.provide(layerFor(world, spent)),
     );
   };
+
+  describe("the floor's stalls over spent accounts", () => {
+    const CHEAP = testRung("cheap", { harness: "opencode", model: "openai/gpt" });
+    const DEAR = testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" });
+    const BOTH = ["openai subscription", "anthropic subscription"];
+
+    /** The floor after one tick over `world` with these accounts spent and this ladder. */
+    const floorWith = (world: World, quota: Layer.Layer<Quota>, ladder: Ladder = [CHEAP, DEAR]) => {
+      usePolicy({ ...ALLOWED, slots: 1 });
+      return Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+      ).pipe(
+        Effect.provide(
+          layerOn(
+            world,
+            quota,
+            seatsLayer(ladder, [
+              testReviewer("cheap", { harness: "opencode", model: "openai/gpt" }),
+              testReviewer("dear", { harness: "opencode", model: "anthropic/claude" }),
+            ]),
+          ),
+        ),
+        Effect.map(floorOf),
+      );
+    };
+
+    /** The example drawing with its block of `role` pinned to the seat `model`. */
+    const pin = (role: "author" | "review", model: string) =>
+      writeFileSync(
+        join(policies, "pipelines.json"),
+        JSON.stringify({
+          pipelines: {
+            test: {
+              nodes: EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
+                node.kind === "agent" && node.role === role ? { ...node, model } : node,
+              ),
+            },
+          },
+        }),
+      );
+
+    const pinAuthor = (model: string) => pin("author", model);
+
+    const fresh = () => new World(item("ts-fresh", "open", []));
+
+    const SOON = new Date("2036-01-01T00:00:10Z");
+    const LATER = new Date("2036-01-01T00:00:20Z");
+
+    /** Both accounts spent: cheap's resets at `SOON`, dear's at `LATER`. */
+    const bothSpent = Layer.succeed(Quota, {
+      usage: (spends: Spends) =>
+        Effect.succeed({
+          account: spendsName(spends),
+          plan: undefined,
+          allowances: [
+            {
+              window: "weekly",
+              usedPercent: 100,
+              resetsAt: spendsName(spends) === "openai subscription" ? SOON : LATER,
+            },
+          ],
+        }),
+    });
+    const onDear = {
+      _tag: "no-power",
+      accounts: ["anthropic subscription"],
+      freeAt: LATER.toISOString(),
+    };
+
+    it.live("a small task waits on every rung's account, and returns with the first", () =>
+      Effect.gen(function* () {
+        const world = new World(item("ts-small", "open", ["size:1"]));
+        const { stalls, slots } = yield* floorWith(world, bothSpent);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({
+          _tag: "no-power",
+          accounts: BOTH,
+          freeAt: SOON.toISOString(),
+        });
+        expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
+      }),
+    );
+
+    it.live("a task with no size waits only on the rungs above the bottom level", () =>
+      Effect.gen(function* () {
+        // Its start level is above cheap, so cheap's account coming back starts nothing.
+        const world = fresh();
+        const { stalls, slots } = yield* floorWith(world, bothSpent);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual(onDear);
+        expect(slots).toEqual([{ task: null, stall: onDear }]);
+      }),
+    );
+
+    it.live("a task that climbed past a failed rung does not wait on that rung's account", () =>
+      Effect.gen(function* () {
+        const world = new World({
+          ...item("ts-climbed", "open", ["size:1"]),
+          charges: [charged("cheap")],
+        });
+        const { stalls } = yield* floorWith(world, bothSpent);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual(onDear);
+      }),
+    );
+
+    it.live("a review does not wait on the account of a reviewer that failed it", () =>
+      Effect.gen(function* () {
+        const world = awaiting("ts-unread");
+        world.tasks.set(
+          "ts-unread",
+          withRuns(world.tasks.get("ts-unread")!, [
+            reviewRun("cheap", { open: false, ending: "stopped" }),
+          ]),
+        );
+        const { stalls } = yield* floorWith(world, bothSpent);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.review).toEqual(onDear);
+      }),
+    );
+
+    it.live("one rung whose account can pay keeps the author stage working", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls, slots } = yield* floorWith(world, quotaSpending(["openai subscription"]));
+
+        expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+        expect(stalls?.author).toEqual({ _tag: "working" });
+        expect(slots).toEqual([{ task: "ts-fresh", stall: { _tag: "working" } }]);
+      }),
+    );
+
+    it.live("a block pinned to one rung has no power on that rung's account alone", () =>
+      Effect.gen(function* () {
+        pinAuthor("cheap");
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(["openai subscription"]));
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({
+          _tag: "no-power",
+          accounts: ["openai subscription"],
+          freeAt: null,
+        });
+      }),
+    );
+
+    it.live("an account whose usage cannot be read is never spent", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const unreadable = Layer.succeed(Quota, {
+          usage: (spends: Spends) =>
+            Effect.fail(
+              new QuotaError({
+                account: spendsName(spends),
+                detail: "no usage source",
+                permanent: true,
+              }),
+            ),
+        });
+        const { stalls } = yield* floorWith(world, unreadable, [CHEAP]);
+
+        expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+        expect(stalls?.author).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("an unmetered rung on a spent account still works", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(["openai subscription"]), [
+          { ...CHEAP, unmetered: true },
+        ]);
+
+        expect(world.spawned).toEqual([["ts-fresh", "author"]]);
+        expect(stalls?.author).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("fallback work whose own rung could run waits on every spent account", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(BOTH), [
+          { ...CHEAP, unmetered: true },
+        ]);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({ _tag: "no-power", accounts: BOTH, freeAt: null });
+      }),
+    );
+
+    it.live("a review pinned to one reviewer has no power on that reviewer's account alone", () =>
+      Effect.gen(function* () {
+        pin("review", "dear");
+        const spent = yield* floorWith(
+          awaiting("ts-reads"),
+          quotaSpending(["anthropic subscription"]),
+        );
+        expect(spent.stalls?.review).toEqual({
+          _tag: "no-power",
+          accounts: ["anthropic subscription"],
+          freeAt: null,
+        });
+
+        const world = awaiting("ts-read");
+        world.workers.delete("ts-read");
+        const other = yield* floorWith(world, quotaSpending(["openai subscription"]));
+        expect(world.spawned).toEqual([["ts-read", "review"]]);
+        expect(other.stalls?.review).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("a retired rung's account is not one the author stage waits on", () =>
+      Effect.gen(function* () {
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(BOTH), [
+          CHEAP,
+          { ...DEAR, enabled: false },
+        ]);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({
+          _tag: "no-power",
+          accounts: ["openai subscription"],
+          freeAt: null,
+        });
+      }),
+    );
+
+    it.live("a block pinned to a rung that may not author waits on the ladder, not on power", () =>
+      Effect.gen(function* () {
+        pinAuthor("dear");
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(["openai subscription"]), [
+          CHEAP,
+          { ...DEAR, enabled: false },
+        ]);
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls?.author).toEqual({
+          _tag: "no-input",
+          waiting: 1,
+          why: "author has no seat it may draw",
+        });
+      }),
+    );
+
+    it.live("a project whose pipeline is stopped has no stage that waits on power", () =>
+      Effect.gen(function* () {
+        pinAuthor("no-such-rung");
+        const world = fresh();
+        const { stalls } = yield* floorWith(world, quotaSpending(BOTH));
+        const idle = { _tag: "no-input", waiting: 0, why: null };
+
+        expect(world.spawned).toEqual([]);
+        expect(stalls).toEqual({
+          queue: idle,
+          author: idle,
+          review: idle,
+          proof: idle,
+          landing: idle,
+        });
+      }),
+    );
+
+    it.live(
+      "a task its own agent stopped on a usage wall has no power, and names that account",
+      () =>
+        Effect.gen(function* () {
+          // The reading shows the account with room: only the task's run records the wall.
+          const world = new World(
+            item("ts-walled", "open", [], "test", [
+              authorRun("cheap", { open: false, ending: "walled" }),
+            ]),
+          );
+          const { stalls } = yield* floorWith(world, quotaSpending([]), [CHEAP]);
+
+          expect(world.spawned).toEqual([]);
+          expect(stalls?.author).toEqual({
+            _tag: "no-power",
+            accounts: ["openai subscription"],
+            freeAt: null,
+          });
+        }),
+    );
+  });
 
   it.live("spreads one tick's slots across accounts rather than stacking them", () =>
     Effect.gen(function* () {
@@ -4658,6 +4977,108 @@ describe("a spent account and the reviewers", () => {
         expect(world.spawned).toEqual([["ts-reads", "review"]]);
       }),
     );
+
+    describe("the floor's stalls", () => {
+      it.live(
+        "an author stage on break has no power until the break ends, and the queue's output waits on it",
+        () =>
+          Effect.gen(function* () {
+            const world = new World(item("ts-fresh", "open", []));
+            const state = yield* tickOn(world, weekAt(Date.now, sinceStart(12, 0.055)));
+            const { stalls, slots } = floorOf(state);
+
+            expect(world.spawned).toEqual([]);
+            // The task has no size, so it starts above cheap's level.
+            expect(stalls?.author).toMatchObject({
+              _tag: "no-power",
+              accounts: ["anthropic subscription"],
+            });
+            const back = stalls?.author._tag === "no-power" ? stalls.author.freeAt : null;
+            expect(Date.parse(back ?? "")).toBeGreaterThan(Date.now());
+            expect(stalls?.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
+            expect(stalls?.review).toEqual({ _tag: "no-input", waiting: 0, why: null });
+            expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
+          }),
+      );
+
+      it.live(
+        "a rung on break beside a spent lower rung names both accounts, and returns with the first",
+        () =>
+          Effect.gen(function* () {
+            // A size:1 task takes cheap when its account resets, before dear's break ends.
+            const reset = new Date(Date.now() + 3_600_000);
+            const quota = Layer.succeed(Quota, {
+              usage: (spends: Spends) =>
+                Effect.succeed({
+                  account: spendsName(spends),
+                  plan: undefined,
+                  allowances:
+                    spendsName(spends) === "openai subscription"
+                      ? [{ window: "monthly", usedPercent: 100, resetsAt: reset }]
+                      : [
+                          {
+                            window: "seven_day",
+                            usedPercent: 12,
+                            minutes: WEEK / 60_000,
+                            resetsAt: new Date(Date.now() + WEEK * (1 - 0.055)),
+                          },
+                        ],
+                }),
+            });
+            const world = new World(item("ts-small", "open", ["size:1"]));
+            const { stalls, slots } = floorOf(yield* tickOn(world, quota));
+
+            expect(world.spawned).toEqual([]);
+            expect(stalls?.author).toEqual({
+              _tag: "no-power",
+              accounts: ["openai subscription", "anthropic subscription"],
+              freeAt: reset.toISOString(),
+            });
+            expect(slots).toEqual([{ task: null, stall: stalls?.author }]);
+          }),
+      );
+
+      it.live("a review on the one reviewer, whose account is on break, works", () =>
+        Effect.gen(function* () {
+          // The author's pane has closed, so the review's slot is free in the reading.
+          const world = awaiting("ts-reads");
+          world.workers.delete("ts-reads");
+          usePolicy({ ...ALLOWED, slots: 1 });
+          const state = yield* Dispatcher.use((dispatcher) =>
+            dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+          ).pipe(
+            Effect.provide(
+              layerOn(
+                world,
+                weekAt(Date.now, sinceStart(12, 0.055)),
+                seatsLayer(
+                  [testRung("cheap", { harness: "opencode", model: "openai/gpt" })],
+                  [testReviewer("cheap", { harness: "opencode", model: "openai/gpt" })],
+                ),
+              ),
+            ),
+          );
+          const { stalls, slots } = floorOf(state);
+
+          expect(world.spawned).toEqual([["ts-reads", "review"]]);
+          expect(stalls?.review).toEqual({ _tag: "working" });
+          expect(slots).toEqual([{ task: "ts-reads", stall: { _tag: "working" } }]);
+        }),
+      );
+
+      it.live("an approved task lands while the author stage has no power", () =>
+        Effect.gen(function* () {
+          const world = approved("ts-lands");
+          world.tasks.set("ts-fresh", item("ts-fresh", "open", []));
+          const state = yield* tickOn(world, weekAt(Date.now, sinceStart(12, 0.055)));
+          const { stalls } = floorOf(state);
+
+          expect(world.tasks.get("ts-lands")?.status).toBe("done");
+          expect(stalls?.landing).toEqual({ _tag: "working" });
+          expect(stalls?.author._tag).toBe("no-power");
+        }),
+      );
+    });
 
     describe("foreman queue's line", () => {
       const notes = (quota: Layer.Layer<Quota>) =>
@@ -6945,6 +7366,11 @@ describe("a route's workspace blocks", () => {
               "uncommitted changes to uncommitted.txt; a start in the checkout waits for them",
           },
         ]);
+        expect(floorOf(state).stalls?.author).toEqual({
+          _tag: "no-input",
+          waiting: 1,
+          why: "the checkout has uncommitted changes",
+        });
         expect(world.merged).toEqual(["c1"]);
       }),
   );
@@ -7653,6 +8079,141 @@ describe("a drawn pipeline", () => {
       expect(world.spawned).toEqual([]);
     }),
   );
+
+  describe("the floor's stalls follow the drawn route", () => {
+    const IDLE = { _tag: "no-input", waiting: 0, why: null };
+    const lint = (
+      failed: Extract<PipelineNode, { kind: "command" }>["exits"][number],
+    ): ReadonlyArray<PipelineNode> =>
+      withAuthor((author) => [
+        { ...author, exits: author.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+        { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+        {
+          kind: "command",
+          id: "lint",
+          of: "check",
+          set: { command: "bun run lint" },
+          exits: [{ id: "passed", name: "passed", to: "review-gate" }, failed],
+        },
+      ]);
+
+    /** The stalls after one tick over `id` with these runs, while another task's author holds the one slot. */
+    const stallsWith = (
+      id: string,
+      runs: ReadonlyArray<Run>,
+      tip = "c1",
+      status: Item["status"] = "in_progress",
+    ) =>
+      Effect.gen(function* () {
+        const world = new World(
+          item(id, status, [], "test", runs),
+          item("ts-busy", "in_progress", [], "test", [authorRun("cheap")]),
+        );
+        world.workers.set("ts-busy", worker("ts-busy", "author", "working"));
+        world.branches.set(`foreman/${id}`, {
+          branch: `foreman/${id}`,
+          merged: false,
+          empty: false,
+          stale: undefined,
+          tip,
+        });
+        const state = yield* Dispatcher.use((dispatcher) =>
+          dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+        ).pipe(Effect.provide(layerFor(world)));
+        expect(world.spawned).toEqual([]);
+        return floorOf(state).stalls;
+      });
+
+    it.live("a check drawn before the review is output-full while the work it passed waits", () =>
+      Effect.gen(function* () {
+        draw(lint({ id: "failed", name: "failed", to: "queue", fails: "author" }));
+        const stalls = yield* stallsWith("ts-passed", [
+          authorDone("cheap", "c1"),
+          checkRun("lint", "c1", "passed"),
+        ]);
+
+        expect(stalls?.proof).toEqual({ _tag: "output-full", waitsOn: "review" });
+        expect(stalls?.review).toMatchObject({ _tag: "no-input", waiting: 1 });
+        expect(stalls?.author).toEqual({ _tag: "working" });
+      }),
+    );
+
+    it.live("a check that fails work back to the queue fills the queue, not proof", () =>
+      Effect.gen(function* () {
+        draw(lint({ id: "failed", name: "failed", to: "queue", fails: "author" }));
+        // Settling the failed check reopened the task: it is queued again.
+        const stalls = yield* stallsWith(
+          "ts-requeued",
+          [authorDone("cheap", "c1"), checkRun("lint", "c1", "failed")],
+          "c1",
+          "open",
+        );
+
+        expect(stalls?.proof).toEqual(IDLE);
+        expect(stalls?.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
+      }),
+    );
+
+    it.live("a check that fails work back to its author fills no stage", () =>
+      Effect.gen(function* () {
+        draw(lint({ id: "failed", name: "failed", to: "climb", fails: "author" }));
+        const stalls = yield* stallsWith("ts-failed", [
+          authorDone("cheap", "c1"),
+          checkRun("lint", "c1", "failed"),
+        ]);
+
+        expect(stalls?.proof).toEqual(IDLE);
+        expect(stalls?.queue).toEqual(IDLE);
+      }),
+    );
+
+    it.live("a review that returns work to its author fills no stage", () =>
+      Effect.gen(function* () {
+        const stalls = yield* stallsWith("ts-returned", [
+          authorDone("cheap", "c1"),
+          reviewRun("cheap", { ending: "returned", commit: "c1", open: false }),
+        ]);
+
+        expect(stalls?.review).toEqual(IDLE);
+        expect(stalls?.queue).toEqual(IDLE);
+      }),
+    );
+
+    it.live("a landing is output-full while the check drawn after it is held", () =>
+      Effect.gen(function* () {
+        draw([
+          ...EXAMPLE_PIPELINES.worktree.nodes.map((node): PipelineNode =>
+            node.kind === "land" ? { ...node, exits: [{ ...LANDED_EXIT, to: "smoke" }] } : node,
+          ),
+          {
+            kind: "command",
+            id: "smoke",
+            of: "check",
+            set: { command: "./scripts/smoke" },
+            exits: [
+              { id: "passed", name: "passed", to: "finished" },
+              { id: "failed", name: "failed", to: "held" },
+            ],
+          },
+          { kind: "done", id: "finished" },
+          { kind: "park", id: "held" },
+        ]);
+        usePolicy({ ...ALLOWED, mode: "paused" });
+        const stalls = yield* stallsWith(
+          "ts-landed",
+          [
+            authorDone("cheap", "c1"),
+            reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+            landRun("land", "m1"),
+          ],
+          "m1",
+        );
+
+        expect(stalls?.landing).toEqual({ _tag: "output-full", waitsOn: "proof" });
+        expect(stalls?.proof).toEqual({ _tag: "no-input", waiting: 1, why: "the fleet is paused" });
+      }),
+    );
+  });
 
   describe("with a check after the author", () => {
     beforeEach(() =>
@@ -8608,6 +9169,59 @@ describe("a pull-request landing", () => {
       yield* tick(world);
 
       expect(verbs(world)).not.toContain("merge");
+    }),
+  );
+
+  /** The floor after one tick over a pull request that already carries the review of c1. */
+  const floorAfterTick = (world: World) =>
+    Dispatcher.use((dispatcher) =>
+      dispatcher.tick.pipe(Effect.andThen(SubscriptionRef.get(dispatcher.state))),
+    ).pipe(Effect.provide(layerFor(world)), Effect.map(floorOf));
+  const reviewed = { reviews: [{ commit: { oid: "c1" } }] };
+
+  it.live("a reviewed pull request whose checks are pending holds the landing, on the floor", () =>
+    Effect.gen(function* () {
+      steps();
+      const { world } = approvedOn([pull(reviewed)], [{ name: "ci", bucket: "pending" }]);
+
+      const { stalls } = yield* floorAfterTick(world);
+
+      expect(verbs(world)).not.toContain("merge");
+      expect(stalls?.landing).toEqual({
+        _tag: "no-input",
+        waiting: 1,
+        why: "pull request #7 waits for its required checks",
+      });
+      expect(stalls?.review).toEqual({ _tag: "output-full", waitsOn: "landing" });
+    }),
+  );
+
+  it.live("a reviewed pull request GitHub does not merge yet holds the landing, on the floor", () =>
+    Effect.gen(function* () {
+      steps();
+      const { world } = approvedOn([pull({ ...reviewed, mergeStateStatus: "BLOCKED" })]);
+
+      const { stalls } = yield* floorAfterTick(world);
+
+      expect(verbs(world)).not.toContain("merge");
+      expect(stalls?.landing).toEqual({
+        _tag: "no-input",
+        waiting: 1,
+        why: "GitHub does not merge pull request #7 yet (BLOCKED)",
+      });
+      expect(stalls?.review).toEqual({ _tag: "output-full", waitsOn: "landing" });
+    }),
+  );
+
+  it.live("a pull request the landing still posts its review on works", () =>
+    Effect.gen(function* () {
+      steps();
+      const { world } = approvedOn([pull()], [{ name: "ci", bucket: "pending" }]);
+
+      const { stalls } = yield* floorAfterTick(world);
+
+      expect(verbs(world)).toContain("review");
+      expect(stalls?.landing).toEqual({ _tag: "working" });
     }),
   );
 

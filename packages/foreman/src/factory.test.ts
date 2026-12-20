@@ -56,18 +56,31 @@ describe("factoryOf", () => {
     expect(boxOf(factory, "app").tokens.map((token) => token.changes)).toEqual([summary, null]);
   });
 
-  test("a box lists the agent blocks of its project that are out of quota", () => {
+  test("each box folds its own project's placements into its stage stalls", () => {
     const factory = factoryOf(
       reading({
         projects: ["app", "lib"],
-        starved: [{ project: "app", node: "author", accounts: ["acct-a", "acct-b"] }],
+        placements: [
+          placement("ts-a", "app", {
+            stage: "author",
+            handedBy: "queue",
+            step: { _tag: "no-power", accounts: ["acct-a"], freeAt: null },
+          }),
+        ],
       }),
       [],
     );
-    expect(boxOf(factory, "app").starved).toEqual([
-      { node: "author", accounts: ["acct-a", "acct-b"] },
-    ]);
-    expect(boxOf(factory, "lib").starved).toEqual([]);
+    expect(boxOf(factory, "app").stalls.author).toEqual({
+      _tag: "no-power",
+      accounts: ["acct-a"],
+      freeAt: null,
+    });
+    expect(boxOf(factory, "app").stalls.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
+    expect(boxOf(factory, "lib").stalls.author).toEqual({
+      _tag: "no-input",
+      waiting: 0,
+      why: null,
+    });
   });
 
   test("a blocked task the reading also places stands where it is placed", () => {
@@ -223,7 +236,6 @@ const reading = (input: {
   readonly landed?: Published["landed"];
   readonly stopped?: Published["stopped"];
   readonly rows?: ReadonlyArray<PublishedRow>;
-  readonly starved?: Published["starved"];
   readonly policyError?: string;
 }): Published => ({
   version: PUBLISHED_VERSION,
@@ -241,7 +253,7 @@ const reading = (input: {
     unreachable: input.unreachable?.[name] ?? null,
   })),
   accounts: [],
-  starved: input.starved ?? [],
+  agents: [],
   rows: input.rows ?? [],
   placements: input.placements ?? [],
   stopped: input.stopped ?? [],
@@ -252,7 +264,7 @@ const reading = (input: {
 const placement = (
   key: string,
   project: string,
-  at: Partial<Pick<PublishedPlacement, "column" | "state">> = {},
+  at: Partial<Pick<PublishedPlacement, "column" | "state" | "stage" | "step" | "handedBy">> = {},
 ): PublishedPlacement => ({
   key,
   label: key,
@@ -264,6 +276,9 @@ const placement = (
   state: at.state ?? "waiting",
   gates: [],
   column: at.column ?? "queue",
+  stage: at.stage ?? "author",
+  handedBy: at.handedBy ?? null,
+  step: at.step ?? null,
   url: null,
   pr: null,
   terminal: null,

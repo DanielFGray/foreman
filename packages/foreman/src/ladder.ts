@@ -157,6 +157,7 @@ export type Choice =
   | { readonly _tag: "Dispatch"; readonly rung: Rung }
   | {
       readonly _tag: "Waiting";
+      /** The rungs on a spent account that the task would take once the account has room. */
       readonly walled: ReadonlyArray<string>;
       /** The rungs the task would take, held back because their account is on break (`paced`). Empty when none is. */
       readonly onBreak: ReadonlyArray<string>;
@@ -226,8 +227,15 @@ export const authorFor = (
   );
   const peers = affordable.filter((candidate) => candidate.level === affordable[0]?.level);
   const onPace = peers.filter((candidate) => !paced.has(candidate.name));
-  if (peers.length > 0 && onPace.length === 0) {
-    return { _tag: "Waiting", walled: [], onBreak: peers.map((candidate) => candidate.name) };
+  if (peers[0] !== undefined && onPace.length === 0) {
+    const level = peers[0].level;
+    return {
+      _tag: "Waiting",
+      walled: candidates
+        .filter((candidate) => walled.has(candidate.name) && candidate.level <= level)
+        .map((candidate) => candidate.name),
+      onBreak: peers.map((candidate) => candidate.name),
+    };
   }
   const undrawn = (candidate: Rung) => !drawn.has(accountOf(candidate));
   const rung =
