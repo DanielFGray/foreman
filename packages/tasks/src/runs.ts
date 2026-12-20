@@ -708,15 +708,14 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      *
      * A caller that names the run it was launched for (`run`) writes only
      * while that run is open, or closed on an ending its agent named
-     * (`isNamed`), still the role's latest row, and with no agent run after
-     * it closed on a named ending: a run that closed with a process ending,
-     * that a newer row of its role replaced, or that a later agent run's
-     * ending followed, was taken from its agent. The totals land on the run
-     * that carries the named run's lap: the named run itself, or for a
-     * correction round the lap run before it. The check is part of the same
-     * statement, so a replacement between a read and this write never
-     * receives it. Foreman's `standingOf` (`run-fence.ts`) states the same
-     * rule. A write the fence refuses answers `"stale"` and changes nothing.
+     * (`isNamed`) and still the role's latest row: a run that closed with a
+     * process ending, or that a newer row of its role replaced, was taken
+     * from its agent. The totals land on the run that carries the named run's
+     * lap: the named run itself, or for a correction round the lap run before
+     * it. The check is part of the same statement, so a replacement between a
+     * read and this write never receives it. Foreman's `standingOf`
+     * (`run-fence.ts`) states the same rule. A write the fence refuses answers
+     * `"stale"` and changes nothing.
      */
     const recordUsage = (task: string, role: Role, usage: Usage, run?: number) =>
       Effect.gen(function* () {
@@ -731,11 +730,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
             AND (${named} IS NULL OR EXISTS (SELECT 1 FROM runs AS named
               WHERE named.id = ${named} AND named.task = ${task} AND ${ofRole(role)}
                 AND (named.closed_at IS NULL
-                  OR (NOT ${sql.in("named.ending", PROCESS_ENDINGS)} AND named.id = (${latest})
-                    AND NOT EXISTS (SELECT 1 FROM runs AS later WHERE later.task = ${task}
-                      AND later.id > named.id AND later.work <> 'check'
-                      AND later.closed_at IS NOT NULL AND later.ending IS NOT NULL
-                      AND NOT ${sql.in("later.ending", PROCESS_ENDINGS)})))))
+                  OR (NOT ${sql.in("named.ending", PROCESS_ENDINGS)} AND named.id = (${latest})))))
           RETURNING id`;
         if (changed.length > 0) return "written" as const;
         if (run !== undefined) return "stale" as const;

@@ -413,36 +413,60 @@ layer(freshRuns(), { buildPerTest: true })("a write that names its run", (it) =>
       }),
   );
 
-  // A handed-off author keeps its pane for correction rounds, and a harness
-  // reports its totals after the last turn: a run closed on an exit still
+  // A harness reports its totals after the agent's last turn, which may be
+  // after settle closed the run: a run closed on an ending its agent named
   // takes its usage until a newer run of its role opens.
-  it.effect("lands on a run closed on an exit until an agent run after it names an exit", () =>
+  it.effect("lands on a run its agent ended until a newer run of its role opens", () =>
     Effect.gen(function* () {
       const later = { ...usage, input: 90 };
-      const [handedOff, reviewed, replaced, rows] = yield* Effect.gen(function* () {
+      const [handedOff, blocked, reviewed, replaced, rows] = yield* Effect.gen(function* () {
         const runs = yield* Runs;
         const author = yield* runs.openRun(run({ work: "build" }));
         yield* runs.closeRun(author, { ending: "done" });
-        // A reviewer foreman replaced decided nothing, so it takes nothing.
-        const lost = yield* runs.openRun(run({ work: "review" }));
-        yield* runs.closeRun(lost, { ending: "vanished" });
         const review = yield* runs.openRun(run({ work: "review" }));
         const handedOff = yield* runs.recordUsage("ts-1", "author", usage, author);
-        // The review returned: the author's correction rounds are over, before
-        // any new author run opens.
-        yield* runs.closeRun(review, { ending: "returned" });
-        const reviewed = yield* runs.recordUsage("ts-1", "author", later, author);
+        yield* runs.closeRun(review, { ending: "blocked-decision" });
+        const blocked = yield* runs.recordUsage("ts-1", "review", usage, review);
+        const reviewed = yield* runs.recordUsage("ts-1", "author", usage, author);
         yield* runs.openRun(run({ work: "build" }));
         const replaced = yield* runs.recordUsage("ts-1", "author", later, author);
-        return [handedOff, reviewed, replaced, yield* runs.recordsOf(["ts-1"])] as const;
+        return [handedOff, blocked, reviewed, replaced, yield* runs.recordsOf(["ts-1"])] as const;
       });
-      expect([handedOff, reviewed, replaced]).toEqual(["written", "stale", "stale"]);
-      expect(rows.map((r) => r.tokens)).toEqual([
-        Option.some(15),
-        Option.none(),
-        Option.none(),
-        Option.none(),
+      expect([handedOff, blocked, reviewed, replaced]).toEqual([
+        "written",
+        "written",
+        "written",
+        "stale",
       ]);
+      expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.some(15), Option.none()]);
+    }),
+  );
+
+  // A correction round resumes the lap's session, and the harness reports
+  // that session's totals: the round's report lands on the lap's first run,
+  // while the round holds its own run. The lap run the round replaced, and a
+  // round foreman took, write nothing.
+  it.effect("a correction round's report lands on the run that carries its lap", () =>
+    Effect.gen(function* () {
+      const [replaced, round, taken, rows] = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const lap = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.closeRun(lap, { ending: "done" });
+        yield* runs.openRun(run({ work: "review" }));
+        const correction = yield* runs.openRun(run({ work: "correction" }));
+        const replaced = yield* runs.recordUsage("ts-1", "author", usage, lap);
+        const round = yield* runs.recordUsage("ts-1", "author", usage, correction);
+        yield* runs.closeRun(correction, { ending: "vanished" });
+        const taken = yield* runs.recordUsage(
+          "ts-1",
+          "author",
+          { ...usage, input: 90 },
+          correction,
+        );
+        return [replaced, round, taken, yield* runs.recordsOf(["ts-1"])] as const;
+      });
+      expect([replaced, round, taken]).toEqual(["stale", "written", "stale"]);
+      expect(rows.map((r) => r.tokens)).toEqual([Option.some(15), Option.none(), Option.none()]);
     }),
   );
 

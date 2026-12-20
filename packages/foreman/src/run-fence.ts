@@ -1,5 +1,5 @@
 import { Option } from "effect";
-import { isExit } from "tasks/endings";
+import { isNamed } from "tasks/endings";
 import type { Run } from "tasks";
 
 /**
@@ -9,11 +9,11 @@ import type { Run } from "tasks";
 export const RUN_ENV = "FOREMAN_RUN";
 
 /**
- * A write an agent asks foreman for. `exit` and `wall` act on the run's
- * outcome, so only an open run makes them. `log` and `usage` describe the
- * agent's own work, which goes on after its run closed on an exit: foreman
- * keeps a handed-off author's pane for correction rounds, and a harness
- * reports its totals after the agent's last turn.
+ * A write an agent asks foreman for. `exit`, `wall` and `log` come from an
+ * agent at work, and foreman ends an agent's terminal when its run closes, so
+ * only an open run makes them. `usage` is the one write that follows a run's
+ * close by design: a harness reports its totals after the agent's last turn,
+ * and settle may close the run first.
  */
 export type Write = "exit" | "wall" | "usage" | "log";
 
@@ -21,16 +21,13 @@ export type Write = "exit" | "wall" | "usage" | "log";
  * Where a run stands for the agent it was launched for.
  *
  * - `open`: the run is open, and the agent holds it.
- * - `finished`: the run closed on an exit (`isExit`), the agent's own end of
- *   its work, and the step that exit led to is still under way: no newer row
- *   of its role has been written, and no newer agent run of the task has
- *   closed on an exit of its own. A handed-off author is here until a review
- *   names its exit, across a reviewer foreman had to replace.
+ * - `finished`: the run closed on an ending its agent named (`isNamed`: an
+ *   exit or a blocked ending), and no newer row of its role has been written.
+ *   Its harness may still report the totals of the work it ended.
  * - `taken`: foreman took the run from its agent: it closed with a process
  *   ending (requeued `released`, `vanished`, `stopped`, `walled`, `canceled`),
- *   a newer run of its role replaced it, an agent run after it has closed on
- *   an exit, or the task has no such run. A resumed holder or an agent behind
- *   a link that came back is here.
+ *   a newer run of its role replaced it, or the task has no such run. A
+ *   resumed holder or an agent behind a link that came back is here.
  */
 export type Standing =
   | { readonly _tag: "open" }
@@ -52,23 +49,10 @@ export const standingOf = (runs: ReadonlyArray<Run>, id: number): Standing => {
   if (run.open) return { _tag: "open" };
   const newer = runs.findLast((other) => other.role === run.role && other.id > id);
   if (newer !== undefined) return { _tag: "taken", why: `${run.role} run ${newer.id} replaced it` };
-  // The step a finished run handed to is over once an agent run after it has
-  // closed on an exit: a review that returned or approved ends its author's
-  // correction rounds. A reviewer that vanished or hit a wall decided nothing,
-  // and its replacement may still send the author a round. A check run is no
-  // agent's.
-  const after = runs.find(
-    (other) =>
-      other.id > id && other.role !== "check" && !other.open && Option.exists(other.ending, isExit),
-  );
-  if (after !== undefined) {
-    const ending = Option.getOrThrow(after.ending);
-    return { _tag: "taken", why: `${after.role} run ${after.id} after it ended ${ending}` };
-  }
   return Option.match(run.ending, {
     onNone: () => ({ _tag: "taken", why: "it closed with no ending" }) as const,
     onSome: (ending) =>
-      isExit(ending)
+      isNamed(ending)
         ? ({ _tag: "finished" } as const)
         : { _tag: "taken", why: `it ended ${ending}` },
   });
@@ -79,8 +63,7 @@ export const standingOf = (runs: ReadonlyArray<Run>, id: number): Standing => {
  * accept-or-drop table is tested in one place (`run-fence.test.ts`).
  */
 export const accepts = (standing: Standing, write: Write): boolean =>
-  standing._tag === "open" ||
-  (standing._tag === "finished" && (write === "log" || write === "usage"));
+  standing._tag === "open" || (standing._tag === "finished" && write === "usage");
 
 /**
  * The reason a write from run `caller` was refused, or undefined when the run

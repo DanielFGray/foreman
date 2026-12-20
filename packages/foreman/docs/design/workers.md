@@ -188,20 +188,20 @@ for it. The id reaches the agent twice: as the terminal's `fm.run` label, and
 as `FOREMAN_RUN` in its environment, which `foreman exit`, `foreman wall`,
 `foreman usage` and `foreman log` read.
 
-"Closed" alone cannot decide whether a write lands, because foreman closes some
-runs while their agent keeps working on purpose: a handed-off author's run
-closes `done` while its pane stays for correction rounds (`foreman correct`
-counts each round on that run), and a harness reports its totals after the
-agent's last turn. What decides is whether foreman took the run from its
-agent. `standingOf` in `src/run-fence.ts` reads it from the task's runs:
+Foreman ends an agent's terminal when its run closes, and a correction round
+is a run of its own in a new terminal. So an agent at work always holds an open
+run, and a write from a closed run comes from an agent foreman no longer runs:
+a holder that resumed, or one behind a link that came back. One write follows a
+run's close by design: a harness reports its totals after the agent's last
+turn, and settle may close the run first. `standingOf` in `src/run-fence.ts`
+reads where a run stands from the task's runs:
 
-| The named run                                                       | Standing | exit, wall | log, usage |
-| ------------------------------------------------------------------- | -------- | ---------- | ---------- |
-| open                                                                | open     | land       | land       |
-| closed on an exit (`isExit`), and the step it led to is under way   | finished | refused    | land       |
-| closed with a process ending (`released`, `vanished`, `stopped`, …) | taken    | refused    | refused    |
-| closed, with a newer row of its role, however it ended              | taken    | refused    | refused    |
-| closed, and an agent run after it has closed on an exit             | taken    | refused    | refused    |
+| The named run                                                           | Standing | exit, wall, log | usage   |
+| ----------------------------------------------------------------------- | -------- | --------------- | ------- |
+| open                                                                    | open     | land            | lands   |
+| closed on an ending its agent named (`isNamed`), the newest of its role | finished | refused         | lands   |
+| closed with a process ending (`released`, `vanished`, `stopped`, …)     | taken    | refused         | refused |
+| closed, with a newer row of its role, however it ended                  | taken    | refused         | refused |
 
 So a requeued, vanished or replaced agent changes nothing, with or without a
 successor run, and a repeated exit after its run closed is a no-op. An open
@@ -209,20 +209,16 @@ run always stands open: foreman closes a run before it opens the one that
 replaces it, so a newer row beside an open run is one foreman did not open (a
 hand-recorded run), and it does not take the open run.
 
-A finished run keeps its log and usage only for the step its exit led to. A
-handed-off author's run stands finished until a review names its exit, which
-is when correction rounds happen. Once a review returns or approves, the
-author's run is taken: a pane that a stop could not reach writes nothing in
-the gap before the next author run opens. A reviewer that foreman replaced
-(`vanished`, `walled`, `stopped`, `released`) decided nothing, so the author
-still stands finished for the reviewer that follows. A check run between the
-two is no agent's and takes nothing. A returned review's run stands finished
-while the next author run is open, so its harness's last totals land.
+A finished run keeps only its usage, until a newer run of its role opens. An
+ending the agent named is an exit or a blocked ending; both end the agent's
+own work, so its harness's last totals belong to the run.
 
-A task released while it waited for a review leaves its author's run
-`done` with no exit after it, so an author pane a stop could not reach can
-log and report usage on its own run until the next author run opens. It can
-never exit or wall, and nothing it writes reaches another run.
+A correction round holds its own run and is launched for it, beside the open
+review that sent it. The round is a newer author run, so the lap's first run
+is taken from then on. The round resumes the lap's session, and the harness
+reports that session's totals, so the round's usage is fenced on the round's
+run and lands on the run that carries the lap (`carrying` in
+`packages/tasks/src/runs.ts`).
 
 Each write is checked where it is written, so a run that was replaced after
 the command read the task never receives it:
