@@ -129,6 +129,8 @@ export const PowerMachine = S.Struct({
   load: S.NullOr(S.Struct({ one: S.Finite, five: S.Finite, fifteen: S.Finite })),
   /** Percent of all cores busy since the last reading; null on the first. */
   cpu: S.NullOr(S.Finite),
+  /** The `cpu` of recent readings, oldest first; empty until one reading measures CPU. */
+  cpuHistory: S.Array(S.Finite),
 });
 export type PowerMachine = typeof PowerMachine.Type;
 

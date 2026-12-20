@@ -166,6 +166,7 @@ describe("Machine.power", () => {
         psi: { some: 3, full: 1 },
         load: { one: 1, five: 2, fifteen: 3 },
         cpu: null,
+        cpuHistory: [],
       });
       // 101 has no smaps_rollup, so its 25 resident pages stand in for PSS.
       expect(view.terminals.map((t) => [t.address, t.pss, t.processes, t.cpu])).toEqual([
@@ -212,6 +213,26 @@ describe("Machine.power", () => {
       const cpu = Option.getOrThrow(both[1]).terminals[0]?.cpu;
       expect(cpu).toBeGreaterThan(0);
       expect(Option.getOrThrow(both[1]).machine.cpu).toBeCloseTo(50);
+    }),
+  );
+
+  it.live("the machine keeps a CPU history: one point per reading that measures CPU", () =>
+    Effect.gen(function* () {
+      const proc = world();
+      proc.files.set("/proc/stat", "cpu  100 0 100 700 100 0 0 0\nbtime 1000\n");
+      const m = yield* machineOver(proc, quiet);
+      const first = Option.getOrThrow(yield* m.power([], places));
+      const read = Date.now();
+      yield* until(() => Date.now() > read, "the clock to move");
+      proc.files.set("/proc/stat", "cpu  250 0 150 850 150 0 0 0\nbtime 1000\n");
+      const second = Option.getOrThrow(yield* m.power([], places));
+      const read2 = Date.now();
+      yield* until(() => Date.now() > read2, "the clock to move");
+      proc.files.set("/proc/stat", "cpu  450 0 150 950 150 0 0 0\nbtime 1000\n");
+      const third = Option.getOrThrow(yield* m.power([], places));
+      expect(first.machine.cpuHistory).toEqual([]);
+      expect(second.machine.cpuHistory).toEqual([second.machine.cpu]);
+      expect(third.machine.cpuHistory).toEqual([second.machine.cpu, third.machine.cpu]);
     }),
   );
 

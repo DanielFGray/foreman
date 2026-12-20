@@ -38,6 +38,22 @@ describe("programs", () => {
 });
 
 describe("placement", () => {
+  test("a terminal in the project's folder lends its tab whatever its where label says", async () => {
+    const calls: Array<string> = [];
+    const run = async (argv: ReadonlyArray<string>) => {
+      calls.push(argv.join(" "));
+      if (argv[1] === "ls")
+        return JSON.stringify({
+          terminals: [{ address: "t5", cwd: "/work/p", where: "zdharma-continuum / 1" }],
+        });
+      if (argv[1] === "get")
+        return JSON.stringify({ labels: { "herdr.space": "spP", "herdr.tab": "tbP" } });
+      return JSON.stringify({ address: "t9" });
+    };
+    expect(await placementOf("/work/p", run)).toEqual({ space: "spP", tab: "tbP" });
+    expect(calls).toEqual(["hc ls --json", "hc get t5 --json"]);
+  });
+
   test("a project's terminal lends its space and tab; with none, a space and a tab are new", () => {
     expect(labelsOf({ space: "spA", tab: "tbA" })).toEqual(["herdr.space=spA", "herdr.tab=tbA"]);
     expect(labelsOf({ space: "spA", tab: undefined })).toEqual(["herdr.space=spA"]);
@@ -71,8 +87,8 @@ describe("placement", () => {
       if (argv[1] === "ls")
         return JSON.stringify({
           terminals: [
-            { address: "t1", cwd: "/work/other", where: "other / 1" },
-            { address: "m/t2", cwd: "/work/p", where: "p / 1" },
+            { address: "t1", cwd: "/work/other" },
+            { address: "m/t2", cwd: "/work/p" },
             { address: "t3", cwd: "/work/p-extra" },
             { address: "t4", cwd: "/work/p/sub" },
           ],
@@ -81,9 +97,7 @@ describe("placement", () => {
         return JSON.stringify({ labels: { "herdr.space": "spP", "herdr.tab": "tbP" } });
       return JSON.stringify({ address: "t9" });
     };
-    expect(await openTerminal({ project: "p", directory: "/work/p", program: SHELL }, run)).toBe(
-      "t9",
-    );
+    expect(await openTerminal({ directory: "/work/p", program: SHELL }, run)).toBe("t9");
     expect(calls).toEqual([
       "hc ls --json",
       "hc get t4 --json",
@@ -116,7 +130,6 @@ describe.skipIf(!hcAvailable)("against hc", () => {
     () =>
       Effect.gen(function* () {
         const directory = folder();
-        const project = `opentest-${process.pid}`;
         const first = JSON.parse(
           yield* Effect.promise(() =>
             exec([
@@ -131,22 +144,25 @@ describe.skipIf(!hcAvailable)("against hc", () => {
               "herdr.space=spOPENTEST",
               "--label",
               "herdr.tab=tbOPENTEST",
-              "--label",
-              `where=${project} / 1`,
             ]),
           ),
         ).address as string;
         started.push(first);
-        // `hc run --bg` answers with the address; the listing may not show the
-        // terminal, or its labels, until hc has registered it.
+        // hc answers `hc run --bg` before it has listed the terminal, so wait for its labels.
         yield* waitFor(
-          Effect.promise(async () => (await placementOf(project, directory)) !== undefined),
+          Effect.promise(async () => (await placementOf(directory)) !== undefined),
           "hc to list the project's terminal",
         );
-
-        const address = yield* Effect.promise(() =>
-          openTerminal({ project, directory, program: SHELL }),
+        // Ownership is by folder, so placement must still find this terminal when its `where` names another project.
+        yield* Effect.promise(() => exec(["hc", "label", first, "where=some-other-folder / 1"]));
+        yield* waitFor(
+          Effect.promise(
+            async () => (await labelsOfTerminal(first)).where === "some-other-folder / 1",
+          ),
+          "hc to show the other where label",
         );
+
+        const address = yield* Effect.promise(() => openTerminal({ directory, program: SHELL }));
         started.push(address);
         const labels = yield* Effect.promise(() => labelsOfTerminal(address));
         expect(labels["herdr.space"]).toBe("spOPENTEST");
@@ -157,7 +173,6 @@ describe.skipIf(!hcAvailable)("against hc", () => {
 
   test("a project with no terminal gets a space and a tab of its own", async () => {
     const address = await openTerminal({
-      project: `opentest-none-${process.pid}`,
       directory: folder(),
       program: SHELL,
     });

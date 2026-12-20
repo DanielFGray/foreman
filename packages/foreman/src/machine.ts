@@ -23,6 +23,7 @@ import {
   parseStat,
   programName,
   parseStatmRss,
+  pushCpu,
   pushSample,
   rollUp,
   type CpuMark,
@@ -44,9 +45,9 @@ import type { Power } from "./power-view.ts";
  * them.
  *
  * Everything this service remembers is a measurement cache, not state: the
- * previous CPU sample, the graph's history, the processes it saw (to name a
- * killed one) and the last kernel-log read. A restart starts them empty and
- * nothing depends on them.
+ * previous CPU sample, the graph's history, the machine's CPU points, the
+ * processes it saw (to name a killed one) and the last kernel-log read. A
+ * restart starts them empty and nothing depends on them.
  */
 export class Machine extends Context.Service<Machine>()("Machine", {
   make: Effect.gen(function* () {
@@ -61,6 +62,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
     const history = yield* Ref.make<ReadonlyArray<HistoryLevel>>(
       emptyHistory(HISTORY_STEPS, HISTORY_POINTS),
     );
+    const cpuHistory = yield* Ref.make<ReadonlyArray<number>>([]);
     const seen = yield* Ref.make<ReadonlyMap<number, Seen & { readonly at: number }>>(new Map());
     const journal = yield* Ref.make<{
       readonly at: number;
@@ -265,6 +267,8 @@ export class Machine extends Context.Service<Machine>()("Machine", {
           hz: CLOCK_TICKS_PER_SECOND,
         });
 
+        yield* Ref.update(cpuHistory, (points) => pushCpu(points, machineBusy));
+
         yield* Ref.update(history, (levels) =>
           pushSample(levels, {
             at: now,
@@ -309,6 +313,7 @@ export class Machine extends Context.Service<Machine>()("Machine", {
             psi: Option.getOrNull(pressure),
             load: Option.getOrNull(loadavg),
             cpu: machineBusy,
+            cpuHistory: yield* Ref.get(cpuHistory),
           },
           ...rolled,
           history: historyView(yield* Ref.get(history)),

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import {
+  CPU_POINTS,
   attributeOom,
   programName,
   attributePath,
@@ -18,6 +19,7 @@ import {
   parseSmapsPss,
   parseStat,
   parseStatmRss,
+  pushCpu,
   pushSample,
   rollUp,
   type ProcRow,
@@ -367,6 +369,22 @@ describe("history", () => {
     let history = emptyHistory([1000], 3);
     for (let at = 0; at < 6000; at += 1000) history = pushSample(history, sample(at, at));
     expect(history[0]?.points.map((p) => p.used)).toEqual([3000, 4000, 5000]);
+  });
+});
+
+describe("cpuHistory", () => {
+  test("a reading with CPU adds one point; a reading without it adds none", () => {
+    expect(pushCpu([], null)).toEqual([]);
+    expect(pushCpu([10], 40)).toEqual([10, 40]);
+    expect(pushCpu([10], null)).toEqual([10]);
+  });
+
+  test("the history keeps only its newest CPU_POINTS points", () => {
+    const full = Array.from({ length: CPU_POINTS }, (_, i) => i);
+    const next = pushCpu(full, 99);
+    expect(next).toHaveLength(CPU_POINTS);
+    expect(next.at(-1)).toBe(99);
+    expect(next[0]).toBe(1);
   });
 });
 
