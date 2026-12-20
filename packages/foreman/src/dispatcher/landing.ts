@@ -782,14 +782,13 @@ export const makeLanding = Effect.gen(function* () {
       });
       const result = yield* proofOf(task, project, approved, start);
       // The project's proving fiber is still at work, on this task or another.
-      // The tick moves on and reads the verdict when it arrives.
+      // The tick moves on and reads the verdict when it arrives. A healthy
+      // proof is a step under way, so it writes no hold: a hold reads as
+      // "held until someone acts" to the idle check and the step view. A
+      // target known red is held, and the attempt's start cleared that row,
+      // so it states the hold again.
       if (result === undefined) {
-        yield* holdLanding(
-          task,
-          knownRed === undefined
-            ? `${project.name}'s landing proof is in progress`
-            : redHold(project.name, knownRed),
-        );
+        if (knownRed !== undefined) yield* holdLanding(task, redHold(project.name, knownRed));
         return;
       }
       // The hold was stated when the target was found red; restating it each

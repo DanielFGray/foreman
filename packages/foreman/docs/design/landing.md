@@ -70,9 +70,12 @@ the fix task is unfinished, ordinary landings hold without another proof.
 Moving the target or closing the fix task clears the hold. The next proof
 can establish whether the target is still red.
 
-A landing waiting for the project's proof keeps a reason on its row on every
-tick: the proof in progress, or the known red target. `land` clears the row's
-hold at its start, so every exit that ends the attempt must write one again.
+A landing whose proof is under way on a target known red keeps the red-target
+hold on its row, because `land` clears the row's hold at its start and the
+tick that reads the verdict is not the tick that restates it. A landing whose
+proof is under way on a healthy target writes no hold: a hold means the
+landing waits for someone to act, and a running proof is a step, so it must
+not count as held or idle.
 
 When the target passes alone, the failure belongs to the batch, and foreman
 charges it as landing the branches one at a time would. It halves the batch to

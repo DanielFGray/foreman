@@ -3613,6 +3613,35 @@ describe("a project's proving fiber", () => {
   /** Lets the fiber that holds the gate run until it suspends again. */
   const settleFibers = quiet();
 
+  it.live("a landing whose proof is running on a healthy target is neither held nor idle", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 1, fallback: 0 });
+      const world = worldWith(["ts-proving", "c1"]);
+      world.proofGate = yield* Deferred.make<void>();
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          const reading = yield* SubscriptionRef.get(dispatcher.state);
+          expect(reading.landingHolds.has("ts-proving")).toBe(false);
+          expect(reading.steps.get("ts-proving")?._tag).toBe("Moves");
+          expect(reading.idle).toBeUndefined();
+          yield* Deferred.succeed(world.proofGate!, undefined);
+        }),
+      ).pipe(
+        Effect.provide(
+          layerFor(
+            world,
+            Layer.merge(
+              Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+              registryOf([testRung("cheap")], [testReviewer("cheap")]),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.live("a tick starts other work while a proof for the same project is running", () =>
     Effect.gen(function* () {
       usePolicy({ slots: 2, fallback: 100 });
