@@ -70,7 +70,7 @@ describe("the plan", () => {
   });
 
   test("a paused policy starts nothing, with every slot free", () => {
-    const policy = policyWith({ paused: true });
+    const policy = policyWith({ mode: "paused" });
     const dispatches = dispatchesFor(
       dispatchState(policy, {
         queue: [ready("ts-a")],
@@ -79,6 +79,19 @@ describe("the plan", () => {
     );
 
     expect(dispatches).toEqual([]);
+  });
+
+  test("a draining policy starts nothing new, and continues the review", () => {
+    const policy = policyWith({ mode: "draining" });
+    const dispatches = dispatchesFor(
+      dispatchState(policy, {
+        queue: [ready("ts-a")],
+        fallback: [ready("ts-f")],
+        review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
+      }),
+    );
+
+    expect(planned(dispatches)).toEqual(["review:ts-r"]);
   });
 
   test("a paused project starts nothing in it", () => {

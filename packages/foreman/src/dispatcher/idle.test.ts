@@ -9,7 +9,7 @@ const quiet: IdleInput = {
   outOfQuota: new Set(),
   noSpare: false,
   freesAt: () => undefined,
-  paused: false,
+  stopped: false,
 };
 
 describe("when the fleet is idle", () => {
@@ -72,8 +72,8 @@ describe("when the fleet is not idle", () => {
     expect(idleOf({ ...quiet, startable: 1 })).toBeUndefined();
   });
 
-  test("a paused fleet is not idle: it stops on purpose", () => {
-    expect(idleOf({ ...quiet, offered: [], paused: true })).toBeUndefined();
+  test("a paused or draining fleet is not idle: it stops on purpose", () => {
+    expect(idleOf({ ...quiet, offered: [], stopped: true })).toBeUndefined();
   });
 });
 

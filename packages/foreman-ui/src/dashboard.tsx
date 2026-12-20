@@ -101,6 +101,7 @@ const FleetHeader = ({
 }) => {
   const pause = useAtomSet(UiRpc.mutation("PolicyPause"), { mode: "promiseExit" });
   const resume = useAtomSet(UiRpc.mutation("PolicyResume"), { mode: "promiseExit" });
+  const drain = useAtomSet(UiRpc.mutation("PolicyDrain"), { mode: "promiseExit" });
   const setSlots = useAtomSet(UiRpc.mutation("PolicySlots"), { mode: "promiseExit" });
   const [sent, setSent] = useState<{ readonly policy: Policy; readonly at: string | null }>();
   const [problem, setProblem] = useState<string | null>(null);
@@ -124,19 +125,33 @@ const FleetHeader = ({
           {bytesLabel(memory.free)} free · agents {bytesLabel(memory.agents)}
         </span>
       )}
-      <button
-        type="button"
-        data-testid={policy.paused ? "fleet-resume" : "fleet-pause"}
-        onClick={() =>
-          void send(
-            policy.paused
-              ? resume({ payload: { project: Option.none() } })
-              : pause({ payload: { project: Option.none() } }),
-          )
-        }
-      >
-        {policy.paused ? "Resume" : "Pause"}
-      </button>
+      {policy.mode === "running" ? (
+        <button
+          type="button"
+          data-testid="fleet-drain"
+          onClick={() => void send(drain({ payload: {} }))}
+        >
+          Drain
+        </button>
+      ) : null}
+      {policy.mode === "paused" ? null : (
+        <button
+          type="button"
+          data-testid="fleet-pause"
+          onClick={() => void send(pause({ payload: { project: Option.none() } }))}
+        >
+          Pause
+        </button>
+      )}
+      {policy.mode === "running" ? null : (
+        <button
+          type="button"
+          data-testid="fleet-resume"
+          onClick={() => void send(resume({ payload: { project: Option.none() } }))}
+        >
+          Resume
+        </button>
+      )}
       <AgentLimit
         slots={policy.slots}
         onSend={(count) => void send(setSlots({ payload: { count } }))}

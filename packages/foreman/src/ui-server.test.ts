@@ -307,7 +307,7 @@ describe("sharedFactory", () => {
         Effect.scoped,
       );
       expect(computes).toBe(1);
-      expect(both[0]?.paused).toBe(both[1]?.paused);
+      expect(both[0]?.mode).toBe(both[1]?.mode);
 
       // A different reading computes, and the memo holds only the latest one, so
       // the first reading computes again.
@@ -366,7 +366,7 @@ describe("sharedFactory", () => {
         return yield* Effect.all([Fiber.join(second), Fiber.join(third)], { concurrency: 2 });
       }).pipe(Effect.scoped);
       expect(computes).toBe(1);
-      expect(both[0]?.paused).toBe(both[1]?.paused);
+      expect(both[0]?.mode).toBe(both[1]?.mode);
     }),
   );
 });
@@ -634,16 +634,18 @@ layer(uiStore, { excludeTestServices: true })((it) => {
         const policyFile = join(folder, "policy.json");
         const stored = () =>
           JSON.parse(readFileSync(policyFile, "utf8")) as {
-            paused?: boolean;
+            mode?: string;
             slots?: number;
             projects?: Record<string, { paused?: boolean }>;
           };
         yield* Effect.gen(function* () {
           const client = yield* RpcTest.makeClient(UiContract);
-          expect((yield* client.PolicyPause({ project: Option.none() })).paused).toBe(true);
-          expect(stored().paused).toBe(true);
+          expect((yield* client.PolicyPause({ project: Option.none() })).mode).toBe("paused");
+          expect(stored().mode).toBe("paused");
+          yield* client.PolicyDrain({});
+          expect(stored().mode).toBe("draining");
           yield* client.PolicyResume({ project: Option.none() });
-          expect(stored().paused).toBe(false);
+          expect(stored().mode).toBe("running");
           yield* client.PolicyPause({ project: Option.some("graphp") });
           expect(stored().projects?.["graphp"]?.paused).toBe(true);
           yield* client.PolicyResume({ project: Option.some("graphp") });

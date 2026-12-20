@@ -32,7 +32,7 @@ layer(commandLayer, { excludeTestServices: true })("foreman policy --project", (
   it.effect("pause and resume --project touch only that project", () =>
     Effect.gen(function* () {
       yield* run("pause", "--project", "amux");
-      expect(written().paused).toBe(false);
+      expect(written().mode).toBe("running");
       expect(written().projects).toEqual({ amux: { paused: true } });
       yield* run("resume", "--project", "amux");
       expect(written().projects).toEqual({});
@@ -42,9 +42,18 @@ layer(commandLayer, { excludeTestServices: true })("foreman policy --project", (
   it.effect("pause without --project is the global pause", () =>
     Effect.gen(function* () {
       yield* run("pause");
-      expect(written().paused).toBe(true);
+      expect(written().mode).toBe("paused");
       yield* run("resume");
-      expect(written().paused).toBe(false);
+      expect(written().mode).toBe("running");
+    }),
+  );
+
+  it.effect("drain stops new starts, and resume returns the fleet to running", () =>
+    Effect.gen(function* () {
+      yield* run("drain");
+      expect(written().mode).toBe("draining");
+      yield* run("resume");
+      expect(written().mode).toBe("running");
     }),
   );
 

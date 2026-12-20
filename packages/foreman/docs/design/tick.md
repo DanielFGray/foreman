@@ -2,12 +2,13 @@
 
 What a tick does, in what order, and what wakes it.
 
-`modeOf` in `src/policy.ts` reads two states out of the policy file (`docs/design/state.md`).
-`paused` is the operator's stop; `running` is every other policy. Only a
-running tick acts: a paused tick reads the world and publishes the reading,
-and writes nothing to the task store, git, hc or the policy file — settle,
-tidy, reclaim and recover wait too. Stopping the fleet must hold the world still
-while the operator looks at it.
+`modeOf` in `src/policy.ts` reads the fleet's mode out of the policy file
+(`docs/design/state.md`, `docs/design/policy-scopes.md`). A `paused` tick reads
+the world and publishes the reading, and writes nothing to the task store, git,
+hc or the policy file — settle, tidy, reclaim and recover wait too. Stopping the
+fleet must hold the world still while the operator looks at it. A `draining`
+tick runs every pass as `running` does, but fill offers only continuing work
+(`planFrom` in `src/dispatcher/plan.ts`).
 
 `dispatchFrom` plans each tick's dispatches, landing results, checks and parks
 together, from where each task stands in its project's pipeline. Steps run

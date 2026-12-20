@@ -1,18 +1,27 @@
 import { Match } from "effect";
+import { modeOf } from "../policy.ts";
 import type { Item } from "../records.ts";
 import type { DispatchState } from "./model.ts";
 
-/** Why the policy does not let a task take a step on its own. */
-export type Hold = { readonly _tag: "Paused"; readonly scope: "fleet" | "project" };
+/**
+ * Why the policy does not let a task take a step on its own. A draining fleet
+ * holds only new starts, so it holds a queued task and nothing under way.
+ */
+export type Hold =
+  | { readonly _tag: "Paused"; readonly scope: "fleet" | "project" }
+  | { readonly _tag: "Draining" };
 
 /**
- * Whether the policy holds a task's next step: the fleet or its project is
- * paused. Gates and steps need no permission of their own. A front end asks
- * the same question before a hand dispatch, to tell the operator what the
- * override overrides.
+ * Whether the policy holds a task's next step: the fleet is paused or draining,
+ * or its project is paused. Gates and steps need no permission of their own.
+ * A front end asks the same question before a hand dispatch, to tell the
+ * operator what the override overrides. Asked of a queued task, which is a new
+ * start, so a draining fleet holds it.
  */
 export const holdOf = (current: Pick<DispatchState, "policy">, task: Item): Hold | undefined => {
-  if (current.policy.paused) return { _tag: "Paused", scope: "fleet" };
+  const mode = modeOf(current.policy);
+  if (mode === "paused") return { _tag: "Paused", scope: "fleet" };
+  if (mode === "draining") return { _tag: "Draining" };
   if (current.policy.projects[task.project]?.paused) return { _tag: "Paused", scope: "project" };
   return undefined;
 };
@@ -25,4 +34,5 @@ export const holdOf = (current: Pick<DispatchState, "policy">, task: Item): Hold
 export const holdNotice = (hold: Hold): string =>
   Match.valueTags(hold, {
     Paused: ({ scope }) => (scope === "fleet" ? "the fleet is paused" : "the project is paused"),
+    Draining: () => "the fleet is draining",
   });

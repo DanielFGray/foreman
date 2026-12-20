@@ -1503,14 +1503,21 @@ export default class Factory extends View {
           .child(this.groupButton(t, "idle", `${triage.idle.length} idle`, t.idle)),
       )
       .child(
-        chip(t, fixed(f.paused ? "resume" : "pause", 44), "pause", (cx) =>
-          this.run(
-            cx,
-            f.paused ? "PolicyResume" : "PolicyPause",
-            {},
-            f.paused ? "resumed" : "paused",
-          ),
-        ),
+        f.mode === "running"
+          ? chip(t, fixed("drain", 44), "drain", (cx) => this.run(cx, "PolicyDrain", {}, "draining"))
+          : div(),
+      )
+      .child(
+        f.mode === "paused"
+          ? div()
+          : chip(t, fixed("pause", 44), "pause", (cx) => this.run(cx, "PolicyPause", {}, "paused")),
+      )
+      .child(
+        f.mode === "running"
+          ? div()
+          : chip(t, fixed("resume", 44), "resume", (cx) =>
+              this.run(cx, "PolicyResume", {}, "resumed"),
+            ),
       )
       .child(chip(t, "say", "say", () => openSay(null, this.sayChoices())))
       .child(

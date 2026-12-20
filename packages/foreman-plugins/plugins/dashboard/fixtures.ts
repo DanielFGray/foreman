@@ -36,7 +36,7 @@ export const boxOf = (project: string, tokens: ReadonlyArray<FactoryToken>) => (
 export const reading = (boxes: ReadonlyArray<ReturnType<typeof boxOf>>): FactoryView => ({
   observedAt: null,
   dispatcher: null,
-  paused: false,
+  mode: "running",
   slots: 1,
   running: 0,
   availableMemory: null,

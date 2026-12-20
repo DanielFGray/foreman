@@ -256,6 +256,12 @@ export const PolicyResume = Rpc.make("PolicyResume", {
   error: S.Union([PolicyError]),
 });
 
+export const PolicyDrain = Rpc.make("PolicyDrain", {
+  payload: {},
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
 export const PolicySlots = Rpc.make("PolicySlots", {
   payload: { count: S.Int.check(S.isGreaterThan(0)) },
   success: Policy,
@@ -432,6 +438,7 @@ export const UiContract = RpcGroup.make(
   ModelsWrite,
   PolicyPause,
   PolicyResume,
+  PolicyDrain,
   PolicySlots,
   QueueAdd,
   QueueMove,

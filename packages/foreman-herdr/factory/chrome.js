@@ -140,6 +140,12 @@ export const fleetChip = (hud, connection) => {
         tone: "working",
         tip: "The fleet is running: foreman starts agents as slots come free.",
       };
+    case "draining":
+      return {
+        text: "draining",
+        tone: "idle",
+        tip: "The fleet is draining: foreman finishes the work under way and starts nothing new. Resume it on the floor.",
+      };
     case "paused":
       return {
         text: "paused",

@@ -16,6 +16,7 @@ import {
 import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { starvedBlocks } from "../starved.ts";
+import { modeOf } from "../policy.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
 import { idleOf, quotaFreesAt, startableIn } from "./idle.ts";
@@ -340,7 +341,7 @@ export const dispatchFrom = (
     unresolved: unansweredEntries(queueEntries, waitingWork, epicChains).length,
     noSpare,
     freesAt: () => quotaFreesAt(providers, seats, quotaHolds),
-    paused: policy.paused,
+    stopped: modeOf(policy) !== "running",
   });
 
   return {

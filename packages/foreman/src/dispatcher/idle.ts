@@ -38,20 +38,20 @@ export interface IdleInput {
   readonly noSpare: boolean;
   /** The earliest time an account that holds work back comes free, when one does. */
   readonly freesAt: () => Date | undefined;
-  /** A paused fleet starts nothing on purpose, so it is not idle. */
-  readonly paused: boolean;
+  /** A paused or draining fleet starts nothing on purpose, so it is not idle. */
+  readonly stopped: boolean;
 }
 
 /**
  * The idleness of one tick, or `undefined` when the fleet has work under way,
- * starts work, or is paused.
+ * starts work, or is paused or draining.
  *
  * An offered task held only by quota counts as `AllOnBreak`, and so does an
  * empty offer while no account has room. Any other offered task the plan does
  * not start counts as `NothingStartable`.
  */
 export const idleOf = (input: IdleInput): Idleness | undefined => {
-  if (input.paused || input.slotInUse || input.startable > 0) return undefined;
+  if (input.stopped || input.slotInUse || input.startable > 0) return undefined;
   if (input.offered.length === 0 && input.unresolved > 0) {
     return { _tag: "NothingStartable", queued: input.unresolved };
   }

@@ -263,8 +263,9 @@ The status page shows the whole fleet, in the order the operator acts on it
 
 - **Header.** The dispatcher's state and the reading's age: `stale` once the
   reading is two minutes old, `no reading yet` before the first one, `failed`
-  with the failure. Free memory and what the live agents hold. Pause or
-  Resume (`PolicyPause`, `PolicyResume`) and the agent limit
+  with the failure. Free memory and what the live agents hold. Drain
+  (`PolicyDrain`) while running, Pause (`PolicyPause`) unless paused, and Resume
+  (`PolicyResume`) unless running, and the agent limit
   (`PolicySlots`). A reply shows at once; the next reading replaces it. Policy
   steps run automatically. The fallback setting lives in the CLI and the
   policy file.
