@@ -84,8 +84,9 @@ operator's copy in `prompts/`, which the next dispatch reads.
 **Durable state beyond the policy, pipelines, drafts, commands and instructions
 files and foreman's own records is a wall.** Foreman's own records are what it writes about its
 runs, in its database beside the task store: the runs, the charges (a rung
-charged with failing a task) and the parks (a task waiting for the operator),
-keyed by task id, so a tracker carries only task state; and the heavy runs
+charged with failing a task), the parks (a task waiting for the operator)
+and the fleet events (the feed of what each step did, written with its row and
+never changed, `docs/design/events.md`), keyed by task id, so a tracker carries only task state; and the heavy runs
 (`docs/heavy.md`), keyed by command with an optional task, because a heavy
 command run by hand belongs to no task and its time and peak memory are what
 the queue's estimates read. The runs ledger's commits and model names: docs/design/run-ledger.md. Needing any other state

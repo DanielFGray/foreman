@@ -11,7 +11,7 @@ routes each call to the adapter of the project's tracker, chosen with
 `tasks` package, `githubTracker` (`src/github-tracker.ts`), over `gh`, and
 `linearTracker` (`src/linear-tracker.ts`), over Linear's GraphQL API, are
 built. `Records` (`src/records.ts`) holds foreman's
-own records beside it: the runs, the charges and the parks, keyed by task id,
+own records beside it: the runs, the charges, the parks and the fleet events, keyed by task id,
 and the heavy runs, keyed by command.
 For a tasks project, a records write that goes with a status move shares one
 transaction with it, which holds only while both run on one store connection;
