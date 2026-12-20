@@ -127,7 +127,7 @@ export const factoryOf = (
   return {
     observedAt: reading.observedAt,
     dispatcher: reading.dispatcher,
-    paused: reading.policy.paused,
+    mode: reading.policy.mode,
     slots: reading.policy.slots,
     slotStalls: [...slotStalls(reading)],
     running: runningOf(reading),

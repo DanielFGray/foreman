@@ -80,10 +80,12 @@ describe("dashboard", () => {
 
   it("pauses and resumes the fleet, and sets the agent limit, in the policy file", async () => {
     mountDashboard();
+    await userEvent.click(page.getByTestId("fleet-drain"));
+    await expect.poll(async () => (await commands.storedPolicy()).mode).toBe("draining");
     await userEvent.click(page.getByTestId("fleet-pause"));
-    await expect.poll(async () => (await commands.storedPolicy()).paused).toBe(true);
+    await expect.poll(async () => (await commands.storedPolicy()).mode).toBe("paused");
     await userEvent.click(page.getByTestId("fleet-resume"));
-    await expect.poll(async () => (await commands.storedPolicy()).paused).toBe(false);
+    await expect.poll(async () => (await commands.storedPolicy()).mode).toBe("running");
 
     await userEvent.fill(page.getByTestId("fleet-slots"), "5");
     await userEvent.click(page.getByTestId("fleet-slots-set"));

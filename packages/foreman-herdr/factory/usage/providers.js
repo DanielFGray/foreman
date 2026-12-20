@@ -28,6 +28,7 @@ export const PROVIDERS = [
   { id: "codex", name: "Codex", dashboard: "https://chatgpt.com/codex/settings/usage", fetch: codex },
   { id: "opencode", name: "OpenCode", dashboard: "https://opencode.ai/auth", fetch: opencode },
   { id: "cursor", name: "Cursor", dashboard: "https://cursor.com/dashboard?tab=usage", fetch: cursor },
+  { id: "google", name: "Google", dashboard: "https://antigravity.google", fetch: google },
 ];
 
 // ---- Claude ---------------------------------------------------------------
@@ -325,6 +326,48 @@ export function parseCursor(body, account) {
 function cursorMembership(kind) {
   const names = { enterprise: "Enterprise", express: "Start", free: "Free", free_trial: "Pro Trial", hobby: "Hobby", pro: "Pro", pro_student: "Pro", pro_plus: "Pro+", team: "Team", ultra: "Ultra" };
   return names[String(kind).toLowerCase()] ?? kind;
+}
+
+// ---- Google (Antigravity CLI) ----------------------------------------------
+
+async function google(io) {
+  const result = await io.exec("agy", ["usage", "--json"]).catch(() => null);
+  if (!result || result.code === 127) return null;
+  if (result.code !== 0) {
+    const text = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+    if (/not signed in|no such file|enoent/i.test(text)) return null;
+    throw new UsageError("http", `agy usage exited ${result.code}`);
+  }
+  return parseGoogle(result.stdout);
+}
+
+export function parseGoogle(body) {
+  const payload = json(body);
+  const groups = payload?.command?.data?.groups;
+  if (!Array.isArray(groups) || groups.length === 0) throw new UsageError("invalid", "no quota groups");
+
+  const mapGroup = (group) =>
+    (group?.buckets ?? [])
+      .flatMap((bucket) => {
+        if (typeof bucket?.remaining_fraction !== "number") return [];
+        const label = bucket.window === "5h" ? "Session" : bucket.window === "weekly" ? "Weekly" : bucket.window;
+        const length = bucket.window === "5h" ? SESSION : bucket.window === "weekly" ? WEEK : null;
+        if (!label) return [];
+        const used = Math.min(100, Math.max(0, (1 - bucket.remaining_fraction) * 100));
+        return [window(label, used, bucket.reset_time ?? null, length)];
+      })
+      .sort((a, b) => (a.length ?? Infinity) - (b.length ?? Infinity));
+
+  const gemini = groups.find((g) => g?.name === "Gemini Models") ?? groups[0];
+  const windows = mapGroup(gemini);
+  const sections = groups
+    .filter((g) => g !== gemini)
+    .flatMap((g) => {
+      const groupWindows = mapGroup(g);
+      return groupWindows.length ? [{ title: g.name, windows: groupWindows }] : [];
+    });
+  if (!windows.length && !sections.length) throw new UsageError("invalid", "no usage windows");
+  return { email: null, plan: "Google AI Pro", windows, sections, balances: [] };
 }
 
 // ---- helpers ----------------------------------------------------------------

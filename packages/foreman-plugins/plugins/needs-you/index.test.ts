@@ -137,7 +137,7 @@ describe("needs you", () => {
         ["status_blocked", "blocked · t9", true],
       ]);
       // The terminal has waited since 1 ms after the epoch: its age is in days.
-      expect(String(prop(lines[2]!, "figure"))).toMatch(/^\d+d \d+h$/);
+      expect(prop(lines[2]!, "figure")).toEqual(expect.stringMatching(/^\d+d \d+h$/));
       expect(prop(lines[0]!, "figure")).toBe("");
       const listening = patches.flatMap((op) => (op._tag === "Listen" ? [op.id] : []));
       expect(listening).toEqual([lines[0]!, lines[2]!]);

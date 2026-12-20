@@ -50,18 +50,6 @@
         "typescript": "^7.0.2",
       },
     },
-    "packages/foreman-canvas": {
-      "name": "foreman-canvas",
-    },
-    "packages/foreman-canvas/tools": {
-      "name": "foreman-canvas-tools",
-      "devDependencies": {
-        "effect": "4.2.0",
-        "foreman": "workspace:*",
-        "foreman-plugins": "workspace:*",
-        "tasks": "workspace:*",
-      },
-    },
     "packages/foreman-herdr": {
       "name": "foreman-herdr",
       "devDependencies": {
@@ -504,10 +492,6 @@
     "for-each": ["for-each@0.3.5", "", { "dependencies": { "is-callable": "^1.2.7" } }, "sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg=="],
 
     "foreman": ["foreman@workspace:packages/foreman"],
-
-    "foreman-canvas": ["foreman-canvas@workspace:packages/foreman-canvas"],
-
-    "foreman-canvas-tools": ["foreman-canvas-tools@workspace:packages/foreman-canvas/tools"],
 
     "foreman-herdr": ["foreman-herdr@workspace:packages/foreman-herdr"],
 

@@ -1,5 +1,5 @@
 import { Option } from "effect";
-import { isExit, type Run } from "tasks";
+import { isExit, isNamed, type Run } from "tasks";
 import { isRound, submissionOf } from "./lap.ts";
 import { attemptsOf, failuresOf, type Item, valueOf } from "./records.ts";
 import { exitAt, type Facts, type NamedExit, type Pipeline, QUEUE } from "./pipeline.ts";
@@ -33,7 +33,7 @@ export const factsOf = (
     tip: item.tip,
     running: Option.fromNullishOr(open).pipe(
       Option.flatMap((run) =>
-        Option.map(run.node, (node) => ({ node, named: Option.exists(run.ending, isExit) })),
+        Option.map(run.node, (node) => ({ node, named: Option.exists(run.ending, isNamed) })),
       ),
       Option.getOrUndefined,
     ),

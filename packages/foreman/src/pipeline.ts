@@ -19,7 +19,7 @@
  */
 import { Effect, Graph, Option, Schema as S } from "effect";
 import { type CommandKinds } from "./command-kinds.ts";
-import { EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
+import { blockedReasonOf, EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
 import type { TaskStatus } from "./records.ts";
 import { mayAuthor } from "./ladder.ts";
 import type { Seats } from "./reviewers.ts";
@@ -1499,6 +1499,10 @@ const exitProblems = (node: AgentNode | CommandNode): ReadonlyArray<string> => {
     for (const word of new Set([exit.name, exit.id])) {
       if (endings.includes(word)) {
         problems.push(`${node.id}: ${word} is how a run stops with no exit, not an exit`);
+      }
+      // Every agent may name a blocked ending, and it routes nowhere.
+      if (blockedReasonOf(word) !== undefined) {
+        problems.push(`${node.id}: ${word} is a blocked ending every agent has, not a drawn exit`);
       }
     }
     if (unseated !== undefined && exit.fails === "self") {

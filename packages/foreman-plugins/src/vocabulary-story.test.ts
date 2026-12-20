@@ -6,11 +6,8 @@ import { NO_CANVAS, viewOf } from "./views.ts";
 import { makeWireHost } from "./wire-host.ts";
 import { quiet } from "foreman/test-wait";
 
-/** The canvas's fixture: this view's frames, as the plugin host sends them. */
-const fixture = new URL(
-  "../../foreman-canvas/tests/fixtures/plugin-vocabulary.json",
-  import.meta.url,
-);
+/** The fixture: this view's frames, as the plugin host sends them. */
+const fixture = new URL("../tests/fixtures/plugin-vocabulary.json", import.meta.url);
 
 /** Lets every fiber the last step woke run; no clock is involved, so load cannot cut it short. */
 const settle = quiet();
@@ -126,18 +123,16 @@ describe("the vocabulary's Story", () => {
     }),
   );
 
-  it.live(
-    "every frame is one the contract's Schema accepts, and matches the canvas's fixture",
-    () =>
-      Effect.gen(function* () {
-        const { frames } = yield* session();
-        const encode = Schema.encodeSync(Schema.toCodecJson(Frame));
-        const json = frames.map((frame) => encode(frame));
-        if (process.env.UPDATE_FIXTURES === "1") {
-          yield* Effect.promise(() => Bun.write(fixture, JSON.stringify(json, null, 1) + "\n"));
-        }
-        expect(json).toEqual(yield* Effect.promise(() => Bun.file(fixture).json()));
-      }),
+  it.live("every frame is one the contract's Schema accepts, and matches the fixture", () =>
+    Effect.gen(function* () {
+      const { frames } = yield* session();
+      const encode = Schema.encodeSync(Schema.toCodecJson(Frame));
+      const json = frames.map((frame) => encode(frame));
+      if (process.env.UPDATE_FIXTURES === "1") {
+        yield* Effect.promise(() => Bun.write(fixture, JSON.stringify(json, null, 1) + "\n"));
+      }
+      expect(json).toEqual(yield* Effect.promise(() => Bun.file(fixture).json()));
+    }),
   );
 
   it.live("an event whose payload the vocabulary's Schema refuses is dropped", () =>

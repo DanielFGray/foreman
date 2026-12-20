@@ -233,7 +233,7 @@ layer(boardLayer, { excludeTestServices: true })("tasks panel", (it) => {
         const studio = ["a", "f", "b", "c", "d", "e", "h", "g"].sort();
         yield* panel.until(() => rows().length > 0);
         // The camera's project: Hosting's task `i` is not a row.
-        expect(rows().toSorted()).toEqual(studio);
+        expect(rows().toSorted((a, b) => (a ?? "").localeCompare(b ?? ""))).toEqual(studio);
 
         // The camera moves to Hosting, and the list follows it.
         yield* SubscriptionRef.set(focus, Option.some("Hosting"));
@@ -254,7 +254,7 @@ layer(boardLayer, { excludeTestServices: true })("tasks panel", (it) => {
         // The camera goes back to Studio: the pin keeps Studio, and Hosting leaves with the camera.
         yield* SubscriptionRef.set(focus, Option.some("Studio"));
         yield* panel.until(() => !rows().includes("i"));
-        expect(rows().toSorted()).toEqual(studio);
+        expect(rows().toSorted((a, b) => (a ?? "").localeCompare(b ?? ""))).toEqual(studio);
 
         // "All projects" clears the pins; a camera on no project shows every project.
         panel.send(picker(), "select", { index: 1 });

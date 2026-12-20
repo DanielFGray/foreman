@@ -6,6 +6,7 @@
  */
 import { Schema as S } from "effect";
 import { BOARD_COLUMNS } from "./board-columns.ts";
+import { MODES } from "./policy.ts";
 import { HeavyView } from "./heavy-view.ts";
 import { WireRef } from "./pipeline.ts";
 import { Power } from "./power-view.ts";
@@ -153,7 +154,7 @@ export type FactoryMeter = typeof FactoryMeter.Type;
 export const FactoryView = S.Struct({
   observedAt: S.NullOr(S.String),
   dispatcher: S.NullOr(DispatcherStatus),
-  paused: S.Boolean,
+  mode: S.Literals(MODES),
   slots: S.Int,
   /** Each slot, held or free, and why (`slotStalls`). */
   slotStalls: S.Array(SlotView),

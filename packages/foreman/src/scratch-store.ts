@@ -24,6 +24,7 @@ export const testLogins = loginsOf({
     ["claude", spendsAccount({ vendor: "anthropic", login: "subscription" })],
     ["codex", spendsAccount({ vendor: "openai", login: "subscription" })],
     ["cursor", spendsAccount({ vendor: "cursor", login: "subscription" })],
+    ["antigravity", spendsAccount({ vendor: "google", login: "gemini" })],
   ],
   opencode: [
     ["opencode-go", "key"],

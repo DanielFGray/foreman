@@ -20,7 +20,7 @@ import { store, RED_TARGET_LABEL } from "tasks";
 import { fixesRedTarget, type Item, isResearch } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
-import { type Landing, Repository, type Verifying } from "../repository.ts";
+import { type Landing, Repository, VERIFY_COMMAND, type Verifying } from "../repository.ts";
 import type { LandingBranch } from "../repository.ts";
 import { HeavyError, RepositoryError } from "../errors.ts";
 import { landedCommit, routedCommit, submissionOf } from "../lap.ts";
@@ -703,24 +703,25 @@ export const makeLanding = Effect.gen(function* () {
       // Only the verification runs take a slot of the machine's heavy queue,
       // so a landing that ends before it verifies (the target has the commit,
       // a conflict, a target known red) takes none and records no heavy run.
-      const verifying: Verifying | undefined =
-        project.verify === undefined
-          ? undefined
-          : (body) =>
-              repository
-                .heavy(
-                  heavyRequest(`${task.id} land`, [project.verify!], project.directory),
-                  body,
-                  (judged) => (judged._tag === "Passed" ? 0 : 1),
-                )
-                .pipe(
-                  Effect.provideService(Repository, repository),
-                  Effect.mapError((error) =>
-                    error instanceof HeavyError
-                      ? new RepositoryError({ directory: project.directory, detail: error.detail })
-                      : error,
-                  ),
-                );
+      //
+      // The gate is the target's and the merged commit's own `scripts/verify`,
+      // not the one in the operator's checkout, so the repository decides
+      // whether there is one. A run is recorded against the proving ground it
+      // judged, never against the operator's checkout.
+      const proving = verifyIn(paths.checkouts, project.name);
+      const verifying: Verifying = (body) =>
+        repository
+          .heavy(heavyRequest(`${task.id} land`, [VERIFY_COMMAND], proving), body, (judged) =>
+            judged._tag === "Passed" ? 0 : 1,
+          )
+          .pipe(
+            Effect.provideService(Repository, repository),
+            Effect.mapError((error) =>
+              error instanceof HeavyError
+                ? new RepositoryError({ directory: project.directory, detail: error.detail })
+                : error,
+            ),
+          );
       const single: LandingBranch = {
         task: task.id,
         branch: labelFor(task.id),
@@ -728,20 +729,18 @@ export const makeLanding = Effect.gen(function* () {
         message: `Merge ${labelFor(task.id)}: ${task.title}`,
         how,
       };
-      const reuse = (proving: string) =>
-        project.verify === undefined
-          ? Effect.succeed(false)
-          : reuseGreen({ argv: [project.verify], cwd: proving, label: `${task.id} land` }).pipe(
-              Effect.provide(store),
-              Effect.provideService(Repository, repository),
-              Effect.tap((reused) =>
-                reused === undefined
-                  ? Effect.void
-                  : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
-              ),
-              Effect.map((reused) => reused !== undefined),
-              Effect.orElseSucceed(() => false),
-            );
+      const reuse = (ground: string) =>
+        reuseGreen({ argv: [VERIFY_COMMAND], cwd: ground, label: `${task.id} land` }).pipe(
+          Effect.provide(store),
+          Effect.provideService(Repository, repository),
+          Effect.tap((reused) =>
+            reused === undefined
+              ? Effect.void
+              : Effect.logInfo(`${task.id}: ${reuseMessage(reused)}`),
+          ),
+          Effect.map((reused) => reused !== undefined),
+          Effect.orElseSucceed(() => false),
+        );
       // The project's other approved merges wait for the same proving fiber,
       // so they share one proof with this one: up to four that could land now
       // on their own. A peer is read, never held, here: its own landing
@@ -779,8 +778,7 @@ export const makeLanding = Effect.gen(function* () {
           prove: repository.mergeBatch(
             project.directory,
             branches,
-            project.verify,
-            verifyIn(paths.checkouts, project.name),
+            proving,
             reuse,
             knownRed,
             inspected,

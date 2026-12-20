@@ -27,11 +27,13 @@ export const readPolicy = (path: string) =>
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(path).pipe(Effect.option);
     if (Option.isNone(text)) return { policy: DEFAULT_POLICY, error: undefined, text: undefined };
-    return yield* S.decodeEffect(S.fromJsonString(Policy))(text.value).pipe(
+    return yield* S.decodeEffect(S.fromJsonString(Policy), { onExcessProperty: "error" })(
+      text.value,
+    ).pipe(
       Effect.map((policy) => ({ policy, error: undefined, text: text.value })),
       Effect.catch((error) =>
         Effect.succeed({
-          policy: { ...DEFAULT_POLICY, paused: true },
+          policy: { ...DEFAULT_POLICY, mode: "paused" as const },
           error: `${path} does not decode, so the fleet is paused: ${error.message}`,
           text: text.value,
         }),

@@ -109,6 +109,9 @@ const SETUP_SCRIPT = "scripts/worktree-setup";
 /** The script a project keeps to decide whether it works; see `scriptsOf`. */
 const VERIFY_SCRIPT = "scripts/verify";
 
+/** The command that runs the project's gate: the one `mergeBatch` treats as owned by the commits. */
+export const VERIFY_COMMAND = `./${VERIFY_SCRIPT}`;
+
 /** The script a project keeps to serve a worktree for a look; see `scriptsOf`. */
 const PREVIEW_SCRIPT = "scripts/preview";
 
@@ -728,7 +731,6 @@ export class Repository extends Context.Service<Repository>()("Repository", {
       proving: string,
       directory: string,
       branches: ReadonlyArray<LandingBranch>,
-      verify: string | undefined,
       base: string,
       green: boolean,
       reuse?: Reuse,
@@ -817,7 +819,20 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }
 
         const tip = yield* gitOutput(proving, "rev-parse", "HEAD");
-        if (commits.length === 0 || !verify) {
+        if (commits.length === 0) {
+          return { _tag: "Passed", commits, tip, aside, verified: false } as const;
+        }
+
+        // The commits own the gate, never the operator's checkout: it is read
+        // from the target's tip and from the merged commit. Neither has one,
+        // so the merge itself is the gate, and nothing is installed or run.
+        const entryAt = (rev: string) =>
+          gitOutput(proving, "ls-tree", rev, "--", VERIFY_SCRIPT).pipe(
+            Effect.map((line) => (line === "" ? undefined : line.split("\t")[0])),
+          );
+        const mergedGate = yield* entryAt(tip);
+        const targetGate = yield* entryAt(base);
+        if (mergedGate === undefined && targetGate === undefined) {
           return { _tag: "Passed", commits, tip, aside, verified: false } as const;
         }
 
@@ -827,19 +842,59 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         const installed = yield* prepare(proving);
         if (installed) return { _tag: "Failed", landing: installed } as const;
 
-        // A green run already on record answers without a run, so it takes no
-        // slot; only the runs themselves are verification.
-        const reused = reuse !== undefined && (yield* reuse(proving));
-        const judged: Judged = reused
-          ? { _tag: "Passed" }
-          : yield* (verifying ?? ((body) => body()))((launch) =>
-              judge(
-                proving,
-                verify,
-                green ? undefined : gitGround(proving, directory, base),
-                launch,
-              ),
-            );
+        const runVerify = (
+          baseline:
+            | Effect.Effect<
+                { readonly _tag: "Held"; readonly detail: string } | undefined,
+                RepositoryError
+              >
+            | undefined,
+        ) =>
+          (verifying ?? ((body) => body()))((launch) =>
+            judge(proving, VERIFY_COMMAND, baseline, launch),
+          );
+
+        // One run of the gate on the merged commit. A batch that changes the
+        // gate is judged by the merged copy and by the target's copy, so a
+        // branch cannot weaken the gate it lands under. The second run starts
+        // from the commit itself, set up again, with the target's copy over
+        // the gate path: what the first run changed or left behind cannot
+        // stand in for the commit's own files. A green run on record for
+        // exactly the tree judged answers without a run, and takes no slot.
+        const runOn = (target: boolean) =>
+          Effect.gen(function* () {
+            const held = (detail: string) => ({ _tag: "Held", detail }) as Judged;
+            if (target) {
+              const reset = yield* git(proving, "reset", "--hard", tip);
+              const clean = yield* git(proving, "clean", "-fd");
+              if (reset.exitCode !== 0 || clean.exitCode !== 0) {
+                return held(
+                  (reset.stderr || clean.stderr).trim() ||
+                    "git could not restore the merged commit",
+                );
+              }
+              const setup = yield* prepare(proving);
+              if (setup) return setup as Judged;
+              const swapped = yield* git(proving, "checkout", base, "--", VERIFY_SCRIPT);
+              if (swapped.exitCode !== 0) {
+                return held(swapped.stderr.trim() || `git checkout exited ${swapped.exitCode}`);
+              }
+            }
+            if (reuse !== undefined && (yield* reuse(proving))) return { _tag: "Passed" } as Judged;
+            // Judged against the target at `base` only when the target has a
+            // gate; one the batch introduces has no base to be red on.
+            const baseline =
+              green || targetGate === undefined ? undefined : gitGround(proving, directory, base);
+            return yield* runVerify(baseline);
+          });
+
+        let judged: Judged = { _tag: "Passed" };
+        if (mergedGate !== undefined) judged = yield* runOn(false);
+        if (judged._tag === "Passed" && targetGate !== undefined && targetGate !== mergedGate) {
+          judged = yield* runOn(true).pipe(
+            Effect.ensuring(git(proving, "reset", "--hard", tip).pipe(Effect.ignore)),
+          );
+        }
         switch (judged._tag) {
           case "Passed":
             return { _tag: "Passed", commits, tip, aside, verified: true } as const;
@@ -1014,7 +1069,6 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         directory: string,
         target: string,
         branches: ReadonlyArray<LandingBranch>,
-        verify: string | undefined,
         proving: string,
         reuse?: Reuse,
         red?: string,
@@ -1066,7 +1120,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
           // them.
           let green = false;
           const prove = (part: ReadonlyArray<LandingBranch>) =>
-            gitProveBatch(proving, directory, part, verify, base, green, reuse, verifying);
+            gitProveBatch(proving, directory, part, base, green, reuse, verifying);
           const settled = new Map<string, Landing>(held);
           let passing: ReadonlyArray<LandingBranch> = [];
           let accepted: Extract<BatchProof, { readonly _tag: "Passed" }> | undefined;
@@ -1246,7 +1300,6 @@ export class Repository extends Context.Service<Repository>()("Repository", {
     const mergeBatch = (
       directory: string,
       branches: ReadonlyArray<LandingBranch>,
-      verify: string | undefined,
       proving: string,
       reuse?: Reuse,
       red?: string,
@@ -1319,7 +1372,6 @@ export class Repository extends Context.Service<Repository>()("Repository", {
             directory,
             target,
             active,
-            verify,
             proving,
             reuse,
             red,
@@ -2047,8 +2099,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        * worktree for the operator to look at.
        *
        * Scripts in the project for the same reason as `setup`: how a project
-       * is checked or served is a fact about the project. Verify runs in the
-       * proving ground, so the copy that runs is the one in the merged tree.
+       * is checked or served is a fact about the project. Only the path is
+       * read here, from the checkout. A landing does not use it: the target's and
+       * the merged commit's own copies decide (`gitProveBatch`).
        */
       scriptsOf: (directory: string) => {
         const scriptIn = (script: string) =>
@@ -2143,9 +2196,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
        *
        * `proving` is a scratch checkout of the same project — see
        * `verifyIn`. The merges are made there, one merge commit per branch
-       * that brings work of its own, and `verify`, the project's own command
-       * for deciding whether it works, is run there once on the combined
-       * tree; only a clean answer is applied to the target, and only if its
+       * that brings work of its own, and the project's own `scripts/verify`,
+       * read from the target and from the merged commit (never from the
+       * checkout), is run there on the combined tree; only a clean answer is applied to the target, and only if its
        * tip has not moved in the meantime. So the target is written exactly
        * once per batch, by one command, and there is nothing to undo when a
        * branch turns out to break the project. Each task gets its own

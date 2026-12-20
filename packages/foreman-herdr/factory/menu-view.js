@@ -1,28 +1,16 @@
-// The popup that a right-click on the floor opens (`menu.js` makes its items).
+// The popup that a right-click on the floor or a pane header opens (`menu.js` and `pane.js` make its items).
 // It is another copy of this mod (`part: "menu"`), so it holds its own state:
 // the item armed to confirm, and the text input of a rename. A mod's text input
 // must be made in `init` or a handler, never in `render`.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, props, run } from "herdr";
-import { doneText, refusedItems } from "./menu.js";
+import { checking, closeOverlay, openOverlay, props, run } from "herdr";
+import { doneText, ITEM_HEIGHT, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { UiClient } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
-
-const ITEM_HEIGHT = 26;
-const PAD = 12;
-const RENAME_HEIGHT = 70;
-const REFUSAL_HEIGHT = 110;
-
-// The popup's size for a menu of `count` items. A menu with a project call
-// (`calls`) has room for a refusal's text and the items that follow it.
-export const menuSize = (count, calls = false) => ({
-  width: calls ? 340 : 260,
-  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22) + (calls ? REFUSAL_HEIGHT : 0),
-});
 
 export const initMenu = (view, cx) => {
   view.armed = null;
@@ -115,6 +103,7 @@ const pick = (view, item, cx) => {
   close();
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
+  else if (act.do === "move") openMovePane(act);
   else run(act.command, act.args);
 };
 
@@ -140,5 +129,17 @@ const callProject = (view, act, cx) => {
     cx.notify();
   });
 };
+
+// The move-pane overlay (`move-pane-view.js`), placed like herdr-app's own.
+const openMovePane = (act) =>
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    at: "top",
+    offset: 40,
+    width: 420,
+    height: 0.7,
+    props: { part: "move-pane", terminal: act.terminal, pane: act.pane },
+  });
 
 const close = () => closeOverlay(props().overlay);

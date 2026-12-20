@@ -125,9 +125,12 @@ that failure is the project's or the machine's, never the task's.
 
 Foreman knows nothing of a project's typecheck, lint or test tools. Its check
 before and after a landing, and the one heavy run the agent rules queue, is the
-project's own `scripts/verify`, read by `Repository.scriptsOf` into
-`Project.verify`. A registered project whose checkout has no such script lands
-on git's exit code alone, so the dispatcher's `requestVerifies` pass (after
+project's own `scripts/verify`. A landing reads the script from the target and
+from the merged commit (docs/design/landing.md, "The target's gate"), and a
+project whose commits have none lands on git's exit code alone.
+`Repository.scriptsOf` reads the checkout's copy into `Project.verify` for the
+agents' prompts and for this request: when the checkout has no such script, the
+dispatcher's `requestVerifies` pass (after
 settle, in `src/dispatcher/maintenance.ts`) files one task in it, labeled
 `setup:verify`, asking for a script that runs the project's own typecheck, lint
 and tests. The label makes the request once-only: a task carrying it in any

@@ -66,7 +66,7 @@ const token = (actions: ReadonlyArray<string>): FactoryToken => ({
 const reading = (tokens: ReadonlyArray<FactoryToken>): FactoryView => ({
   observedAt: null,
   dispatcher: null,
-  paused: false,
+  mode: "running",
   slots: 1,
   slotStalls: [],
   running: 0,

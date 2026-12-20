@@ -1,6 +1,7 @@
 import { Option } from "effect";
 import { NO_SEATS, seatAt } from "../agent-rung.ts";
 import { type Item } from "../records.ts";
+import { unblockedOf } from "../run-step.ts";
 import { type Active, type Provider, type StaleRow } from "./model.ts";
 import { type DispatchFailure, decisionsOf, scopeRoster } from "./fleet-state.ts";
 import { authoredBy, directBase, landedCommit, reviewedBy, roleAtWork } from "../lap.ts";
@@ -15,6 +16,7 @@ import {
 import { coveredByQueue, queueFrom, unansweredEntries } from "../queue.ts";
 import { pacedSeats, quotaSpare, walledSeats } from "../quota.ts";
 import { stepsOf } from "./steps.ts";
+import { modeOf } from "../policy.ts";
 import type { Observation } from "./world.ts";
 import { candidatesFrom, planFrom } from "./plan.ts";
 import { idleOf, quotaFreesAt, startableIn } from "./idle.ts";
@@ -46,6 +48,7 @@ export const dispatchFrom = (
     reviewing,
     epics,
     queue,
+    onBlocker,
     queueEntries,
     epicChains,
     policy,
@@ -338,7 +341,7 @@ export const dispatchFrom = (
     unresolved: unansweredEntries(queueEntries, waitingWork, epicChains).length,
     noSpare,
     freesAt: () => quotaFreesAt(providers, seats, quotaHolds),
-    paused: policy.paused,
+    stopped: modeOf(policy) !== "running",
   });
 
   return {
@@ -370,6 +373,11 @@ export const dispatchFrom = (
     ),
     checks: plan.checks,
     parks,
+    // A blocked park whose blocker closed: the store lists the task as ready.
+    unblocks: yours.flatMap((task) => {
+      const park = onBlocker.has(task.id) ? undefined : unblockedOf(task);
+      return park === undefined ? [] : [{ task, park }];
+    }),
     pipelines,
     placed,
     epics,

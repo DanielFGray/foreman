@@ -43,9 +43,10 @@ const START = "2026-07-01T14:00:00.000Z";
 const item = (status: string) => ({ status }) as unknown as Item;
 
 describe("modeOf", () => {
-  test("the default policy is running, and pause wins", () => {
+  test("the default policy is running, and the mode is the one the file names", () => {
     expect(modeOf(DEFAULT_POLICY)).toBe("running");
-    expect(modeOf({ ...DEFAULT_POLICY, paused: true })).toBe("paused");
+    expect(modeOf({ ...DEFAULT_POLICY, mode: "draining" })).toBe("draining");
+    expect(modeOf({ ...DEFAULT_POLICY, mode: "paused" })).toBe("paused");
   });
 });
 
@@ -121,8 +122,18 @@ describe("the policy file", () => {
       const path = join(folder, "broken.json");
       writeFileSync(path, `{ "slots": "many" }`);
       const read = yield* run(readPolicy(path));
-      expect(read.policy.paused).toBe(true);
+      expect(read.policy.mode).toBe("paused");
       expect(read.error).toContain("does not decode");
+    }),
+  );
+
+  it.live("an old paused field fails closed and names the field", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "old-policy.json");
+      writeFileSync(path, JSON.stringify({ paused: true }));
+      const read = yield* run(readPolicy(path));
+      expect(read.policy.mode).toBe("paused");
+      expect(read.error).toContain("paused");
     }),
   );
 
@@ -130,10 +141,10 @@ describe("the policy file", () => {
     Effect.gen(function* () {
       const path = join(folder, "policy.json");
       yield* run(updatePolicy(path, (policy) => ({ ...policy, slots: 5 })));
-      yield* run(updatePolicy(path, (policy) => ({ ...policy, paused: true })));
+      yield* run(updatePolicy(path, (policy) => ({ ...policy, mode: "paused" as const })));
       const written = JSON.parse(readFileSync(path, "utf8"));
       expect(written.slots).toBe(5);
-      expect(written.paused).toBe(true);
+      expect(written.mode).toBe("paused");
       expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     }),
   );
@@ -147,14 +158,14 @@ describe("the policy file", () => {
         updatePolicy(path, (policy) => {
           calls += 1;
           // Another writer changes the file after this one read it, once.
-          if (calls === 1) writeFileSync(path, JSON.stringify({ slots: 2, paused: true }));
+          if (calls === 1) writeFileSync(path, JSON.stringify({ slots: 2, mode: "paused" }));
           return { ...policy, slots: 4 };
         }),
       );
       const written = JSON.parse(readFileSync(path, "utf8"));
       expect(calls).toBe(2);
       // The other writer's pause survives, and this writer's change is on top.
-      expect(written).toMatchObject({ slots: 4, paused: true });
+      expect(written).toMatchObject({ slots: 4, mode: "paused" });
     }),
   );
 
@@ -394,7 +405,7 @@ describe("schedules", () => {
     expect(policy.projects).toEqual({ alpha: { schedules: [retro] } });
   });
 
-  it.live("a schedule survives a write and a read when unknown fields are dropped", () =>
+  it.live("a schedule survives a write and a read", () =>
     Effect.gen(function* () {
       const folder = mkdtempSync(join(tmpdir(), "foreman-schedule-"));
       const path = join(folder, "policy.json");
@@ -404,27 +415,48 @@ describe("schedules", () => {
           JSON.stringify({
             slots: 2,
             queue: ["ts-a"],
-            projects: {
-              alpha: {
-                schedules: [{ ...retro, mystery: true }],
-                leftover: "gone",
-              },
-            },
+            projects: { alpha: { schedules: [retro] } },
           }),
         );
         const read = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
+        expect(read.error).toBeUndefined();
         expect(schedulesOf(read.policy, "alpha")).toEqual([retro]);
         yield* updatePolicy(path, (policy) =>
           addSchedule(policy, "alpha", { ...retro, every: { landed: 7 } }),
         ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))));
         const again = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
         expect(schedulesOf(again.policy, "alpha")).toEqual([{ ...retro, every: { landed: 7 } }]);
-        expect(JSON.parse(readFileSync(path, "utf8")).projects.alpha.leftover).toBeUndefined();
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }
     }),
   );
+
+  const strays: ReadonlyArray<readonly [string, string, unknown]> = [
+    ["top level", "mystery", { slots: 2, mystery: true }],
+    ["project", "leftover", { projects: { alpha: { leftover: "x" } } }],
+    [
+      "schedule entry",
+      "mystery",
+      { projects: { alpha: { schedules: [{ ...retro, mystery: true }] } } },
+    ],
+  ];
+  for (const [where, field, body] of strays) {
+    it.live(`an unknown field at the ${where} pauses the fleet and names the field`, () =>
+      Effect.gen(function* () {
+        const folder = mkdtempSync(join(tmpdir(), "foreman-schedule-"));
+        const path = join(folder, "policy.json");
+        try {
+          writeFileSync(path, JSON.stringify(body));
+          const read = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
+          expect(read.policy.mode).toBe("paused");
+          expect(read.error).toContain(field);
+        } finally {
+          rmSync(folder, { recursive: true, force: true });
+        }
+      }),
+    );
+  }
 });
 
 describe("the project registry", () => {

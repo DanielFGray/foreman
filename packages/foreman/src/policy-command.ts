@@ -6,6 +6,7 @@ import {
   PULL_REQUEST_REVIEWS,
   setFallback,
   setIntake,
+  setMode,
   setPullRequest,
   setProjectTracker,
   Policy,
@@ -31,19 +32,23 @@ import { TrackerError } from "./errors.ts";
 export const policyPause = (input: { readonly project: Option.Option<string> }) =>
   updatePolicy(policyPath(), (policy) =>
     Option.match(input.project, {
-      onNone: () => ({ ...policy, paused: true }),
+      onNone: () => setMode(policy, "paused"),
       onSome: (project) => pauseProject(policy, project, true),
     }),
   );
 
-/** Undo pause; with `project`, resume that project only. */
+/** Undo pause or drain; with `project`, resume that project only. */
 export const policyResume = (input: { readonly project: Option.Option<string> }) =>
   updatePolicy(policyPath(), (policy) =>
     Option.match(input.project, {
-      onNone: () => ({ ...policy, paused: false }),
+      onNone: () => setMode(policy, "running"),
       onSome: (project) => pauseProject(policy, project, false),
     }),
   );
+
+/** Finish the work under way and start nothing new from the queue or fallback. */
+export const policyDrain = () =>
+  updatePolicy(policyPath(), (policy) => setMode(policy, "draining"));
 
 /** Set how many agents may work at once. */
 export const policySlots = (input: { readonly count: number }) =>
@@ -81,10 +86,16 @@ const pauseOrResume = (name: "pause" | "resume") => {
     Command.withDescription(
       name === "pause"
         ? "Stop the fleet until resumed; with --project, stop that project only"
-        : "Undo pause; with --project, resume that project only",
+        : "Return the fleet to running from paused or draining; with --project, resume that project only",
     ),
   );
 };
+
+const drain = Command.make("drain", {}, () => policyDrain().pipe(Effect.flatMap(print))).pipe(
+  Command.withDescription(
+    "Finish the work under way and start nothing new; resume returns the fleet to running",
+  ),
+);
 
 const tracker = Command.make(
   "tracker",
@@ -208,6 +219,7 @@ export const policyCommand = Command.make("policy", {}).pipe(
   Command.withSubcommands([
     show,
     pauseOrResume("pause"),
+    drain,
     pauseOrResume("resume"),
     pullRequest,
     tracker,

@@ -21,7 +21,7 @@ edit the record that holds it.
 - Ports and where to change foreman: `docs/design/ports.md`.
 - Front ends, views and actions: `docs/design/front-ends.md`, `docs/web-ui.md`,
   `docs/factory.md`, `docs/attention.md`.
-- The canvas: plugins in `docs/design/plugins.md`, panels in `docs/design/panels.md`.
+- Plugins and panels: `docs/design/plugins.md`, `docs/design/panels.md`.
 - Command and composite blocks: `docs/command-blocks.md`, `docs/composite-blocks.md`.
 - Trackers: `docs/issue-trackers.md`. Heavy runs: `docs/heavy.md`.
 - Events: `docs/design/events.md`, `docs/design/reactive-dispatcher.md`.

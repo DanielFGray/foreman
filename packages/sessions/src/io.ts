@@ -20,6 +20,9 @@ export const codexRoot = (): string => process.env.CODEX_HOME ?? join(homedir(),
 
 export const cursorRoot = (): string => process.env.CURSOR_HOME ?? join(homedir(), ".cursor");
 
+export const antigravityRoot = (): string =>
+  process.env.ANTIGRAVITY_CLI_HOME ?? join(homedir(), ".gemini", "antigravity-cli");
+
 export const opencodeDb = (): string => {
   const data = process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share");
   return join(data, "opencode", "opencode.db");

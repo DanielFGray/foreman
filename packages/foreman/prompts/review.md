@@ -43,6 +43,10 @@ fact you only asserted, or only pointed at, is unproven.
    only what the code cannot show, and a design record keeps behaviour and its reasons,
    not an inventory of the code.
 
+4. Run `ripwire . --situ=<files>` for the comma-separated files in `git diff --name-only {{ base }} HEAD`.
+   Check the untested blast radius it reports against the changed behavior, and add
+   any missing test or report the uncovered path as a finding.
+
 Always a rejection, however green the suite: a stub, and a test weakened, skipped or
 deleted. Read what the diff does to the tests.
 
@@ -77,7 +81,8 @@ git -C {{ worktree }} diff {{ base }} HEAD
 Judge the result again. One more round is allowed; foreman refuses a third. Never send
 a **judgement** finding (wrong approach, misread task): return the task, so foreman
 learns it needs a stronger model. If the author is `blocked` on a question, do not
-answer it: log the question and stop without naming an exit.
+answer it: file the question and name the blocked exit the Exits section gives for a
+decision.
 
 ## Decide
 

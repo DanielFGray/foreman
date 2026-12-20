@@ -23,7 +23,7 @@ const PLUGIN_PORT = 17442;
 const reading = (texts: ReadonlyArray<string>): FactoryView => ({
   observedAt: null,
   dispatcher: null,
-  paused: false,
+  mode: "running",
   slots: 1,
   slotStalls: [],
   running: 0,

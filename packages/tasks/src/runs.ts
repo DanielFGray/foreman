@@ -5,7 +5,7 @@
 import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, store } from "./connection.ts";
-import { Ending, isExit } from "./endings.ts";
+import { Ending, isNamed } from "./endings.ts";
 import { TaskEvent } from "./item.ts";
 import {
   CommitRange,
@@ -19,7 +19,16 @@ import { AGENT_WORK, AUTHOR_WORK, DEFECT_KINDS, LAP_WORK, OUTCOMES, WORK } from 
 import { Tasks, TaskError } from "./store.ts";
 import { formatGo, parseStored } from "./time.ts";
 
-export { Ending, isExit } from "./endings.ts";
+export {
+  BLOCKED_ENDINGS,
+  BLOCKED_REASONS,
+  type BlockedEnding,
+  type BlockedReason,
+  blockedReasonOf,
+  Ending,
+  isExit,
+  isNamed,
+} from "./endings.ts";
 export {
   CommitRange,
   type CommitRangeInput,
@@ -441,6 +450,7 @@ const ChargeRow = S.Struct({
   forgiven_at: S.OptionFromNullOr(S.String),
 });
 const ParkRow = S.Struct({ task: S.String, reason: S.String });
+const ParkedTaskRow = S.Struct({ task: S.String });
 
 /** A fleet event as written: the feed's `kind`, the task it is about, and one line. */
 export interface NewFleetEvent {
@@ -695,16 +705,16 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       });
 
     /**
-     * Writes the exit, its commit and its notes on the task's open agent run,
+     * Writes the exit (or blocked ending), its commit and its notes on the task's open agent run,
      * and nothing else: the caller makes the status move, in the same
      * transaction when it wants the two together. The notes are replaced, not
      * kept, so an exit without notes clears those of the exit it replaces.
      * Fails when the task has no open agent run, since a closed run cannot
-     * change its exit, or when `ending` is no exit.
+     * change its exit, or when `ending` is a process ending.
      */
     const writeExit = (task: string, exit: ExitRecord) =>
       Effect.gen(function* () {
-        if (!isExit(exit.ending))
+        if (!isNamed(exit.ending))
           return yield* new TaskError({ id: task, detail: `${exit.ending} is no exit` });
         const changed = yield* sql`UPDATE runs
           SET ending = ${exit.ending}, "commit" = coalesce(${Option.getOrNull(exit.commit)}, "commit"),
@@ -901,6 +911,12 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         return new Map(rows.map((row) => [row.task, row.reason])) as ReadonlyMap<string, string>;
       });
 
+    /** Every parked task's id. */
+    const parkedTasks = sql`SELECT task FROM parks`.pipe(
+      Effect.flatMap(rowsOf(ParkedTaskRow)),
+      Effect.map((rows) => rows.map((row) => row.task)),
+    );
+
     /** Appends a fleet event; the store stamps its id and time. */
     const recordEvent = (event: NewFleetEvent) =>
       sql`INSERT INTO fleet_events (kind, task, project, text)
@@ -995,6 +1011,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       park,
       unpark,
       parksOf,
+      parkedTasks,
     } as const;
   }),
 }) {

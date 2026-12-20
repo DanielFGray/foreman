@@ -9,10 +9,11 @@
  * Whatever foreman starts runs its whole pipeline with no asks.
  *
  * Settle, tidy, reclaim and recover have one right answer each, so they run
- * on every tick while the fleet is `running` (see `modeOf`). A `paused` fleet
- * only reads the world and publishes the reading: no step can run, and a tick
- * that cannot act writes nothing, so the operator can stop every write the
- * fleet makes with one switch.
+ * on every tick while the fleet is `running` or `draining` (see `modeOf`). A
+ * `draining` fleet finishes work already under way and starts nothing new. A
+ * `paused` fleet only reads the world and publishes the reading: no step can
+ * run, and a tick that cannot act writes nothing, so the operator can stop
+ * every write the fleet makes with one switch.
  *
  * The policy is an intention, and an intention is the one thing foreman cannot
  * read back from the world. It lives in a file the operator edits through
@@ -198,9 +199,21 @@ export const ProjectPolicy = S.Struct({
 });
 export type ProjectPolicy = typeof ProjectPolicy.Type;
 
+/**
+ * What a tick may do under a policy.
+ *
+ * - `running`: the fleet settles, tidies, reclaims, recovers and fills.
+ * - `draining`: as `running`, except fill takes only work already under way
+ *   (a review to land, a claimed task waiting at its author); the queue and
+ *   fallback start nothing.
+ * - `paused`: the operator stopped the fleet; the tick only reads and publishes.
+ */
+export const MODES = ["running", "draining", "paused"] as const;
+export type Mode = (typeof MODES)[number];
+
 export const Policy = S.Struct({
-  /** Suspends every pass without forgetting them. */
-  paused: S.Boolean.pipe(S.withDecodingDefault(Effect.succeed(false))),
+  /** One value for the fleet's mode, so no two flags can disagree. */
+  mode: S.Literals(MODES).pipe(S.withDecodingDefault(Effect.succeed("running" as const))),
   /** How many agents may be working at once. */
   slots: S.Int.check(S.isGreaterThan(0)).pipe(S.withDecodingDefault(Effect.succeed(3))),
   /** The machine-wide heavy queue (`docs/heavy.md`): how many heavy commands run at once. */
@@ -232,17 +245,11 @@ export type Policy = typeof Policy.Type;
 /** The policy with no file: no queue, no fallback, nothing granted. */
 export const DEFAULT_POLICY: Policy = S.decodeSync(Policy)({});
 
-/**
- * What a tick may do under a policy.
- *
- * - `running`: the fleet settles, tidies, reclaims, recovers and fills.
- * - `paused`: the operator stopped the fleet; the tick only reads and publishes.
- */
-export const MODES = ["running", "paused"] as const;
-export type Mode = (typeof MODES)[number];
+/** The fleet's mode, as the policy file states it. */
+export const modeOf = (policy: Policy): Mode => policy.mode;
 
-/** The global pause wins; otherwise every tick is running. */
-export const modeOf = (policy: Policy): Mode => (policy.paused ? "paused" : "running");
+/** Sets the fleet's mode. */
+export const setMode = (policy: Policy, mode: Mode): Policy => ({ ...policy, mode });
 
 /** The work queue with `id` appended, unless it is already there. */
 export const addToQueue = (policy: Policy, id: string): Policy =>

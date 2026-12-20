@@ -130,6 +130,6 @@ holds it.
   mark the foreman work that waits on it as blocked by that task.
 - Keep `Records` and `Repository` as they are: the runs and git are how foreman
   knows what happened, whatever the workflow.
-- A new canvas feature is a plugin, not core GDScript (`docs/design/plugins.md`).
+- A new canvas feature is a plugin, not core renderer code (`docs/design/plugins.md`).
 - Design goes in `docs/design/<topic>.md`, with a line in `docs/design/README.md`.
   This file holds only how to work in the repo.

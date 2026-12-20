@@ -1,10 +1,7 @@
 import { describe, expect, test } from "@effect/vitest";
 import { Schema as S } from "effect";
 import { applyPanelEdit, PanelEdit, PanelLayout } from "./panel-layout.ts";
-import fixture from "../../foreman-canvas/tests/fixtures/panel-layout.json";
-
-// The canvas's GDScript suite reads the same file (`tests/run.gd`): a rule
-// changed in one language fails the other's suite until the fixture changes.
+import fixture from "../tests/fixtures/panel-layout.json";
 
 describe("the canonical decode", () => {
   for (const { name, written, canonical } of fixture.decode) {
