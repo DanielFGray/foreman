@@ -412,7 +412,11 @@ describe("schedules", () => {
       try {
         writeFileSync(
           path,
-          JSON.stringify({ slots: 2, queue: ["ts-a"], projects: { alpha: { schedules: [retro] } } }),
+          JSON.stringify({
+            slots: 2,
+            queue: ["ts-a"],
+            projects: { alpha: { schedules: [retro] } },
+          }),
         );
         const read = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
         expect(read.error).toBeUndefined();
@@ -431,7 +435,11 @@ describe("schedules", () => {
   const strays: ReadonlyArray<readonly [string, string, unknown]> = [
     ["top level", "mystery", { slots: 2, mystery: true }],
     ["project", "leftover", { projects: { alpha: { leftover: "x" } } }],
-    ["schedule entry", "mystery", { projects: { alpha: { schedules: [{ ...retro, mystery: true }] } } }],
+    [
+      "schedule entry",
+      "mystery",
+      { projects: { alpha: { schedules: [{ ...retro, mystery: true }] } } },
+    ],
   ];
   for (const [where, field, body] of strays) {
     it.live(`an unknown field at the ${where} pauses the fleet and names the field`, () =>
