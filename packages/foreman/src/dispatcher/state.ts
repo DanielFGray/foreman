@@ -16,7 +16,7 @@ import { checkoutRepos } from "../github-tracker.ts";
 import { Fleet } from "../fleet.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
-import { type DispatchFailure, nextFailure } from "./fleet-state.ts";
+import { type DispatchFailure, dispatchFailureDetail, nextFailure } from "./fleet-state.ts";
 import { EMPTY_FLEET, type FleetState } from "./model.ts";
 
 /**
@@ -187,9 +187,5 @@ export const makeFailures = Effect.gen(function* () {
 
   return { recordFailure, clearFailure };
 });
-
-/** A one-shot command has no access to the running dispatcher's tally. */
-export const dispatchFailureDetail = (detail: string) =>
-  `${detail} — dispatch stopped. After fixing the cause, restart the dispatcher to clear all dispatch failures (systemd: systemctl --user restart foreman.service).`;
 
 type Repos = Effect.Success<ReturnType<typeof checkoutRepos>>;

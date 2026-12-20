@@ -3,7 +3,9 @@ import { DateTime } from "effect";
 import { isBusy } from "./placement.ts";
 import {
   decisionsOf,
+  dispatchFailureDetail,
   failedTasks,
+  failureDecisions,
   isFleetWork,
   isUnread,
   landedColumn,
@@ -157,6 +159,26 @@ describe("dispatch failures", () => {
     const otherOnce = nextFailure(twice.failures, "ts-2", "spawn");
 
     expect(failedTasks(otherOnce.failures).map(([task]) => task)).toEqual(["ts-1"]);
+  });
+
+  test("two failed opens of one task give it a decision row that carries the error", () => {
+    const once = nextFailure(new Map(), "ts-1", "open: already exists");
+    const twice = nextFailure(once.failures, "ts-1", "open: already exists");
+    const rows = failureDecisions(
+      failedTasks(twice.failures),
+      new Map([["ts-1", task("ts-1", [], "open")]]),
+    );
+
+    expect(rows.map((row) => row.task.id)).toEqual(["ts-1"]);
+    expect(rows[0]?.cause).toEqual({
+      _tag: "DispatchFailed",
+      detail: dispatchFailureDetail("open: already exists"),
+    });
+  });
+
+  test("a failed task the store no longer answers for has no decision row", () => {
+    const twice = nextFailure(nextFailure(new Map(), "ts-1", "open").failures, "ts-1", "open");
+    expect(failureDecisions(failedTasks(twice.failures), new Map())).toEqual([]);
   });
 });
 

@@ -122,6 +122,36 @@ export const failedTasks = (
   [...failures].filter(([, failure]) => failure.count >= 2);
 
 /**
+ * The text a dispatch-failure decision row shows: the error, and the action
+ * that clears it. `retry` on the row is what clears the tally, so the text
+ * names it rather than a restart.
+ */
+export const dispatchFailureDetail = (detail: string): string =>
+  `${detail} — dispatch stopped after repeated failures. Fix the cause, then retry the task; the retry clears the count.`;
+
+/**
+ * The decision row for each task that failed twice. A task the store cannot
+ * answer for was closed or deleted since it failed, so it has no row.
+ */
+export const failureDecisions = (
+  failed: ReadonlyArray<readonly [string, DispatchFailure]>,
+  items: ReadonlyMap<string, Item>,
+): ReadonlyArray<Active> =>
+  failed.flatMap(([task, failure]): ReadonlyArray<Active> => {
+    const item = items.get(task);
+    return item === undefined
+      ? []
+      : [
+          {
+            task: item,
+            worker: undefined,
+            kind: undefined,
+            cause: { _tag: "DispatchFailed", detail: dispatchFailureDetail(failure.detail) },
+          },
+        ];
+  });
+
+/**
  * The statuses from which a task still reaches an agent on its own.
  *
  * `open` is the queue, which resumes the branch rather than reading it, and

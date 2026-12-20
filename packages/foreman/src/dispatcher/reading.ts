@@ -6,23 +6,17 @@ import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
 import { Logins } from "../logins.ts";
 import { Settings } from "../config.ts";
-import { Records } from "../records.ts";
+import { Records, type Item } from "../records.ts";
 import { authoredBy } from "../lap.ts";
 import { Paths } from "../paths.ts";
 import { Fleet } from "../fleet.ts";
-import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
+import { failedTasks, failureDecisions, isUnread, landedColumn, waiting } from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { modeOf } from "../policy.ts";
 import { Refused, RegistryError } from "../errors.ts";
-import {
-  type Active,
-  type Held,
-  type Interpretation,
-  type Provider,
-  type Unreviewed,
-} from "./model.ts";
-import { DispatcherState, dispatchFailureDetail } from "./state.ts";
+import { type Held, type Interpretation, type Provider, type Unreviewed } from "./model.ts";
+import { DispatcherState } from "./state.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
@@ -372,18 +366,19 @@ export const makeReading = Effect.gen(function* () {
       // not a queue entry to keep offering. The failure rides the row so the
       // operator sees what to clear before retrying. The tally lives across
       // ticks, so the decision outlasts the tick that recorded the failure.
-      const failedDecisions = yield* Effect.forEach(failed, ([task, failure]) =>
+      const failedItems = yield* Effect.forEach(failed, ([task]) =>
         records.show(task).pipe(
-          Effect.map((item): Active => ({
-            task: item,
-            worker: undefined,
-            kind: undefined,
-            cause: { _tag: "DispatchFailed", detail: dispatchFailureDetail(failure.detail) },
-          })),
+          Effect.map((item) => [task, item] as const),
           // The task may have been closed or deleted since it failed.
           Effect.orElseSucceed(() => undefined),
         ),
-      ).pipe(Effect.map((rows) => rows.filter((row): row is Active => row !== undefined)));
+      ).pipe(
+        Effect.map(
+          (rows) =>
+            new Map(rows.filter((row): row is readonly [string, Item] => row !== undefined)),
+        ),
+      );
+      const failedDecisions = failureDecisions(failed, failedItems);
 
       // The GitHub repo of each project whose checkout is on GitHub, whatever
       // its tracker: the same read the pull-request landing makes, cached per

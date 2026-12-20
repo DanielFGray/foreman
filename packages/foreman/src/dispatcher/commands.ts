@@ -31,7 +31,7 @@ import {
 import type { Authored, InterventionTarget, Unreviewed } from "./model.ts";
 import type { Climbing } from "./fleet-state.ts";
 import { makeDispatch } from "./dispatch.ts";
-import { DispatcherState } from "./state.ts";
+import { DispatcherState, makeFailures } from "./state.ts";
 import { makeIntervention } from "./intervention.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeReading } from "./reading.ts";
@@ -55,6 +55,7 @@ export const makeCommands = Effect.gen(function* () {
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
   const { commanded } = yield* makePolicyModule;
+  const { clearFailure } = yield* makeFailures;
   const {
     projectFor,
     tipOf,
@@ -272,6 +273,9 @@ export const makeCommands = Effect.gen(function* () {
     retry: (task: Item) =>
       commanded(
         Effect.gen(function* () {
+          // The operator's retry is what clears a repeated dispatch failure:
+          // until then the task is held out of the queue as a decision.
+          yield* clearFailure(task.id);
           const pipeline = runningPipeline(
             (yield* SubscriptionRef.get(state)).pipelines,
             task.project,

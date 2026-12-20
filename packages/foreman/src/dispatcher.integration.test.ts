@@ -1680,7 +1680,7 @@ describe("Dispatcher tick", () => {
       expect(rowFor(fresh, task.id, "retry")).toBeUndefined();
       const decision = rowsForView("attention", held).find((row) => row.key === task.id);
       expect(decision?.detail).toContain("harness would not start");
-      expect(decision?.detail).toContain("systemctl --user restart foreman.service");
+      expect(decision?.detail).toContain("retry the task");
       expect(rowFor(held, task.id, "retry")).toBeUndefined();
       world.spawnFails.clear();
       yield* tick(world);

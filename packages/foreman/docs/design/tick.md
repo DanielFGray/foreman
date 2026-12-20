@@ -53,7 +53,8 @@ until the next landing attempt, or until the plan stops landing the task. Both
 are events of foreman's own doing. A dispatch failure is observed by trying, and the trying is what must stop: the
 worktree that made `open` fail will still exist next tick, so a retry learns
 nothing. Two identical failures for a task stop it being offered and surface it
-as a decision with the error on the row. The tally is in-process, not durable —
+as a decision with the error on the row. The row's retry clears the tally and
+offers the task again, so no restart is needed. The tally is in-process, not durable —
 a restart forgets it and costs two attempts to relearn — because the count is a
 property of foreman's attempts, not of the task, and the task store has no
 place for it. The tasks themselves stay safe in the queue either way.
