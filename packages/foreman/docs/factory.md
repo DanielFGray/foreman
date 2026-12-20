@@ -146,16 +146,25 @@ git reads (`scripts/first-reading.ts` measures the wait).
   four tokens (`MIN_GAP` in `src/pipeline-layout.ts`). A block's rate label
   still counts every waiting token at it, queued or not
   (`packages/foreman-herdr/factory/drawing.js`, `floor.js`).
-- **Agent strip** (`agent-strip.js`, `agent-strip-view.js`). Under the header,
-  icons show the live Claude, Codex, Pi and OpenCode terminals on this machine,
-  including child terminals with no pane. The "other" group comes first,
-  followed by groups for registered projects. The deepest project checkout
-  that contains the terminal's current folder owns the terminal. Within a
-  group, a live child follows its parent and has a smaller glyph.
-  Each ring shows working, needs you, idle or done. Hover shows the terminal
-  name, its task title when known from the `fm.task` label, model when reported
-  or set on the command line, and age since the terminal started. Left-click
-  runs `agent.focus`. Right-click opens the terminal menu.
+- **Agent rail and strip** (`agent-strip.js`, `agent-rail-view.js`,
+  `agent-strip-view.js`). One list model (`agentRailModel`) feeds two
+  densities:
+  - _Side rail_ (`part: "rail"`): collapsible vertical list of every terminal
+    `agents()` lists across local and remote machines, its live child helpers,
+    and unlisted harness terminals. Shows program icon, `space · tab`, remote
+    machine, foreman project/task/model, time in status (`AgentInfo.since`),
+    pins (via `terminal.pin`), and helper sub-agent trees. Groups by urgency
+    (`Needs you` / `Done` / `Working` / `Idle`) or by space (synced through
+    `shared("agents.sort")`) and publishes the focusable stepping order with
+    `setAgentOrder` for `alt-up`/`alt-down`. Collapsing resizes the
+    `agent-rail` layout block through `layout.resize`.
+  - _Top-bar strip_ (`agent-strip-view.js`): collapsed horizontal icon view of
+    the same model. Hover shows name, `space · tab`, machine, project, task
+    title, model, time in status (`AgentInfo.since`), and status.
+  Left-click focuses the pane in place (`focusAgent`, falling back to
+  `terminal.peek` for pane-less helpers). In the expanded rail, a waiting
+  agent's row opens its card and its Open button focuses the terminal.
+  Right-click opens the terminal menu.
 - **Terminal chips** (`handsOf` in `packages/foreman-herdr/factory/floor.js`).
   Terminals in the agent strip leave the chip row. Other terminals appear in
   the action row of the project whose deepest checkout contains their live
@@ -167,7 +176,11 @@ git reads (`scripts/first-reading.ts` measures the wait).
   draws them). herdr has no menu API for a mod, so a right-click opens a
   `popup` overlay at the pointer that is another copy of this mod
   (`part: "menu"`), with the items as props. An item with a confirm text asks
-  on its first click and runs on its second. A chip's menu: show (by the
+  on its first click and runs on its second. A terminal's menu
+  (`openTerminalMenu` in `show.js`, the same for chips, the top-bar strip and
+  the rail) leads with the question a waiting Claude Code agent asks, read
+  from hc as the menu opens, so no copy of the mod keeps question state for
+  another. A chip's menu: show (by the
   placement rule), move to a window, rename (`pane.rename`, through a text
   input in the popup) and end (`terminal.kill`, with confirm). A card's
   and a tile's menu has, for each space of the card or tile: select
@@ -200,21 +213,21 @@ git reads (`scripts/first-reading.ts` measures the wait).
     memory pressure: `brownout` when `some` reaches 10%, `blackout` when
     `full` reaches 5% (both show the "no power" icon). The tooltip says each
     in words (`meterOf` in `power.js`). It reads the `Hud` stream, which
-    carries no history, so the meter has no sparkline; the power tab has the
+    carries no history, so the meter has no sparkline; the Power section has the
     graph. Without a power reading or a free-memory figure there is no meter.
-  - _The power tab_ of the side panel (`info` and `power` switch at its top)
+  - _The Power section_ of the agent rail
     has the history graph (used memory against the machine, and `some`
     pressure; a toggle picks the 5 s, 1 min, 10 min or 1 h level), the
     leftovers, the consumers (projects, tasks, terminals with their top
     processes) and the kernel's recent OOM kills. A leftover is a process in no
-    terminal's tree; the tab lists those of 256 MiB or more with the "no input"
+    terminal's tree. The rail lists those of 256 MiB or more with the "no input"
     icon (`LEFTOVER_MIN_BYTES`: a smaller one is not worth a click). Its `end`
     button arms on a right-click, the next click runs
     `kill` through the mod's `exec`, only while the pid still carries the name
     it was read with. Foreman never ends a leftover itself.
   - _Findings_ gain `hog` (a task or project holding 30% of the machine, or the
     top consumer while the grid is under pressure) and `leftover`; a click on
-    either opens the power tab. The icons are `packages/foreman-herdr/factory/icons/*.svg`.
+    either opens the Power section. The icons are `packages/foreman-herdr/factory/icons/*.svg`.
 - **Terminals start and end on the floor.** A plus icon ("Start a shell or
   agent in this project") follows the chips in each card's action row, and sits in the
   header of each tile with a folder. A click opens a row of choices: `shell` and
@@ -298,10 +311,9 @@ git reads (`scripts/first-reading.ts` measures the wait).
   when it opens, and only its title bar drags it: its body stops every press.
 - **A card answers what an agent waits on.** Claude Code reports its state to
   its terminal (OSC 7501, the Program Status Protocol), and `hc get` keeps the
-  report. For each blocked or errored Claude Code agent the floor reads that
-  status (`question.js`) into one ask, `{ kind, question, options }`, and shows
-  a card in "needs you", under the selected token, and at the top of the chip's
-  right-click menu. There are three kinds:
+  report. For each blocked or errored Claude Code agent the rail reads that
+  status and shows a card when you expand the agent. The right-click menu
+  reads the status again when it opens. There are three kinds of card.
   - `question`: `answer: <question> (<A> · <B>)`. A click on an option presses
     down once per option above it, then Enter, which submits a lone question.
     One of several questions, and multi-select, are answered in the terminal.
@@ -314,7 +326,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
     in the text). The card has one button, Continue, which sends the message
     `continue`. A login error has no Continue, only the terminal. The card only
     shows: foreman's own workers are stopped by the dispatcher after
-    `stallGraceMinutes`, and the floor never presses Continue itself.
+    `stallGraceMinutes`, and the rail never presses Continue itself.
 
   The keys go only while the terminal's screen shows the ask (`refusal`): the
   question and every option, or the permission's target and exactly its
@@ -323,7 +335,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
 
   A sent answer is checked (`deliveryOf`). Five seconds after it, if the agent
   still waits in the same wait and the screen still shows the ask, the card
-  turns red with Retry. If the screen moved on, the floor reads the ask again.
+  turns red with Retry. If the screen moved on, the rail reads the ask again.
   Ten minutes after the send an unarrived answer expires: the card says "not
   delivered" and shows its options again. The menu popup (a separate copy of
   the mod) sends without this check.
@@ -337,7 +349,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
   (`split`), in its own space and tab (`tab`), or in the layout's terminal block
   below the floor (`main`). `split` and `tab` run herdr-app's `agent.focus`; an
   agent block shows the agent it chose. `main` runs `pane.focus` on
-  the terminal's pane, which selects its space and tab. The side panel's
+  the terminal's pane, which selects its space and tab. The selected task inspector's
   `agent` button does the same for the selected token (the pipeline window's
   inspector has one for each task at the selected block); with any choice but `window`, a `window` button beside it
   opens the window instead.
@@ -377,7 +389,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
   from the live tokens, so a label agrees with the tokens under it. A block
   with a recorded run time also shows its p50 after the rate ("2.1/h · 8m"),
   from the runs that closed at the block itself, failed ones too.
-- **Findings.** The side panel lists what the production numbers say, one
+- **Findings.** The agent rail lists what the production numbers say, one
   sentence each ("verify in foreman takes 8 min (p90 14 min): 2.5 h over 12
   runs; 3 tasks wait"). The total is the measured time of the block's runs in
   the production tab's range (`RunTime.total`), so a check's total is the time
@@ -446,8 +458,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
   label: the floor and production tabs, the needs-you, working and idle
   counts, pause or resume, the say button, the slot count with − and + (the
   window bar shows how many run), tidy, and stop following. The status follows in one strip that
-  clips at the right edge: a lost connection, the last action's result while
-  the side panel is hidden, the reading's time, what the floor follows. A
+  clips at the right edge: a lost connection, the last action's result, the reading's time, what the floor follows. A
   status that changes never moves a control. The fleet's state and the
   machine meter are in the window bar, which every space shows.
 - **Plan usage** (`usage-bar.js`) is herdr-app's `usage` mod copied into
@@ -469,7 +480,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
 - **Alert icons.** A `line`-scope alert (a stopped pipeline, an unreachable
   tracker, a held project) puts a red "!" on the project's card header; a
   `task` or `floor` alert has no icon. The tooltip gives the reason, and a
-  click opens the project's pipeline window. The side panel still lists every
+  click opens the project's pipeline window. The agent rail lists every
   alert with its actions (`alertMarksOf` in `packages/foreman-herdr/factory/floor.js`).
 - **The window bar** (`part: "bar"`, `packages/foreman-herdr/factory/chrome-bar.js`) replaces the
   layout's title strip, tab row's panel toggles, sidebar footer buttons and clock.
@@ -518,15 +529,17 @@ git reads (`scripts/first-reading.ts` measures the wait).
   on a count dims everything but that group's cards and chips, the same dimming
   as the switcher; a second click clears it. With the floor focused, N selects
   and scrolls to the next agent of the group (need-you when none is chosen) and
-  Enter shows it; Escape clears the group. The side panel lists each such agent as a row,
-  longest waiting first, and a click shows its terminal where `factory_terminals`
-  says.
-- **The side panel** shows the selected token and the alerts, each with its
-  actions. An action that ends or discards work (`cancel`, `close`, `kill`,
-  `complete`, `release`, `requeue-fresh`) asks for a second click. Its `hide`
-  button hides it until the selection changes; while it is hidden, the top
-  bar has a panel icon that shows it again, and the status strip shows the
-  last action's result.
+  Enter shows it; Escape clears the group. The agent rail shows each
+  blocked agent with a one-line summary of its question or alert. Clicking
+  the row expands its card with answer keys and task actions. Open shows the
+  terminal directly. Alerts without a rail agent have their own Needs you
+  rows, including an Open button when the task has a terminal.
+- **The selected-task inspector** shows the selected token, its terminal and
+  actions. Its hide button hides it until a selection changes. The agent rail
+  shows the result of its own actions and the floor's status strip shows the
+  result of floor actions. An action that ends or discards work
+  (`cancel`, `close`, `kill`, `complete`, `release`, `requeue-fresh`)
+  asks for a second click.
 
 ## Connection
 
@@ -560,6 +573,20 @@ a block that drags the window (root `"titlebar": "none"`):
   "size": { "px": 32 },
   "window_drag": true,
   "content": { "mod": "factory", "props": { "part": "bar" } }
+}
+```
+
+The shipped layout places the collapsible agent rail inside `sheet` in
+`foreman-left.json`. Other layouts can mount the same block:
+
+```json
+{
+  "id": "agent-rail",
+  "type": "block",
+  "size": { "px": 260 },
+  "min": 44,
+  "max": 420,
+  "content": { "mod": "factory", "props": { "part": "rail" } }
 }
 ```
 

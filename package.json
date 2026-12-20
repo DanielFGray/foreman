@@ -2,8 +2,7 @@
   "name": "foreman-workspace",
   "private": true,
   "workspaces": [
-    "packages/*",
-    "packages/foreman-canvas/tools"
+    "packages/*"
   ],
   "scripts": {
     "test": "bun run --filter '*' test",

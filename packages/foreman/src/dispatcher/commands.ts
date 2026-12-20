@@ -15,7 +15,8 @@ import { Paths } from "../paths.ts";
 import { openAgentOf } from "../run-step.ts";
 import { handsOn, isUnderReview, place } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
+import { isRound, lapAuthor, MAX_ROUNDS, reviewedBy, roundsOf } from "../lap.ts";
+import { blockedReasonOf } from "tasks";
 import { freeSlots, isLive, newWorkspace, runningPipeline, workspaceOf } from "./placement.ts";
 import { Tracker } from "../tracker.ts";
 import { freshSession, killLogLine, makeAgents, runFor, spawnAs } from "./agents.ts";
@@ -464,6 +465,14 @@ export const makeCommands = Effect.gen(function* () {
      * together, and each ends only with its own exit. A caller with no role
      * names it on the newest open agent run.
      *
+     * Any agent run but a correction round may also name a blocked ending
+     * (`blocked-<reason>`), which no block declares: it ends the run with no
+     * route, and settle parks the task (`docs/agent-exits.md`, "Blocked").
+     * `decision` and `prerequisite` say another task holds this one, and
+     * their park clears when that task closes, so each is refused while no
+     * open task blocks it: the park would clear at once and the next agent
+     * would meet the same wall.
+     *
      * An author may not hand on a branch that no longer merges into its
      * target: an exit whose route reaches a review or a land (`handsOn`) is
      * refused with the conflicting paths, and nothing is written. The author is still live
@@ -482,7 +491,22 @@ export const makeCommands = Effect.gen(function* () {
           const open = openAgentOf(pipeline, task, role);
           if (open === undefined) return { _tag: "NoRun" } as const;
           const { block } = open;
-          const exit = block.exits.find((candidate) => candidate.name === name);
+          const blocked = isRound(open.run) ? undefined : blockedReasonOf(name);
+          if (
+            (blocked === "decision" || blocked === "prerequisite") &&
+            !(yield* tracker.blocked(task.id))
+          ) {
+            return {
+              _tag: "NoBlocker",
+              block: block.id,
+              reason: blocked,
+              project: task.project,
+            } as const;
+          }
+          const exit =
+            blocked === undefined
+              ? block.exits.find((candidate) => candidate.name === name)
+              : { id: name, name };
           if (exit === undefined) {
             return {
               _tag: "Undeclared",
@@ -495,6 +519,7 @@ export const makeCommands = Effect.gen(function* () {
             open.run.role === "author" &&
             conflict !== undefined &&
             pipeline !== undefined &&
+            blocked === undefined &&
             handsOn(pipeline, exit)
           ) {
             return { _tag: "Conflicts", block: block.id, paths: conflict.paths } as const;

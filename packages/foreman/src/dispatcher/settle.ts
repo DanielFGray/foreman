@@ -35,7 +35,7 @@ import {
   roleAtWork,
   submissionOf,
 } from "../lap.ts";
-import { openAgentOf, stoppedAt } from "../run-step.ts";
+import { blockedOf, openAgentOf, stoppedAt } from "../run-step.ts";
 import { Tracker } from "../tracker.ts";
 import { makeAgents, runAttributes } from "./agents.ts";
 import { awaitingLanding, endedAt, isBusy, isLive, runningPipeline } from "./placement.ts";
@@ -227,11 +227,24 @@ export const makeSettle = Effect.gen(function* () {
     // reading taken before it, so they leave these alone. A review verdict
     // already named on the branch's tip settles by its own route instead: a
     // return goes back to its author with its charge, and an approval to the
-    // landing, which records the conflict itself.
+    // landing, which records the conflict itself. A blocked ending settles by
+    // its own route too: the task parks whatever the branch, and the blocker
+    // is what the next agent would meet first.
     const overtaken = current.stale.filter(
-      ({ task }) => pipelineOf(task) !== undefined && !judgedAt(task, task.tip),
+      ({ task }) =>
+        pipelineOf(task) !== undefined &&
+        !judgedAt(task, task.tip) &&
+        blockedOf(task, "review") === undefined &&
+        blockedOf(task, "author") === undefined,
     );
     const returned = new Set(overtaken.map(({ task }) => task.id));
+
+    // A reviewer's blocked ending decides the lap whatever its correction
+    // round does: the round cannot name one, and the blocker is what its
+    // author waits on. So the handoff waits only for the review pane, and a
+    // round that stops or waits beside it is no stop of its own. The round
+    // places the task at its author, so the task is in `working`, not `review`.
+    const reviewBlocked = (task: Item) => blockedOf(task, "review") !== undefined;
 
     // Landing writes to the operator's checkout, so it waits for the policy
     // like every step that spends: an approved branch stays approved. The
@@ -308,25 +321,47 @@ export const makeSettle = Effect.gen(function* () {
     // here, before the run closes, because a charging exit wired onward (a
     // drawn cycle) never passes the return path that charges the others.
     yield* Effect.forEach(
-      current.review.filter(({ task, worker }) => {
-        const pipeline = pipelineOf(task);
-        return (
-          pipeline !== undefined &&
-          !returned.has(task.id) &&
-          (worker === undefined || !isBusy(worker)) &&
-          endedAt(pipeline, task)
-        );
-      }),
+      [...current.review, ...current.working.filter(({ task }) => reviewBlocked(task))].filter(
+        ({ task, worker }) => {
+          const pipeline = pipelineOf(task);
+          if (pipeline === undefined || returned.has(task.id)) return false;
+          if (reviewBlocked(task)) {
+            const pane = worker?.roles.get("review");
+            return pane === undefined || !isBusy(pane);
+          }
+          return (worker === undefined || !isBusy(worker)) && endedAt(pipeline, task);
+        },
+      ),
       ({ task, worker }) =>
         Effect.gen(function* () {
-          const role = roleAtWork(task);
+          const role = reviewBlocked(task) ? "review" : roleAtWork(task);
           // The commits an author that named no exit wrote close with its run.
           const project = role === "author" ? yield* projectFor(task.project) : undefined;
           const range = project ? yield* rangeOf(task, project) : undefined;
           // The author's terminal ends with its run, so a round resumes its
           // harness session: the id is read while the terminal is alive.
           if (role === "author" && worker !== undefined) yield* keepSession(task, worker);
-          yield* record(task, { _tag: "HandedOff", role, tip: task.tip, range }, pipelineOf(task));
+          const blocked = blockedOf(task, role);
+          const { row } = yield* record(
+            task,
+            { _tag: "HandedOff", role, tip: task.tip, range },
+            pipelineOf(task),
+          );
+          // A blocked run released and parked the task (`held` in
+          // `run-step.ts`): its pane has nothing left to do, and nothing else
+          // will end it.
+          if (blocked === undefined || row.park === undefined) return;
+          if (blocked.reason === "stale-brief" || blocked.reason === "environment") {
+            return yield* parkStopped(task, worker, row.park);
+          }
+          yield* tracker.log(
+            task.id,
+            `foreman: ${row.park}. No attempt was counted. The park clears when the task that blocks ${task.id} closes, and the task is queued again.`,
+          );
+          if (blocked.reason === "decision") {
+            yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${row.park}`);
+          }
+          yield* stopAgents(worker);
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning(`closing the handoff of ${task.id} failed: ${String(error)}`),
@@ -419,7 +454,9 @@ export const makeSettle = Effect.gen(function* () {
     yield* Effect.forEach(
       current.owned.filter(({ task, worker }) => {
         // A hand worker is never settled: its turn ending is not the end of the task.
-        if (worker.owner !== "foreman" || returned.has(task.id)) return false;
+        if (worker.owner !== "foreman" || returned.has(task.id) || reviewBlocked(task)) {
+          return false;
+        }
         const pipeline = pipelineOf(task);
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
         return (

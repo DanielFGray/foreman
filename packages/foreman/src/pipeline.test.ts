@@ -1102,6 +1102,7 @@ describe("exits", () => {
             { id: "approved", name: "approved", to: "queue" },
             { id: "Bad_Name", name: "Bad_Name", to: "land-gate" },
             { id: "stopped", name: "stopped", to: "land-gate" },
+            { id: "blocked-decision", name: "blocked-decision", to: "land-gate" },
             { id: "loose", name: "loose", to: "nowhere" },
           ]),
         ),
@@ -1115,6 +1116,7 @@ describe("exits", () => {
       "review: the exit Bad_Name is not lower-case words and hyphens",
       'review: the exit Bad_Name has the id "Bad_Name", not lower-case letters and hyphens',
       "review: stopped is how a run stops with no exit, not an exit",
+      "review: blocked-decision is a blocked ending every agent has, not a drawn exit",
     ]);
   });
 

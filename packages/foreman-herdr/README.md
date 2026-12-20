@@ -94,9 +94,9 @@ together.
 
 ## Install
 
-1. Link the mods into the app's home (`$HERDR_APP_HOME/mods`, default
-   `~/.config/herdr-app/mods`), so they stay versioned with the schema. Safe to
-   re-run:
+1. Link the mods and the layouts into the app's home (`$HERDR_APP_HOME/mods` and
+   `/layouts`, default `~/.config/herdr-app`), so they stay versioned with the
+   schema. Safe to re-run:
 
    ```sh
    packages/foreman-herdr/scripts/install-mods
@@ -107,6 +107,29 @@ together.
    ```sh
    herdr-app do pane.split '{"direction":"right","mod":"foreman"}'
    ```
+
+## Tab row (`part: "tabs"`)
+
+The `factory` mod renders a tab row for the active space's `SpaceInfo.tabs`
+when given `"props": { "part": "tabs" }`. The versioned layout
+`layouts/foreman-left.json` places it as the `factory-tabs` block between
+`factory-bar` and `factory-split`, and `scripts/install-mods` links that file
+into `$HERDR_APP_HOME/layouts`. If a real `foreman-left.json` already stands
+there, the script fails on it: move it away, then re-run. Panel toggles, fleet
+state, plan usage and window buttons stay in the `factory-bar` (`part: "bar"`)
+block. The "+" button opens herdr-app's `new-menu` chooser.
+
+## Pane header (`part: "pane"`)
+
+The `factory` mod draws the header of each pane when the layout gives the pane
+`"header": { "content": { "mod": "factory", "props": { "part": "pane" } } }`,
+as `layouts/foreman-left.json` does. A right-click on the header opens the
+pane's menu through the factory's menu part; the items are in `factory/pane.js`.
+
+A move ("Move to space…") opens the `move-pane` part, a popup over the spaces on
+the pane's machine. It parks the terminal, labels it into the target space's
+tab, waits until the pane shows there, then selects that space, tab and pane.
+A mod pane has no terminal, so its menu offers no move.
 
 ## Props
 

@@ -95,6 +95,24 @@ layer(SeededStore)("the seeded store", (it) => {
       }),
     );
 
+    it.effect(
+      "blocked answers by ready's rule: an epic whose children all closed blocks nothing",
+      () =>
+        Effect.gen(function* () {
+          const tasks = yield* Tasks;
+          const epic = yield* tasks.add({ title: "Gate", project: "gated", type: "epic" });
+          const child = yield* tasks.add({ title: "Gate child", project: "gated", parent: epic });
+          const waiter = yield* tasks.add({ title: "Waiter", project: "gated" });
+          expect(yield* tasks.blocked(waiter)).toBe(false);
+          yield* tasks.block(epic, waiter);
+          expect(yield* tasks.blocked(waiter)).toBe(true);
+          expect((yield* tasks.ready("gated")).map((item) => item.id)).toEqual([child]);
+          yield* tasks.send(child, "done");
+          expect(yield* tasks.blocked(waiter)).toBe(false);
+          expect((yield* tasks.ready("gated")).map((item) => item.id)).toEqual([waiter]);
+        }),
+    );
+
     it.effect("get returns status, labels, parent; dependencies and logs sit beside it", () =>
       Effect.gen(function* () {
         const tasks = yield* Tasks;

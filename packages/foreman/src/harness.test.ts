@@ -13,6 +13,12 @@ describe("launchArguments", () => {
       "--effort",
       "low",
     ]);
+    expect(launchArguments({ kind: "antigravity", model, thinking: "high" })).toEqual([
+      "--model",
+      "m",
+      "--effort",
+      "high",
+    ]);
     expect(launchArguments({ kind: "codex", model, thinking: "low" })).toEqual([
       "--model",
       "m",
@@ -48,6 +54,32 @@ describe("harnessLaunch", () => {
       "m",
       "do the task",
     ]);
+    expect(harnessLaunch({ ...base, kind: "antigravity", thinking: "high" }).argv).toEqual([
+      "agy",
+      "--mode",
+      "auto",
+      "--sandbox",
+      "--settings",
+      '{"trustedWorkspaces":["/w/t1"]}',
+      "--model",
+      "m",
+      "--effort",
+      "high",
+      "-i",
+      "do the task",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "antigravity", role: "review" }).argv).toEqual([
+      "agy",
+      "--mode",
+      "plan",
+      "--sandbox",
+      "--settings",
+      '{"trustedWorkspaces":["/w/t1"]}',
+      "--model",
+      "m",
+      "-i",
+      "do the task",
+    ]);
   });
 
   test("resumes a stored session with the prompt as its next message", () => {
@@ -72,6 +104,20 @@ describe("harnessLaunch", () => {
       "--session",
       "s1",
       "--prompt",
+      "do the task",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "antigravity", resume: "s1" }).argv).toEqual([
+      "agy",
+      "--mode",
+      "auto",
+      "--sandbox",
+      "--settings",
+      '{"trustedWorkspaces":["/w/t1"]}',
+      "--model",
+      "m",
+      "--resume",
+      "s1",
+      "-i",
       "do the task",
     ]);
   });

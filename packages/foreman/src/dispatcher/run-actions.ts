@@ -128,7 +128,7 @@ export const makeRunActions = Effect.gen(function* () {
    * leaves the queue for the operator, and no rung is charged. The step
    * decides the park and its reason; this tells the operator.
    */
-  const parkStopped = (task: Item, worker: Worker, park: string) =>
+  const parkStopped = (task: Item, worker: Worker | undefined, park: string) =>
     Effect.gen(function* () {
       yield* tracker.log(task.id, `foreman: ${park}. It is yours now.`);
       yield* fleet.notify("Needs a decision", `${task.id} ${task.title}: ${park}`);

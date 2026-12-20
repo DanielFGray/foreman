@@ -5,10 +5,10 @@
  *
  * A JS string may hold a lone UTF-16 surrogate (a title cut through an emoji
  * is enough), and `JSON.stringify` sends one as a `\udXXX` escape that strict
- * parsers refuse: Godot's refuses the whole message. And a client whose
- * strings end at NUL (Godot's, C's) cannot hold U+0000, so it reads another
- * string than the one sent. So each string and each object key is made
- * sendable first: a lone surrogate becomes U+FFFD, as
+ * parsers reject, failing the whole message. The U+0000 rule is kept
+ * for a client whose strings end at NUL (C-style strings), which would read
+ * a different string than the one sent. So each string and each object key is
+ * made sendable first: a lone surrogate becomes U+FFFD, as
  * `String.prototype.toWellFormed` defines, and so does U+0000. Decoding is
  * Effect's own.
  */

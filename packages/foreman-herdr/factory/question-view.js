@@ -7,7 +7,7 @@ import { button, card } from "./parts.js";
 
 const TITLE = { question: "question", permission: "approval", stopped: "stopped" };
 
-// `entry` is { ask, sent, delivery, lost } from the floor's cache. `sent` is
+// `entry` is { ask, sent, delivery, lost } from the rail's cache. `sent` is
 // { label, index, at }; `delivery` is "undelivered" once the agent did not
 // react (red, with Retry); `lost` is a label whose answer never arrived in
 // time. `on.answer(index, cx)` picks an option, which the screen may refuse

@@ -1,6 +1,7 @@
 import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Option, Result } from "effect";
 import {
+  antigravityLoginFrom,
   claudeLoginFrom,
   codexLoginFrom,
   cursorLoginFrom,
@@ -271,6 +272,21 @@ describe("the status decoders", () => {
     expect(cursorLoginFrom(CURSOR_SIGNED_OUT)).toMatchObject({ _tag: "Unread", permanent: true });
   });
 
+  test("agy login --status: exit code decides signed in vs signed out, and models route per quota group", () => {
+    const signedIn: LoginReading = {
+      sole: new Map([["antigravity", antigravityLoginFrom(0)]]),
+      opencode: Option.none(),
+    };
+    expect(
+      spendsOf(routeOf({ harness: "antigravity", model: "gemini-4-neon-high" }), signedIn),
+    ).toEqual(spendsAccount({ vendor: "google", login: "gemini" }));
+    expect(
+      spendsOf(routeOf({ harness: "antigravity", model: "claude-sonnet-5-5-medium" }), signedIn),
+    ).toEqual(spendsAccount({ vendor: "google", login: "claude-gpt" }));
+    expect(antigravityLoginFrom(1)).toMatchObject({ _tag: "Unread", permanent: true });
+    expect(antigravityLoginFrom(2)).toMatchObject({ _tag: "Unread", permanent: false });
+  });
+
   test("opencode auth list: each provider id with the method of its first connection", () => {
     const connections = opencodeConnectionsFrom(OPENCODE_AUTH_LIST);
     expect(Result.map(connections, (map) => map.get("claude-agent"))).toEqual(
@@ -286,6 +302,8 @@ describe("usageSourceOf", () => {
     ["openai", "subscription", { _tag: "Probe", probe: "codex" }],
     ["opencode", "go", { _tag: "Probe", probe: "go" }],
     ["cursor", "subscription", { _tag: "Probe", probe: "cursor" }],
+    ["google", "gemini", { _tag: "Probe", probe: "antigravity-gemini" }],
+    ["google", "claude-gpt", { _tag: "Probe", probe: "antigravity-claude-gpt" }],
   ] as const)("%s %s is read by its probe", (vendor, login, source) => {
     expect(usageSourceOf(spendsAccount({ vendor, login } as never))).toEqual(source);
   });

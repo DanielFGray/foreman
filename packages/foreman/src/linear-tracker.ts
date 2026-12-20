@@ -269,6 +269,13 @@ export const linearTracker = (
         }).pipe(Effect.ensuring(forget(blocked.project)));
       }).pipe(Effect.mapError(fail(`blocks ${first} ${second}`)));
 
+    const blocked = (task: string) =>
+      Effect.gen(function* () {
+        const { project, identifier } = yield* issueOf(task);
+        const issue = (yield* snapshot(project)).issues.get(identifier);
+        return issue !== undefined && hasOpenBlocker(issue);
+      }).pipe(Effect.mapError(fail(`blocked ${task}`)));
+
     const claim = (task: string) =>
       writing("claim")(task, (read, identifier) =>
         Effect.gen(function* () {
@@ -315,6 +322,7 @@ export const linearTracker = (
       refresh: (project) => refresh(project).pipe(Effect.mapError(fail(`read ${project}`))),
       lookup,
       blocks,
+      blocked,
       // A closed issue the open list leaves out joins the snapshot at its first
       // `lookup`, so an issue still unknown here has no page to name.
       url: (task) =>
@@ -513,6 +521,10 @@ const blockersOf = (issue: IssueNode) =>
     .filter((relation) => relation.type === "blocks")
     .map((relation) => relation.issue);
 
+/** Whether an unclosed issue blocks `issue`: what holds it out of `ready`. */
+const hasOpenBlocker = (issue: IssueNode): boolean =>
+  blockersOf(issue).some((blocker) => !closedTypes.has(blocker.state.type));
+
 /** The issue as foreman's `Item` (docs/issue-trackers.md, "The issue as an `Item`"). */
 export const itemOf = (
   project: string,
@@ -569,7 +581,7 @@ const statusOf = (issue: IssueNode): Status => {
       return "canceled";
   }
   if (issue.assignee !== null) return "in_progress";
-  if (blockersOf(issue).some((blocker) => !closedTypes.has(blocker.state.type))) return "blocked";
+  if (hasOpenBlocker(issue)) return "blocked";
   return "open";
 };
 

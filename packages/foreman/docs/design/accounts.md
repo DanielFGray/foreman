@@ -46,6 +46,8 @@ view. Metered usage walls use the same account name.
 | `claude`                        | the claude login                             |
 | `codex`                         | the codex login                              |
 | `cursor`                        | the cursor login                             |
+| `antigravity`, `claude-*`/`gpt-*` | the antigravity login (`google claude-gpt`) |
+| `antigravity`, any other model  | the antigravity login (`google gemini`)      |
 | `opencode`, `claude-agent/...`  | the claude login                             |
 | `opencode`, any other `p/...`   | opencode's connection for provider id `p`    |
 | `opencode`, no `provider/` part | none: no connection is named                 |
@@ -64,6 +66,7 @@ command is the program's own answer about which login it will use.
 | claude   | `claude auth status --json`         |
 | codex    | `codex login status`                |
 | cursor   | `cursor-agent status --format json` |
+| antigravity | `agy login --status` (exit code only) |
 | opencode | `opencode auth list --format json`  |
 
 - **Only the fields the derivation needs are decoded.** `claude auth status`
@@ -192,6 +195,14 @@ the ordinary rung is chosen again once the account resets.
 - **One reading per tick.** A tick observes twice — before it acts and again
   before it fills — and both observations use the same account reading. Serve
   republishes the latest status-line data or cached endpoint fallback.
+- **google (antigravity) splits one login into two paced accounts.**
+  `agy usage --json` reports two separate quota groups ("Gemini Models" and
+  "Claude and GPT models"), each with a 5-hour (300 min) and weekly (10080 min)
+  `remaining_fraction` and an optional `reset_time` (omitted while unused at
+  100% remaining). Foreman routes Gemini models to `google gemini` and
+  third-party Claude/GPT models to `google claude-gpt`, sharing one cached
+  `agy usage --json` call across both accounts within a tick so spending one
+  group never blocks the other.
 - **openai is asked through `codex app-server`.** There is no endpoint to call:
   chatgpt.com refuses a plain request for a plan's remaining allowance, and the
   app server is the signed-in client that will answer. It reads EOF on stdin as
