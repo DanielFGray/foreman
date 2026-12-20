@@ -137,6 +137,21 @@ describe("harnessLaunch", () => {
     expect(harnessLaunch({ ...base, kind: "codex", session: "s1" }).argv).not.toContain("s1");
   });
 
+  test("lets a codex author commit in a linked worktree, and adds nothing in the checkout", () => {
+    const roots = (argv: ReadonlyArray<string>) =>
+      argv.flatMap((arg, at) => (argv[at - 1] === "--add-dir" ? [arg] : []));
+    const inWorktree = { ...base, kind: "codex", directory: "/w/t1", repository: "/r/app" };
+    const expected = [
+      "/r/app/.git/worktrees/t1",
+      "/r/app/.git/objects",
+      "/r/app/.git/refs",
+      "/r/app/.git/logs",
+    ];
+    expect(roots(harnessLaunch(inWorktree).argv)).toEqual(expected);
+    expect(roots(harnessLaunch({ ...inWorktree, resume: "s1" }).argv)).toEqual(expected);
+    expect(roots(harnessLaunch({ ...inWorktree, directory: "/r/app" }).argv)).toEqual([]);
+  });
+
   test("runs codex in a process of its own, so the rung's model holds", () => {
     expect(harnessLaunch({ ...base, kind: "codex" }).argv.slice(0, 2)).toEqual([
       "codex",

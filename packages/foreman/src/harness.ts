@@ -3,7 +3,7 @@
  * and first prompt. Pure: the fleet adapter runs what this returns.
  */
 
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option } from "effect";
 import { usageWallScopeOf, type Seat, type UsageWallScope } from "./ladder.ts";
@@ -86,8 +86,22 @@ export const harnessLaunch = (options: {
       return {
         argv:
           resume === undefined
-            ? ["codex", "--no-daemon", ...launchArguments(options), prompt]
-            : ["codex", "resume", "--no-daemon", ...launchArguments(options), resume, prompt],
+            ? [
+                "codex",
+                "--no-daemon",
+                ...codexGitRoots(options),
+                ...launchArguments(options),
+                prompt,
+              ]
+            : [
+                "codex",
+                "resume",
+                "--no-daemon",
+                ...codexGitRoots(options),
+                ...launchArguments(options),
+                resume,
+                prompt,
+              ],
         env: {},
       };
     case "cursor":
@@ -149,6 +163,33 @@ export const harnessProgram = (kind: string): string =>
  * harness spells the level its own way; one with no such flag, or an entry
  * with no level, gets none, so the harness's own default applies.
  */
+/**
+ * The writable roots a codex author needs to commit in a linked worktree.
+ *
+ * A linked worktree keeps its index and HEAD in the checkout's
+ * `.git/worktrees/<name>`, and a commit writes the shared objects, refs and
+ * reflogs, all outside the worktree folder that codex's workspace-write
+ * sandbox allows. Codex keeps a worktree's git folder read-only unless that
+ * exact folder is a root (its parent is not enough), so each folder a commit
+ * writes is named on its own. `<name>` is the worktree folder's own name, as
+ * `git worktree add` names it; git adds a number only when that name is taken
+ * in the checkout, and a task's worktree name is its task id. `.git` itself
+ * stays read-only, so `packed-refs` cannot be rewritten: a commit works,
+ * deleting a packed branch does not. A launch in the checkout itself is no
+ * worktree and gets none.
+ */
+const codexGitRoots = (options: {
+  readonly directory: string;
+  readonly repository?: string | undefined;
+}): ReadonlyArray<string> => {
+  const { directory, repository } = options;
+  if (repository === undefined || repository === directory) return [];
+  return [`worktrees/${basename(directory)}`, "objects", "refs", "logs"].flatMap((folder) => [
+    "--add-dir",
+    `${repository}/.git/${folder}`,
+  ]);
+};
+
 export const launchArguments = (options: {
   readonly kind: string;
   readonly model: string | undefined;
