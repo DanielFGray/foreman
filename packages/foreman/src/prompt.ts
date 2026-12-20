@@ -24,11 +24,10 @@ import type { CatchUp } from "./repository.ts";
  * The messages workers receive.
  *
  * A worker has no memory of foreman and no way to ask it anything, so a prompt
- * carries everything the agent needs. An agent block's prompt has four
- * sections: the task, the workspace, the operator's instructions for the
- * block, and the exits. Foreman makes the first, second and fourth from the
- * task and the drawing, so a change to the drawing changes the prompt; the
- * operator writes the third, which is the most-tuned text in the system.
+ * carries everything the agent needs: the task, the workspace, a Ripwire task
+ * map when there is a real brief, the operator's instructions for the block,
+ * and the exits. The task and drawing determine the workspace and exits; the
+ * operator writes the instructions.
  *
  * Instructions are files `<name>.md`, read at dispatch time so an edit takes
  * effect on the next task without a restart. A file in the operator's
@@ -156,7 +155,7 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
                   Effect.gen(function* () {
                     const process = yield* spawner.spawn(
                       ChildProcess.make("ripwire", [
-                        run.worktree,
+                        (yield* fs.exists(run.worktree)) ? run.worktree : run.repository,
                         `--for=${run.task.title}\n${run.task.description}`,
                         "--token-budget=4000",
                       ]),
@@ -169,7 +168,9 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
                       ],
                       { concurrency: 3 },
                     ).pipe(Effect.map(([exitCode, out]) => [exitCode, out] as const));
-                    return Number(code) === 0 && /<sigs\b/.test(stdout) && !/total="0"/.test(stdout)
+                    if (Number(code) !== 0)
+                      return "## Ripwire task map\n\nRipwire failed. Start with the task and its definition of done.";
+                    return /<sigs\b[^>]*>\s*<d\b/.test(stdout)
                       ? `## Ripwire task map\n\nWhere to start reading for this task:\n\n${stdout.trim()}`
                       : "## Ripwire task map\n\nRipwire has no useful map for this task. Start with the task and its definition of done.";
                   }),
