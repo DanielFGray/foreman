@@ -124,7 +124,10 @@ export const sparkBars = (history) =>
 // the `Hud` stream's. Null when nothing says what is used.
 export const meterOf = (machine, available) => {
   if (machine === null || available === null) return null;
-  const { total, psi, load, cpu, cpuHistory } = machine;
+  const { total, psi, load, cpu } = machine;
+  // A reading from a daemon started before cpuHistory existed has none; the
+  // bar then draws no sparkline rather than throwing.
+  const history = machine.cpuHistory ?? [];
   const used = total - available;
   const share = total > 0 ? used / total : 0;
   const state = gridState(psi);
@@ -137,7 +140,7 @@ export const meterOf = (machine, available) => {
     text,
     state,
     cpu: cpuText,
-    history: cpuHistory,
+    history,
     load: load === null ? null : `load ${load.one.toFixed(2)}`,
     tip: [
       `${cpuText} of all cores since the last reading`,
