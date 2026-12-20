@@ -27,9 +27,9 @@ describe("open-terminal's commands", () => {
               () => Effect.sync(() => void offered.delete(spec.id)),
             ),
         };
-        const open = async (request: { project: string; directory: string }) => {
-          opened.push(request.project);
-          return `t-${request.project}`;
+        const open = async (request: { directory: string }) => {
+          opened.push(request.directory);
+          return "t-beta";
         };
         const scope = Scope.makeUnsafe();
         yield* Effect.forkIn(
@@ -46,7 +46,7 @@ describe("open-terminal's commands", () => {
         expect(command?.title).toBe("open shell in beta");
         const result = yield* command?.run ?? Effect.succeedNone;
         expect(result).toEqual(Option.some<CanvasCommand>({ _tag: "Attach", address: "t-beta" }));
-        expect(opened).toEqual(["beta"]);
+        expect(opened).toEqual(["/work/beta"]);
         yield* Scope.close(scope, Exit.void);
         expect([...offered.keys()]).toEqual([]);
       }),

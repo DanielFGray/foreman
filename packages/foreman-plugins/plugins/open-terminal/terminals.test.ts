@@ -98,9 +98,7 @@ describe("placement", () => {
         return JSON.stringify({ labels: { "herdr.space": "spP", "herdr.tab": "tbP" } });
       return JSON.stringify({ address: "t9" });
     };
-    expect(await openTerminal({ project: "p", directory: "/work/p", program: SHELL }, run)).toBe(
-      "t9",
-    );
+    expect(await openTerminal({ directory: "/work/p", program: SHELL }, run)).toBe("t9");
     expect(calls).toEqual([
       "hc ls --json",
       "hc get t4 --json",
@@ -133,7 +131,6 @@ describe.skipIf(!hcAvailable)("against hc", () => {
     () =>
       Effect.gen(function* () {
         const directory = folder();
-        const project = `opentest-${process.pid}`;
         const first = JSON.parse(
           yield* Effect.promise(() =>
             exec([
@@ -152,16 +149,22 @@ describe.skipIf(!hcAvailable)("against hc", () => {
           ),
         ).address as string;
         started.push(first);
-        // `hc run --bg` answers with the address; the listing may not show the
-        // terminal, or its labels, until hc has registered it.
+        // hc answers `hc run --bg` before it has listed the terminal, so wait for its labels.
         yield* waitFor(
           Effect.promise(async () => (await placementOf(directory)) !== undefined),
           "hc to list the project's terminal",
         );
-
-        const address = yield* Effect.promise(() =>
-          openTerminal({ project, directory, program: SHELL }),
+        // hc names a terminal's `where` after its folder or title. Ownership is by folder, so
+        // placement must still find this terminal when its `where` names another project.
+        yield* Effect.promise(() => exec(["hc", "label", first, "where=some-other-folder / 1"]));
+        yield* waitFor(
+          Effect.promise(
+            async () => (await labelsOfTerminal(first)).where === "some-other-folder / 1",
+          ),
+          "hc to show the other where label",
         );
+
+        const address = yield* Effect.promise(() => openTerminal({ directory, program: SHELL }));
         started.push(address);
         const labels = yield* Effect.promise(() => labelsOfTerminal(address));
         expect(labels["herdr.space"]).toBe("spOPENTEST");
@@ -172,7 +175,6 @@ describe.skipIf(!hcAvailable)("against hc", () => {
 
   test("a project with no terminal gets a space and a tab of its own", async () => {
     const address = await openTerminal({
-      project: `opentest-none-${process.pid}`,
       directory: folder(),
       program: SHELL,
     });

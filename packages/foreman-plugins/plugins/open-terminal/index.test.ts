@@ -28,7 +28,6 @@ describe("open-terminal offers", () => {
         const done = yield* forBeta[1]!.run("");
         expect(opened).toEqual([
           {
-            project: "beta",
             directory: "/work/beta",
             program: { name: "claude", argv: ["claude"] },
           },

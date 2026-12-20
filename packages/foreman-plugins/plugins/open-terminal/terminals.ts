@@ -127,9 +127,9 @@ export const runArgv = (
 
 const Started = Schema.Struct({ address: Schema.String });
 
-/** Start `program` in `project`'s herdr-app tab, or in a new one; returns the new terminal's address. */
+/** Start `program` in the herdr-app tab of the terminals in `directory`, or in a new one; returns the new terminal's address. */
 export const openTerminal = async (
-  request: { readonly project: string; readonly directory: string; readonly program: Program },
+  request: { readonly directory: string; readonly program: Program },
   run: (argv: ReadonlyArray<string>) => Promise<string> = exec,
 ): Promise<string> => {
   const placement = await placementOf(request.directory, run);
