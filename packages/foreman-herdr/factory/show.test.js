@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { herdr } from "../foreman/gpui-stub.js";
+import { gpuiBase, gpuiKit, herdr, renderElements } from "../foreman/gpui-stub.js";
 
 // Records what showTerminal asks of herdr in a layout that shows terminals in main.
 let paneList = [];
 let agentList = [];
+let terminalList = [];
 let hcReply = async () => ({ code: 1, stdout: "", stderr: "" });
 const ran = [];
 const overlays = [];
@@ -14,6 +15,7 @@ mock.module(
     layoutOptions: () => ({ factory_terminals: "main" }),
     panes: () => paneList,
     agents: () => agentList,
+    terminals: () => terminalList,
     hc: (args) => {
       hcCalls.push(args);
       return hcReply(args);
@@ -22,6 +24,10 @@ mock.module(
     openOverlay: (spec) => overlays.push(spec),
   }),
 );
+mock.module("gpui-kit", gpuiKit);
+mock.module("gpui-base", gpuiBase);
+mock.module("websocket", () => ({ WebSocket: {} }));
+const { agentRailView } = await import("./agent-rail-view.js");
 const { chipMenu, menuSize } = await import("./menu.js");
 const { focusAgent, openMenu, openTerminalMenu, showTerminal } = await import("./show.js");
 const { terminalWindowSpec } = await import("./windows.js");
@@ -32,6 +38,7 @@ beforeEach(() => {
   hcCalls.length = 0;
   paneList = [{ pane: "p3", terminal: "t7" }];
   agentList = [];
+  terminalList = [];
   hcReply = async () => ({ code: 1, stdout: "", stderr: "" });
 });
 
@@ -74,8 +81,6 @@ describe("openTerminalMenu and openMenu", () => {
     stderr: "",
   });
 
-  // The menu reads the question as it opens, so the rail, which keeps no
-  // question state, offers the same answers as the floor.
   test("reads a waiting agent's question and sizes the popup from the item count", async () => {
     agentList = [waiting];
     hcReply = asked;
@@ -168,5 +173,75 @@ describe("openTerminalMenu and openMenu", () => {
     const spec = overlays[0];
     expect({ width: spec.width, height: spec.height }).toEqual(menuSize(1, true));
     expect(spec.props.url).toBe("ws://127.0.0.1:7341/rpc");
+  });
+});
+
+describe("rendered agent rail attention", () => {
+  const theme = { foreground: "#ffffff", surface: "#222222", blocked: "#ff0000",
+    muted: "#aaaaaa", border: "#333333", accent: "#444444", hover: "#555555" };
+  const cx = { notify() {}, stop_propagation() {} };
+  const all = (node) => typeof node === "object" && node !== null
+    ? [node, ...node.items.flatMap(all)] : [];
+  const words = (node) => typeof node === "string" ? node : node.items.map(words).join(" ");
+  const at = (tree, id) => all(tree).find((node) => node.attributes.id === id);
+  const click = (tree, id) => at(tree, id).attributes.on_click({}, cx);
+  const agent = (address, status, taskKey) => {
+    const program = { key: "codex", name: "Codex" };
+    agentList.push({ address, program, status, title: "Approve deployment", space_name: "Build", since: Date.now() - 60000 });
+    terminalList.push({ address, program, state: "live", status, labels: { "fm.task": taskKey } });
+  };
+  const rail = (boxes = [], alerts = []) => {
+    const view = {
+      factory: { boxes, alerts }, railCollapsed: false, railIdleOpen: false,
+      railFolded: new Set(), needsOpen: new Set(), flash: null,
+      askOf: () => undefined, askCard: () => [],
+      actions: () => { throw new Error("unexpected task action"); },
+    };
+    return () => renderElements(() => agentRailView(theme, view));
+  };
+  const alert = (key) => ({ key, text: "Review needed", detail: "Inspect changes", actions: [] });
+
+  test("an unparsed blocked wait expands original agent identity and opens the terminal", () => {
+    agent("t7", "blocked");
+    paneList = [{ pane: "p3", terminal: "t7", name: "Renamed pane", title: "Pane title" }];
+    const render = rail();
+    expect(words(at(render(), "rail-need-t7"))).toContain("Waiting: Codex: Approve deployment");
+    click(render(), "rail-agent-t7");
+    const expanded = render();
+    expect(words(at(expanded, "rail-need-t7-details"))).toContain("Codex: Approve deployment Build");
+    click(expanded, "rail-need-t7-open");
+    expect(ran).toEqual([["pane.focus", { pane: "p3" }]]);
+  });
+
+  test("an independent task alert opens a pane-less terminal on its first click", () => {
+    const render = rail([{ tokens: [{ key: "ts-a", terminal: "t9", label: "Review" }] }], [alert("ts-a")]);
+    click(render(), "rail-alert-0-row-terminal");
+    expect(overlays.map((spec) => spec.key)).toEqual(["factory/ts-a"]);
+    expect(ran).toEqual([]);
+  });
+
+  test("an undrawn task's sole labelled agent groups under attention with its real status", () => {
+    agent("t7", "working", "ts-a");
+    const render = rail([], [alert("ts-a")]);
+    const collapsed = render();
+    expect(at(collapsed, "rail-section-status-blocked")).toBeDefined();
+    expect(at(collapsed, "rail-section-status-working")).toBeUndefined();
+    expect(at(collapsed, "rail-agent-t7").attributes.tooltip).toContain("In status: 1 min");
+    expect(at(collapsed, "rail-agent-t7").attributes.tooltip).toContain("working");
+    expect(at(collapsed, "rail-agent-t7").attributes.tooltip).not.toContain("needs you");
+    click(collapsed, "rail-agent-t7");
+    const expanded = render();
+    expect(words(at(expanded, "rail-alert-0"))).toContain("Inspect changes");
+    click(expanded, "rail-need-t7-terminal");
+    expect(ran).toEqual([["pane.focus", { pane: "p3" }]]);
+  });
+
+  test("foreman's selected terminal wins over another labelled agent", () => {
+    agent("t7", "working", "ts-a");
+    agent("t8", "working", "ts-a");
+    const render = rail([{ tokens: [{ key: "ts-a", terminal: "t8" }] }], [alert("ts-a")]);
+    expect(at(render(), "rail-need-t7")).toBeUndefined();
+    click(render(), "rail-need-t8-terminal");
+    expect(ran).toEqual([["terminal.peek", { terminal: "t8" }]]);
   });
 });

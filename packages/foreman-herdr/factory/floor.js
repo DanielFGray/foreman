@@ -112,7 +112,7 @@ export const checkoutOf = (boxes, folder) => {
 
 // Which alerts a card marks, by the scope the server gives each
 // (`FactoryAlert.scope`): `lines` maps a project to the alerts that mark its
-// card. Task- and floor-scope alerts mark nothing; the side panel lists every
+// card. Task- and floor-scope alerts mark nothing; the agent rail lists every
 // alert regardless.
 export const alertMarksOf = (alerts) => {
   const lines = new Map();

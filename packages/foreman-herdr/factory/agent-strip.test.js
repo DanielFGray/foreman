@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   agentLocation,
   agentRailModel,
+  attentionOf,
   agentTooltip,
   agentWorkLabel,
   followAgent,
@@ -266,4 +267,18 @@ describe("focus zoom", () => {
     });
     expect(beltOf(tokens, null, null).some((step) => step.focused)).toBe(false);
   });
+});
+
+test("attention keeps every alert and associates only a task's live terminal", () => {
+  const tokens = [{ key: "ts-a", terminal: "t1" }, { key: "ts-b", terminal: "t2" }];
+  const alerts = [
+    { key: "ts-a", text: "Review", actions: ["accept"] },
+    { key: "ts-a", text: "Question", actions: [] },
+    { key: "ts-b", text: "Task without rail agent", actions: [] },
+    { key: null, text: "Dispatcher stopped", actions: [] },
+  ];
+  const { tied, other } = attentionOf([{ tokens }], alerts, [{ terminal: "t1" }]);
+  expect(tied.get("t1").map((item) => item.alert)).toEqual(alerts.slice(0, 2));
+  expect(other.map((item) => item.alert)).toEqual(alerts.slice(2));
+  expect(other[0].token).toEqual(tokens[1]);
 });

@@ -19,3 +19,9 @@ describe("foreman-left layout", () => {
     expect(headers(layout)).toEqual([{ mod: "factory", props: { part: "pane" } }]);
   });
 });
+
+test("the shipped layout mounts the agent rail beside the floor", () => {
+  const find = (node) => node.id === "agent-rail" ? node :
+    (node.children ?? []).map(find).find(Boolean);
+  expect(find(layout)?.content).toEqual({ mod: "factory", props: { part: "rail" } });
+});

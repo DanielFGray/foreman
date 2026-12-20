@@ -221,6 +221,21 @@
               },
               "children": [
                 {
+                  "id": "agent-rail",
+                  "type": "block",
+                  "size": {
+                    "px": 260
+                  },
+                  "min": 44,
+                  "max": 420,
+                  "content": {
+                    "mod": "factory",
+                    "props": {
+                      "part": "rail"
+                    }
+                  }
+                },
+                {
                   "id": "center",
                   "type": "column",
                   "divider": {
