@@ -224,9 +224,9 @@ export const makeCommands = Effect.gen(function* () {
               `foreman: no free slot, so correction round ${roundsOf(task) + 1} asks for the reviewer's slot. The reviewer's findings:\n${findings}`,
             );
           }
-          const agent = yield* fleet.spawn(worker, { ...spawnAs(rung, prompt, "author"), resume });
           // One write opens the round and, on a full fleet, closes the reviewer
-          // as `released`, so no failure leaves a round without its record.
+          // as `released`. It comes before the spawn, so the agent is launched
+          // for its run's id and no round runs without its record.
           yield* record(
             task,
             {
@@ -235,12 +235,25 @@ export const makeCommands = Effect.gen(function* () {
               takesReviewSlot: fullFleet,
             },
             pipeline,
-          ).pipe(Effect.tapError(() => fleet.stop(worker, "author").pipe(Effect.ignore)));
+          );
           // The reviewer's pane is the caller's terminal, and this command runs
           // in it, so it stops last: the fleet holds one agent over its slots
           // until then. Its run is closed by now, so the pane stops whether or
-          // not the count and the log after the write succeed.
+          // not the spawn, the count and the log after the write succeed.
           const stopReviewer = fullFleet ? fleet.stop(worker, "review") : Effect.void;
+          const run = yield* openRunStarted(records, id, "author");
+          // A round that did not start takes its run back. A reviewer whose
+          // slot it took is released already: its findings are in the log, and
+          // a fresh review follows.
+          const agent = yield* fleet
+            .spawn(worker, { ...spawnAs(rung, prompt, "author", { run }), resume })
+            .pipe(
+              Effect.tapError(() =>
+                Effect.ignore(records.abandonRound(task)).pipe(
+                  Effect.andThen(Effect.ignore(stopReviewer)),
+                ),
+              ),
+            );
           yield* records.countRound(id).pipe(
             Effect.andThen(
               tracker.log(

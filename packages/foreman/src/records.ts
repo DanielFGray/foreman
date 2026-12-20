@@ -487,6 +487,13 @@ export class Records extends Context.Service<Records>()("Records", {
           ),
         ),
 
+      /**
+       * Takes back a correction round whose agent never started: deletes its
+       * open run. The task keeps its status, because a round claims nothing.
+       */
+      abandonRound: ({ id: task }: Subject) =>
+        runs.deleteOpenRunOf(task, "author").pipe(as(`abandon round of ${task}`)),
+
       release,
 
       /**

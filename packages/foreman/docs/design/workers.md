@@ -153,12 +153,16 @@ because a harness can keep reporting `working` after its run ended.
 **A correction round resumes the author's session in a new terminal.** The round
 needs a slot. With a free slot, the reviewer keeps its own and the round runs
 beside it. With no free slot, the round takes the reviewer's slot: the
-reviewer's findings are logged to the task, the round starts, one write closes
-the reviewer's run with no exit and no charge and opens the round's, and the
+reviewer's findings are logged to the task, one write closes the reviewer's
+run with no exit and no charge and opens the round's, the round starts, and the
 reviewer's pane stops last. The pane is the terminal that runs `foreman
 correct`, so it cannot stop first: for the moment between the round's start and
 that stop, the fleet holds one agent over its slots. Once that write lands the
-command stops the pane whether or not its later steps fail. A review follows the
+command stops the pane whether or not its later steps fail. The write comes
+before the round starts, so the round's agent is launched for its run
+("An agent's writes name its run"). A round whose agent does not start takes
+its run back; a reviewer whose slot it took is released by then, with its
+findings in the log, and a fresh review follows. A review follows the
 round as a new run. A reviewer holding no slot, with the fleet full, gets a
 refusal and returns the task (`returned` charges the author's rung).
 

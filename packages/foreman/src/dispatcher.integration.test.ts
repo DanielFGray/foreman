@@ -246,6 +246,8 @@ class World {
   countRoundFails = false;
   /** The session each spawn resumed or was given, in spawn order. */
   readonly spawnSessions: Array<{ resume: string | undefined; session: string | undefined }> = [];
+  /** The run each spawned agent was launched for, in spawn order. */
+  readonly spawnRuns: Array<number | undefined> = [];
   /** The harness session id a worker's live author reports (`Fleet.sessionOf`). */
   readonly sessions = new Map<string, string>();
   /** Tasks whose next spawn fails, as when a harness will not start. */
@@ -446,6 +448,7 @@ class World {
         prompt: string;
         resume?: string | undefined;
         session?: string | undefined;
+        run?: number | undefined;
       },
     ) =>
       this.spawnFails.has(target.task)
@@ -454,6 +457,7 @@ class World {
             this.spawned.push([target.task, options.role]);
             this.prompts.push(options.prompt);
             this.spawnSessions.push({ resume: options.resume, session: options.session });
+            this.spawnRuns.push(options.run);
             const roles = new Map(target.roles).set(options.role, {
               state: "working",
               since: undefined,
@@ -670,6 +674,13 @@ class World {
       this.write("records.endReview", () => this.closeRuns(id, { review: ending })),
     endRuns: (id: string, endings: { author?: Ending; review?: Ending }) =>
       this.write("records.endRuns", () => this.closeRuns(id, endings)),
+    abandonRound: ({ id }: Subject) =>
+      this.write("records.abandonRound", () => {
+        this.update(id, (task) => ({
+          ...task,
+          runs: task.runs.filter((run) => !(run.open && run.role === "author")),
+        }));
+      }),
     abandon: ({ id }: Subject, role: Role) =>
       this.write("records.abandon", () => {
         this.update(id, (task) => ({
@@ -6678,6 +6689,8 @@ describe("a route's workspace blocks", () => {
           { role: "author", open: true },
         ]);
         expect(runs.filter((run) => run.role === "review").map((run) => run.open)).toEqual([true]);
+        // The round's agent is launched for the round's own run, which fences its writes.
+        expect(world.spawnRuns.at(-1)).toBe(runs.find((run) => run.work === "correction")!.id);
 
         // The round's author fixes, commits and names its exit; the reviewer's run is not its to end.
         world.branches.set(`foreman/${id}`, { ...world.branches.get(`foreman/${id}`)!, tip: "c2" });
@@ -6881,6 +6894,43 @@ describe("a route's workspace blocks", () => {
         expect(world.tasks.get(id)!.runs.some((run) => run.work === "correction")).toBe(false);
         expect((yield* exit(world, id, "returned", "review"))._tag).toBe("Named");
       }),
+  );
+
+  // The round's run is written before its agent starts. A full fleet's write
+  // also released the reviewer, whose findings are in the log by then.
+  it.live(
+    "a round whose agent does not start takes its run back, and a reviewer whose slot it took stops",
+    () =>
+      Effect.gen(function* () {
+        const id = "ts-round-full";
+        const world = yield* underReview(id);
+        busyElsewhere(world, "ts-other");
+        world.spawnFails.add(id);
+
+        yield* Effect.flip(correct(world, id, "rename the helper"));
+
+        const runs = world.tasks.get(id)!.runs;
+        expect(runs.some((run) => run.work === "correction")).toBe(false);
+        expect(runs.filter((run) => run.role === "review")).toMatchObject([
+          { open: false, ending: Option.some("released") },
+        ]);
+        expect(world.stopped).toContainEqual([id, "review"]);
+        expect(world.logs.some(([, line]) => line.includes("rename the helper"))).toBe(true);
+      }),
+  );
+
+  it.live("a round whose agent does not start beside a free slot leaves the reviewer at work", () =>
+    Effect.gen(function* () {
+      const id = "ts-round-open";
+      const world = yield* underReview(id);
+      world.spawnFails.add(id);
+      const before = world.tasks.get(id)!.runs;
+
+      yield* Effect.flip(correct(world, id, "rename the helper"));
+
+      expect(world.tasks.get(id)!.runs).toEqual(before);
+      expect(world.stopped).not.toContainEqual([id, "review"]);
+    }),
   );
 
   it.live("a findings log that fails changes nothing: the reviewer stays and no round starts", () =>
