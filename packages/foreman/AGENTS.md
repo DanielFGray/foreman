@@ -69,9 +69,9 @@ holds it.
   pipeline with no asks, except a landing that touches the target's protected
   paths, which waits for the operator's approval (`docs/design/landing.md`,
   "Protected paths"). No prompt gives an agent merge rights.
-- **Settle, land and tick have no command.** The dispatcher's one fiber
-  serialises landings and checks over one proving ground per project; a second
-  process landing races it.
+- **Settle, land and tick have no command.** The dispatcher owns one proving
+  fiber per project; that fiber and the project's check blocks take turns in
+  one proving ground. A second process landing races them.
 - **A worker files but never dispatches.** `foreman show`, `log`, `list` and
   `add` work for an agent. `foreman dispatch`, `add --dispatch`, and `policy`,
   `queue add|rm|move`, `schedule` and `project` writes refuse a caller whose hc
