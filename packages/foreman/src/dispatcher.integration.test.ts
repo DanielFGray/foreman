@@ -33,7 +33,13 @@ import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
 import { projectRemove } from "./project-command.ts";
 import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
-import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
+import {
+  performCancel,
+  performIntervene,
+  performRequeueFresh,
+  performRetry,
+  rowFor,
+} from "./actions.ts";
 import { rowsForView, type ColumnRow } from "./view.ts";
 import { EMPTY_FLEET, type FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
@@ -1667,12 +1673,21 @@ describe("Dispatcher tick", () => {
           stale: undefined,
         });
         world.spawnFails.add(task.id);
-        const held = yield* Effect.gen(function* () {
+        // The same dispatcher holds the tally, so the retry that clears it and
+        // the tick that proves it must both run inside this one.
+        const { held, retried, after } = yield* Effect.gen(function* () {
           const dispatcher = yield* Dispatcher;
           yield* dispatcher.tick;
           yield* dispatcher.tick;
           yield* dispatcher.tick;
-          return yield* SubscriptionRef.get(dispatcher.state);
+          const held = yield* SubscriptionRef.get(dispatcher.state);
+          world.spawnFails.clear();
+          const row = rowFor(held, task.id, "retry");
+          if (row === undefined) return yield* Effect.die("the held row offers no retry");
+          yield* performRetry(dispatcher, row)!;
+          const retried = [...world.spawned];
+          yield* dispatcher.tick;
+          return { held, retried, after: yield* SubscriptionRef.get(dispatcher.state) };
         }).pipe(Effect.provide(layerFor(world)));
         const decision = rowsForView("attention", held).find((row) => row.key === task.id);
         expect(decision?.detail).toContain("harness would not start");
@@ -1707,9 +1722,10 @@ describe("Dispatcher tick", () => {
         expect(shown.dispatcher).toEqual({ state: "running" });
         expect(alone).toEqual(ownReading);
 
-        world.spawnFails.clear();
-        yield* tick(world);
-        expect(world.spawned).toEqual([[task.id, "review"]]);
+        // Retry clears the tally: the review starts, and the next tick of the
+        // same dispatcher no longer holds the task as a decision.
+        expect(retried).toEqual([[task.id, "review"]]);
+        expect(rowsForView("attention", after).find((row) => row.key === task.id)).toBeUndefined();
       }),
   );
 

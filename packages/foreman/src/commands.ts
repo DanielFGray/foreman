@@ -52,7 +52,7 @@ import {
   type Action,
   type Intervention,
 } from "./view-names.ts";
-import { publishedOf, taskRowOf } from "./published.ts";
+import { publishedOf, readPublished, taskRowOf } from "./published.ts";
 import { Published } from "./published-schema.ts";
 import { publishedPath } from "./paths.ts";
 import { serveNotice } from "./serve-notice.ts";
@@ -115,13 +115,7 @@ export const statusReading = <E, R>(
 ): Effect.Effect<Published, E, R | FileSystem.FileSystem> =>
   Effect.gen(function* () {
     if (yield* serveRunning(statePath).pipe(Effect.orElseSucceed(() => false))) {
-      const fs = yield* FileSystem.FileSystem;
-      const served = yield* fs
-        .readFileString(statePath)
-        .pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Published))),
-          Effect.option,
-        );
+      const served = yield* readPublished(statePath).pipe(Effect.option);
       if (Option.isSome(served)) return served.value;
     }
     return yield* own;
