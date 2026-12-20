@@ -137,7 +137,8 @@ the ordinary rung is chosen again once the account resets.
   `allowances`, so the operator sees why the account is absent. The gate does
   not treat silence as a spent allowance. It does keep a previously read break
   active until that break's end, so a failed read cannot turn a known break into
-  room. When there is no active remembered break, unreadable means unknown room.
+  room. When there is no active remembered break or wall hold, unreadable means
+  unknown room.
   A read that only the operator can fix — no usage source, a missing key, an
   expired token — is `permanent`, and is never logged; only a transient failure
   is worth a line (the same rule as for an unread login).
@@ -154,7 +155,7 @@ the ordinary rung is chosen again once the account resets.
   operator's own sessions count too. An account with an over-pace window is on
   break until the latest end over those windows, and a window's end is derived:
   `windowStart + usedPercent/100 × windowLength`, the instant its elapsed share
-  reaches its used share. No duration is configured. When every author seat
+  reaches its used share. A pace break has no configured duration. When every author seat
   that could take the next task is on an account on break, `authorFor` returns
   `Waiting` and the tick starts no new author work, and it never climbs a level
   to get round a break. Review, check and land steps go on: finishing work in
@@ -163,8 +164,9 @@ the ordinary rung is chosen again once the account resets.
   finishes work already paid for. A break is the account's own pace, not
   evidence about a model, so the task records nothing. A window whose length
   neither its endpoint nor its provider's stated plan page gives has no pace.
-  An unreadable account has no break unless its last readable break is still
-  active; that break remains in force until its own end. The break is read once
+  An unreadable account has no pace break unless its last readable break is
+  still active; that break remains in force until its own end. A usage wall on
+  it is a different hold, below. The break is read once
   per tick with the allowances (`breakOf`, `pacedSeats` in
   `src/quota.ts`; `Provider.onBreak`; the pace comes from `Settings.paceOf`) and passed like `walled`. It is
   published on each account (`onBreak`), the quota column shows "on break
@@ -221,10 +223,23 @@ the ordinary rung is chosen again once the account resets.
   adds without a stated length stays unpaced. The zen account's quota is a
   pay-as-you-go balance and per-model free tiers, and no path on the public host
   answers for either (`/zen/v1/usage` is not served), so `opencode zen` is
-  carried to the quota view as `unreadable` and never gated: its seats always
-  dispatch, and an agent meets a genuinely exhausted balance itself. The same
-  holds for every key account, `github-copilot`, `openrouter` and `zai`:
-  foreman reads no allowance for them.
+  carried to the quota view as `unreadable` and gated only by a usage wall on
+  it (below). The same holds for every key account, `github-copilot`,
+  `openrouter` and `zai`: foreman reads no allowance for them.
+- **A usage wall on an account with no readable quota holds the account.**
+  An agent that stops on a usage wall on such an account (`usageSourceOf` gives
+  no source) starts no further work there for `wallHoldHours` (config, 24 by
+  default) from the wall. No usage endpoint says when such an account has room,
+  so the window is a default, not a reading. `wallHoldsOf` derives each hold from
+  the runs the wall ended, so a restart keeps it. `withWallHolds` applies it to
+  the readings: the account's rungs and reviewers are every seat the wall
+  stopped, metered or not, and the account is on break with the wall's text.
+  A held seat counts as spent (`walledSeats`), so the author search steps round
+  it as it does round an exhausted allowance. It is not a pace break
+  (`pacedSeats`), which holds a task instead of letting it climb. The hold is
+  published on the account and `foreman quota` prints it. Settling the wall
+  stores its text on the run (`handOffWall`), since a screen-read wall has no
+  text otherwise.
 - **A rung the allowance does not describe is marked `unmetered`.** A model on
   promotional access draws on a pool the account's percentage does not measure.
   A usage wall on an unmetered seat stops every unmetered seat in that account's

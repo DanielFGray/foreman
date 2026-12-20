@@ -150,6 +150,7 @@ const testSettings = () =>
     stallGrace: 5,
     idleGrace: 10,
     landedWindow: 7,
+    wallHold: 24,
     attemptsPerLevel: 2,
     paceOf: () => DEFAULT_PACE,
   }) as const;
@@ -770,7 +771,9 @@ class World {
         const refusal = refusalOf(this.tasks.get(id)?.runs ?? [], run, "log");
         return this.tracker.log(id, refusal ?? note).pipe(Effect.as(refusal));
       }),
-    recordWall: () => Effect.die("the dispatcher does not record walls"),
+    // Settle stores the wall's text on the run it ends. The fake keeps no run
+    // text, so a test that needs a walled run seeds it in `closedRuns`.
+    recordWall: () => Effect.succeed("written" as const),
     recordUsage: () => Effect.die("the dispatcher does not record usage"),
     // The fake keeps no run times, so it has no history to read.
     history: () => Effect.succeed([]),
@@ -5761,6 +5764,26 @@ describe("a usage wall", () => {
     }),
   );
 
+  it.live("a second task skips the account a wall held, and takes the next rung", () =>
+    Effect.gen(function* () {
+      const world = new World(item("ts-next", "open", []));
+      // The walled run an earlier task ended on the free rung, an hour ago.
+      const closedAt = new Date(Date.now() - 60 * 60_000);
+      world.closedRuns.push({
+        ...landedRun(1, "ts-walled", closedAt),
+        rung: Option.some("free"),
+        ending: Option.some("walled"),
+        outcome: Option.none(),
+        wall: Option.some("Free usage limit reached."),
+      });
+
+      yield* tick(world);
+
+      expect(world.spawned).toContainEqual(["ts-next", "author"]);
+      expect(authoredBy(world.tasks.get("ts-next")!)).toBe("dear");
+    }),
+  );
+
   it.live("a free workspace wall leaves the Go model available in the same tick", () =>
     Effect.gen(function* () {
       const freeModels: Ladder = [
@@ -9932,6 +9955,7 @@ const landedRun = (
   outcome: "committed" | "answered" = "committed",
 ): RunRecord => ({
   id,
+  wall: Option.none(),
   project,
   task,
   work: "build",

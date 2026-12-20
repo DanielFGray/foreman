@@ -184,6 +184,12 @@ export interface Break {
   /** The latest end over the account's over-pace windows. */
   readonly until: Date;
   readonly windows: ReadonlyArray<BreakWindow>;
+  /**
+   * Set on a hold a usage wall put on an account with no readable quota
+   * (`wallHoldsOf`): the wall's text, in the harness's words. Such a break has
+   * no windows, since there is no reading to show them from.
+   */
+  readonly wall?: string;
 }
 
 /** A previously read break remains active through an unreadable reading, until its own end. */
@@ -192,7 +198,8 @@ export const activeBreak = (onBreak: Break | undefined, now: Date): Break | unde
 
 /**
  * The account's break at `now`, or nothing when every window is on pace. An
- * unreadable account has no windows, so it is never on break.
+ * unreadable account has no windows, so this is never on break: a wall hold
+ * is put on it by `withWallHolds`.
  */
 export const breakOf = (usage: Usage, now: Date, pace: Pace): Break | undefined => {
   const windows = usage.allowances.flatMap((allowance) => windowBreak(allowance, now, pace) ?? []);
@@ -225,7 +232,9 @@ export const pacedSeats = (
     readonly reviewers: ReadonlyArray<string>;
   }>,
 ): PerRole<ReadonlySet<string>> => {
-  const hot = providers.filter((provider) => provider.onBreak !== undefined);
+  const hot = providers.filter(
+    (provider) => provider.onBreak !== undefined && provider.onBreak.wall === undefined,
+  );
   return {
     author: new Set(hot.flatMap((provider) => provider.rungs)),
     review: new Set(hot.flatMap((provider) => provider.reviewers)),
@@ -242,12 +251,17 @@ export const pacedSeats = (
 export const walledSeats = (
   providers: ReadonlyArray<
     Pick<Usage, "allowances"> & {
+      readonly onBreak?: Break | undefined;
       readonly rungs: ReadonlyArray<string>;
       readonly reviewers: ReadonlyArray<string>;
     }
   >,
 ): PerRole<ReadonlySet<string>> => {
-  const spent = providers.filter(exhausted);
+  // A wall hold stands in for an allowance the wall spent: the account has no
+  // reading to show the spend, so it counts as spent until the hold ends.
+  const spent = providers.filter(
+    (provider) => exhausted(provider) || provider.onBreak?.wall !== undefined,
+  );
   return {
     author: new Set(spent.flatMap((provider) => provider.rungs)),
     review: new Set(spent.flatMap((provider) => provider.reviewers)),
@@ -271,8 +285,9 @@ export type UsageSource =
 /**
  * The probe the account's own wallet answers. A subscription has paced
  * windows a signed-in client states; a key bills dollars and zen a balance,
- * which no endpoint foreman reads states, so those are unreadable for good
- * and never gated, and so is a login foreman could not read.
+ * which no endpoint foreman reads states, so those are unreadable for good:
+ * no reading gates them, and a usage wall on one holds it (`wallHoldsOf`). A
+ * login foreman could not read is unreadable too.
  */
 export const usageSourceOf = (spends: Spends): UsageSource => {
   if (spends._tag === "Unread") {

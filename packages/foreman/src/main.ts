@@ -10,6 +10,8 @@ import { settingsLayer, Settings } from "./config.ts";
 import { Paths } from "./paths.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { breakLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
+import { wallBreakOf, wallHoldsOf } from "./wall-hold.ts";
+import { Records } from "./records.ts";
 import { accountsOf, rungsOn } from "./ladder.ts";
 import { spendsName } from "./account.ts";
 import { Logins } from "./logins.ts";
@@ -67,8 +69,15 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     const reviewers = yield* readReviewers;
     const quota = yield* Quota;
     const settings = yield* Settings;
+    const records = yield* Records;
 
     const rungsOf = (account: string) => rungsOn(ladder, account);
+    const holds = wallHoldsOf(
+      yield* records.closedSince(new Date(Date.now() - settings.wallHold * 3_600_000)),
+      { ladder, reviewers },
+      new Date(),
+      settings.wallHold,
+    );
 
     const readings = yield* Effect.forEach(
       accountsOf(ladder, reviewers),
@@ -109,13 +118,17 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
         );
       } else {
         // Unreadable is not spent. The dispatcher dispatches such a rung anyway,
-        // so this must say the same thing rather than read as a wall.
-        yield* Console.log(`${spendsName(reading.spends)}  unreadable: ${reading.detail}`);
+        // unless a usage wall on it holds the account (`wallHoldsOf`), and this
+        // must say the same thing rather than read as a wall.
+        const hold = holds.find((one) => one.account === spendsName(reading.spends));
+        yield* Console.log(
+          `${spendsName(reading.spends)}  ${hold === undefined ? `unreadable: ${reading.detail}` : breakLabel(wallBreakOf(hold))}`,
+        );
       }
     }
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(quotaOn(Quota.Default), settingsLayer, Registry.layerSql).pipe(
+      Layer.mergeAll(quotaOn(Quota.Default), settingsLayer, Registry.layerSql, Records.layer).pipe(
         Layer.provide(Paths.layer),
         Layer.provide(store),
         Layer.provide(Logins.layer),

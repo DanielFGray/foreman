@@ -224,6 +224,8 @@ export const Published = S.Struct({
       onBreak: S.NullOr(
         S.Struct({
           until: S.String,
+          /** The usage wall's text when a wall put the break on an account with no readable quota. */
+          wall: S.NullOr(S.String),
           windows: S.Array(
             S.Struct({
               window: S.String,

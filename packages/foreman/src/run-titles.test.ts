@@ -5,6 +5,7 @@ import { runTitles } from "./run-titles.ts";
 
 const run: RunRecord = {
   id: 1,
+  wall: Option.none(),
   project: "demo",
   task: "demo#7",
   work: "build",

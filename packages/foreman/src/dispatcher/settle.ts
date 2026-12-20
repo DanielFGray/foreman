@@ -25,7 +25,7 @@ import { type Pipeline, QUEUE, isUnderReview, place } from "../pipeline.ts";
 import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
-import { pacedSeats, walledSeats } from "../quota.ts";
+import { pacedSeats, usageSourceOf, walledSeats } from "../quota.ts";
 import {
   reviewedBy,
   authoredBy,
@@ -133,6 +133,10 @@ export const makeSettle = Effect.gen(function* () {
           `chore(foreman): WIP from ${task.id}: its agent stopped on a usage limit before verifying it`,
         );
       }
+      // Kept on the run, so the hold it may start on an account with no
+      // readable quota (`wallHoldsOf`) can say why. A screen-read wall has no
+      // text on the run otherwise.
+      yield* records.recordWall(task.id, "author", wall.text);
       yield* record(task, { _tag: "Walled", role: "author" }, pipeline);
       yield* stopAgents(worker);
 
@@ -157,9 +161,20 @@ export const makeSettle = Effect.gen(function* () {
               ? `${next.onBreak.join(", ")} is on break until ${clockLabel(breakEnd)}, so the task waits in the queue`
               : `no rung off ${usageWallLabel(wall.scope)} has room, so the task waits in the queue`
             : `every rung off ${usageWallLabel(wall.scope)} has already failed it, so it is the operator's`;
+      // An account with no readable quota is held for the configured window
+      // (`wallHoldsOf`), so the log says when it comes off hold.
+      const holdUntil = new Date(
+        DateTime.toEpochMillis(yield* DateTime.now) + settings.wallHold * 3_600_000,
+      );
+      const unreadable = seatsOnWall(seats.ladder, wall.scope).some(
+        (seat) => usageSourceOf(seat.spends)._tag === "None",
+      );
+      const holdEnd = unreadable
+        ? ` ${usageWallLabel(wall.scope)} is on break until ${clockLabel(holdUntil)}, a usage wall with no readable quota.`
+        : "";
       yield* tracker.log(
         task.id,
-        `foreman: the author stopped on ${usageWallLabel(wall.scope)}'s usage wall ("${wall.text}"), which is not a failure of its rung. ${committed ? `Its uncommitted work is committed on ${labelFor(task.id)}.` : "It held no uncommitted work."} ${task.id} will not dispatch onto ${usageWallLabel(wall.scope)} again: ${takeover}.`,
+        `foreman: the author stopped on ${usageWallLabel(wall.scope)}'s usage wall ("${wall.text}"), which is not a failure of its rung. ${committed ? `Its uncommitted work is committed on ${labelFor(task.id)}.` : "It held no uncommitted work."} ${task.id} will not dispatch onto ${usageWallLabel(wall.scope)} again: ${takeover}.${holdEnd}`,
       );
     });
 

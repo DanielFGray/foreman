@@ -383,7 +383,9 @@ when the operator runs `foreman quota` against serve. The gate reads the last
 reading, as it does now, and the reading carries its `readAt`. A probe never
 blocks a reaction: it runs on its own fiber, writes its reading, and signals
 `quota`. The gate already treats an unreadable provider as not spent, so a
-stale reading cannot stop the fleet.
+stale reading cannot stop the fleet. The one exception is a usage wall on an
+unreadable account, which holds it for a window (`docs/design/accounts.md`,
+"A usage wall on an account with no readable quota holds the account").
 
 ## Decision 7: power (`/proc`) cadence
 

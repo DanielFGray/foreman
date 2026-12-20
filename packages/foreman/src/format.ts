@@ -30,12 +30,16 @@ export const clockLabel = (at: Date, now: Date = new Date()): string => {
 
 /** Why no author starts on an account: when the break ends and the windows that put it there. */
 export const breakLabel = (onBreak: Break, now: Date = new Date()): string =>
-  `on break until ${clockLabel(onBreak.until, now)}: ${onBreak.windows
-    .map(
-      (over) =>
-        `${over.window} ${usedLabel(over.usedPercent)} used, ${usedLabel(over.elapsedPercent)} elapsed`,
-    )
-    .join(", ")}`;
+  `on break until ${clockLabel(onBreak.until, now)}: ${
+    onBreak.wall !== undefined
+      ? `a usage wall said "${onBreak.wall}"`
+      : onBreak.windows
+          .map(
+            (over) =>
+              `${over.window} ${usedLabel(over.usedPercent)} used, ${usedLabel(over.elapsedPercent)} elapsed`,
+          )
+          .join(", ")
+  }`;
 
 /**
  * How long something has been still, coarsely: "40m", "5h", "4d".

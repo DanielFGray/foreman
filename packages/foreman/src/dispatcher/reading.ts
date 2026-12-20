@@ -1,6 +1,7 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
 import { activeBreak, breakOf, Quota } from "../quota.ts";
+import { wallHoldsOf, withWallHolds } from "../wall-hold.ts";
 import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
 import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
@@ -212,8 +213,8 @@ export const makeReading = Effect.gen(function* () {
    * An account foreman could not read, its login included, is carried to the
    * dashboard but never counted as spent: an unreachable usage endpoint is
    * foreman's own network trouble, and stopping the fleet on it would be the
-   * opposite of what the gate is for. Its rungs stay dispatchable and an
-   * agent meets the wall itself.
+   * opposite of what the gate is for. Its rungs stay dispatchable, unless a
+   * usage wall the account's agents hit holds it (`withWallHolds`).
    */
   const readProviders = (seats: Seats) =>
     Effect.gen(function* () {
@@ -222,7 +223,9 @@ export const makeReading = Effect.gen(function* () {
       const previousByAccount = new Map(
         previous.providers.map((provider) => [provider.account, provider]),
       );
-      return yield* Effect.forEach(
+      const holdWindow = new Date(now.getTime() - settings.wallHold * 3_600_000);
+      const walls = yield* records.closedSince(holdWindow);
+      const readings = yield* Effect.forEach(
         accountsOf(seats.ladder, seats.reviewers),
         (spends) => {
           const provider = spendsName(spends);
@@ -264,6 +267,7 @@ export const makeReading = Effect.gen(function* () {
         },
         { concurrency: "unbounded" },
       );
+      return withWallHolds(readings, wallHoldsOf(walls, seats, now, settings.wallHold), seats);
     });
 
   /** What fill decides from: one reading, narrowed to what a dispatch turns on. */

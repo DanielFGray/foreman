@@ -379,6 +379,8 @@ export const RunRecord = S.Struct({
   activeMinutes: S.OptionFromNullOr(S.Finite),
   /** Input, cache and output tokens together; absent where the harness reported none. */
   tokens: S.OptionFromNullOr(S.Int),
+  /** The usage wall the run's harness reported, in its own words; absent when none was recorded. */
+  wall: S.OptionFromNullOr(S.String),
 });
 export type RunRecord = typeof RunRecord.Type;
 
@@ -423,6 +425,7 @@ const RecordRow = S.Struct({
   actual_cost_usd: S.OptionFromNullOr(S.Finite),
   active_minutes: S.OptionFromNullOr(S.Finite),
   tokens: S.OptionFromNullOr(S.Int),
+  wall: S.OptionFromNullOr(S.String),
 });
 
 const recordOf = ({
@@ -820,7 +823,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       });
 
     const RECORD_COLUMNS = sql.literal(`id, project, task, work, rung, model, node, "commit",
-      ending, outcome, rounds, notes, started_at, closed_at, actual_cost_usd, active_minutes,
+      ending, outcome, rounds, notes, started_at, closed_at, actual_cost_usd, active_minutes, wall,
       CASE WHEN input_tokens IS NULL THEN NULL
         ELSE input_tokens + coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)
           + coalesce(output_tokens, 0) END AS tokens`);

@@ -86,6 +86,7 @@ export const publishedOf = (
           ? null
           : {
               until: account.onBreak.until.toISOString(),
+              wall: account.onBreak.wall ?? null,
               windows: account.onBreak.windows.map((over) => ({
                 ...over,
                 until: over.until.toISOString(),
