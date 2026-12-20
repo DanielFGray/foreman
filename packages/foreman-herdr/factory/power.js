@@ -18,6 +18,10 @@ export const HOG_SHARE = 0.3;
 // noise and sustained double digits as thrashing.
 export const BROWNOUT_SOME = 10;
 export const BLACKOUT_FULL = 5;
+// The sparkline's bars: the tallest is SPARK_HEIGHT pixels, and a CPU share at
+// CPU_WARN or more is drawn warm, as herdr-dfg's status bar does.
+export const CPU_WARN = 75;
+export const SPARK_HEIGHT = 11;
 // A leftover under this size is a shell or an editor helper, not worth an
 // operator's click; it is counted, not listed.
 export const LEFTOVER_MIN_BYTES = 256 * MiB;
@@ -106,13 +110,21 @@ const terminalTip = (terminal) => [
 
 const leftoverTip = (one) => `  leftover ${one.name}  ${formatBytes(one.pss)}`;
 
-// The machine meter in the window bar: the machine's CPU, RAM used against
-// total, the grid state from memory pressure, the 1-minute load, and a
-// tooltip that says each in words. `machine` and `available` are the `Hud`
-// stream's. Null when nothing says what is used.
+// One sparkline bar per CPU point: height in pixels, and whether it is warm.
+// A point is at least one pixel tall so an idle reading still shows.
+export const sparkBars = (history) =>
+  history.map((share) => ({
+    height: Math.max(1, (SPARK_HEIGHT * share) / 100),
+    warm: share >= CPU_WARN,
+  }));
+
+// The machine meter in the window bar: the machine's CPU and its sparkline,
+// RAM used against total, the grid state from memory pressure, the 1-minute
+// load, and a tooltip that says each in words. `machine` and `available` are
+// the `Hud` stream's. Null when nothing says what is used.
 export const meterOf = (machine, available) => {
   if (machine === null || available === null) return null;
-  const { total, psi, load, cpu } = machine;
+  const { total, psi, load, cpu, cpuHistory } = machine;
   const used = total - available;
   const share = total > 0 ? used / total : 0;
   const state = gridState(psi);
@@ -125,6 +137,7 @@ export const meterOf = (machine, available) => {
     text,
     state,
     cpu: cpuText,
+    history: cpuHistory,
     load: load === null ? null : `load ${load.one.toFixed(2)}`,
     tip: [
       `${cpuText} of all cores since the last reading`,
