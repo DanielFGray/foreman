@@ -355,6 +355,28 @@ export const MIGRATIONS = Migrator.fromRecord({
       yield* sql.unsafe(`ALTER TABLE heavy_runs ADD COLUMN prefix TEXT`);
     }
   }),
+  // A spelling is a name one harness reports, so an alias belongs to that
+  // harness: `claude-opus-5-5` is the claude harness's spelling of `opus`, and
+  // antigravity's own model of the same name. The harness is the model row's.
+  "0024_alias_per_harness": withViewsRebuilt(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const columns = yield* sql.unsafe<{ name: string }>(
+        `SELECT name FROM pragma_table_info('aliases')`,
+      );
+      if (columns.some((column) => column.name === "harness")) return;
+      yield* sql.unsafe(`CREATE TABLE aliases_next (
+        harness TEXT NOT NULL,
+        alias   TEXT NOT NULL,
+        model   TEXT NOT NULL REFERENCES models(model),
+        PRIMARY KEY (harness, alias)
+      )`);
+      yield* sql.unsafe(`INSERT INTO aliases_next (harness, alias, model)
+        SELECT m.harness, a.alias, a.model FROM aliases a JOIN models m ON m.model = a.model`);
+      yield* sql.unsafe(`DROP TABLE aliases`);
+      yield* sql.unsafe(`ALTER TABLE aliases_next RENAME TO aliases`);
+    }),
+  ),
 });
 
 /**
@@ -710,8 +732,10 @@ const REGISTRY = [
     council     INTEGER NOT NULL DEFAULT 0  -- sits on the council
   )`,
   `CREATE TABLE aliases (
-    alias TEXT PRIMARY KEY,              -- spelling found in runs.model
-    model TEXT NOT NULL REFERENCES models(model)
+    harness TEXT NOT NULL,               -- the harness that reports the spelling: the target model's harness
+    alias   TEXT NOT NULL,               -- spelling found in runs.model
+    model   TEXT NOT NULL REFERENCES models(model),
+    PRIMARY KEY (harness, alias)
   )`,
   `CREATE TABLE ladder (
     rank      INTEGER PRIMARY KEY,       -- cheapest first; the order only, rewritten by every ladder write
@@ -763,7 +787,7 @@ const REGISTRY = [
     COALESCE(a.model, t.model) AS cmodel
   FROM runs t
   LEFT JOIN pool_aliases pa ON pa.alias = t.pool
-  LEFT JOIN aliases a ON a.alias = t.model
+  LEFT JOIN aliases a ON a.alias = t.model AND a.harness = t.kind
   WHERE t.closed_at IS NOT NULL AND t.work NOT IN ('check', 'land', 'correction')`,
   `CREATE VIEW run_cost AS
   SELECT t.id, t.project, t.task, t.cmodel AS model, t.active_minutes,

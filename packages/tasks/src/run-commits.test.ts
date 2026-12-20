@@ -173,7 +173,7 @@ layer(freshRuns(), { buildPerTest: true })("run commits", (it) => {
         yield* sql`INSERT INTO pools (pool, harness, provider_default) VALUES ('Anthropic', 'claude', 'anthropic')`;
         yield* sql`INSERT INTO models (model, provider, pool, harness, limit_scope)
         VALUES ('sonnet', 'anthropic', 'Anthropic', 'claude', 'pool')`;
-        yield* sql`INSERT INTO aliases (alias, model) VALUES ('sonnet-5.5', 'sonnet')`;
+        yield* sql`INSERT INTO aliases (harness, alias, model) VALUES ('claude', 'sonnet-5.5', 'sonnet')`;
         const spelled = yield* runs.openRun(run({ model: "sonnet-5.5" }));
         const plain = yield* runs.openRun(run({ model: "sonnet", task: "ts-2" }));
         yield* runs.closeRun(spelled, { ending: "done" });
@@ -199,7 +199,7 @@ layer(freshRuns(), { buildPerTest: true })("run commits", (it) => {
       yield* sql`INSERT INTO pools (pool, harness, provider_default) VALUES ('Anthropic', 'claude', 'anthropic')`;
       yield* sql`INSERT INTO models (model, provider, pool, harness, limit_scope)
         VALUES ('sonnet', 'anthropic', 'Anthropic', 'claude', 'pool')`;
-      yield* sql`INSERT INTO aliases (alias, model) VALUES ('sonnet-5.5', 'sonnet')`;
+      yield* sql`INSERT INTO aliases (harness, alias, model) VALUES ('claude', 'sonnet-5.5', 'sonnet')`;
       const summary = yield* sql<{
         model: string;
         slices: number;

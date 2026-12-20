@@ -519,11 +519,13 @@ export class Runs extends Context.Service<Runs>()("Runs", {
 
     /**
      * The model's one name, and the spelling the harness launched under when
-     * that differs. An alias spells a model the registry knows by another name,
-     * so a run is filed under the target and every count of the model reads one.
+     * that differs. An alias spells a model the registry knows by another name
+     * within its harness, so a run is filed under the target and every count of
+     * the model reads one. Another harness's spelling of the same name is not
+     * this alias: it is that harness's own model.
      */
-    const nameOf = (spelling: string) =>
-      sql`SELECT model FROM aliases WHERE alias = ${spelling}`.pipe(
+    const nameOf = (harness: string, spelling: string) =>
+      sql`SELECT model FROM aliases WHERE harness = ${harness} AND alias = ${spelling}`.pipe(
         Effect.flatMap(rowsOf(ModelRow)),
         Effect.map((rows) => {
           const found = Option.fromIterable(rows);
@@ -538,7 +540,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const openRun = (input: NewRunInput) =>
       Effect.gen(function* () {
         const run = yield* S.decodeEffect(NewRun)(input).pipe(Effect.orDie);
-        const name = yield* nameOf(run.model);
+        const name = yield* nameOf(run.kind, run.model);
         const rows = yield* sql`INSERT INTO runs
           (project, task, slice, kind, pool, model, raw_model, rung, node, work, "commit", base, rounds, size,
            evidence, session, started_at, closed_at, outcome)
@@ -946,7 +948,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const recordHandRun = (input: HandRunInput) =>
       Effect.gen(function* () {
         const run = yield* S.decodeEffect(HandRun)(input).pipe(Effect.orDie);
-        const name = yield* nameOf(run.model);
+        const name = yield* nameOf(run.kind, run.model);
         const rows = yield* sql`INSERT INTO runs
           (project, task, slice, kind, pool, model, raw_model, work, outcome, started_at, closed_at,
            rounds, size, report_accurate, notes)
