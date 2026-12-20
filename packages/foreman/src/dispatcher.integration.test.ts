@@ -972,7 +972,7 @@ class World {
           )
         : Effect.succeed({
             target: "main",
-            base: "base",
+            base: this.movedTips.get("main") ?? "base",
             tip,
             patch:
               typeof this.protectedPatch === "function"
@@ -2215,6 +2215,59 @@ describe("Dispatcher tick", () => {
     target: output,
     merged: `${output}\nbroken: merged-only.test.ts`,
   });
+
+  it.live("a red target remains visible while its next proof waits", () =>
+    Effect.gen(function* () {
+      const task = approvedAt("ts-on-red", "c1");
+      const world = new World(task);
+      withBranches(world, [[task.id, "c1"]]);
+      world.movedTips.set(TRUNK, "t1");
+      world.landing = redAt("t1");
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          for (let i = 0; i < 4; i++) {
+            world.proofGate = yield* Deferred.make<void>();
+            yield* dispatcher.tick;
+            const reading = yield* SubscriptionRef.get(dispatcher.state);
+            expect(reading.landingHolds.get(task.id)).toContain(
+              "fails its verification on its own",
+            );
+            yield* Deferred.succeed(world.proofGate, undefined);
+          }
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
+  it.live("a proof running on a target that moved off the red tip is a step, not a hold", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 1, fallback: 0 });
+      const task = approvedAt("ts-on-red", "c1");
+      const world = new World(task);
+      withBranches(world, [[task.id, "c1"]]);
+      world.movedTips.set(TRUNK, "t1");
+      world.landing = redAt("t1");
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          const proofsWhileRed = world.proofRuns;
+          world.movedTips.set(TRUNK, "t2");
+          world.landing = { _tag: "Merged", commit: "m1", base: "t0", verified: true };
+          world.proofGate = yield* Deferred.make<void>();
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          const reading = yield* SubscriptionRef.get(dispatcher.state);
+          expect(world.proofRuns).toBe(proofsWhileRed + 1);
+          expect(reading.landingHolds.has(task.id)).toBe(false);
+          expect(reading.steps.get(task.id)?._tag).toBe("Moves");
+          yield* Deferred.succeed(world.proofGate, undefined);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
 
   // A red target holds every landing without blaming the branch, surfaces the
   // target in attention, files one fix task, and is not proved again until the
@@ -3587,6 +3640,35 @@ describe("a project's proving fiber", () => {
   };
   /** Lets the fiber that holds the gate run until it suspends again. */
   const settleFibers = quiet();
+
+  it.live("a landing whose proof is running on a healthy target is neither held nor idle", () =>
+    Effect.gen(function* () {
+      usePolicy({ slots: 1, fallback: 0 });
+      const world = worldWith(["ts-proving", "c1"]);
+      world.proofGate = yield* Deferred.make<void>();
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          const reading = yield* SubscriptionRef.get(dispatcher.state);
+          expect(reading.landingHolds.has("ts-proving")).toBe(false);
+          expect(reading.steps.get("ts-proving")?._tag).toBe("Moves");
+          expect(reading.idle).toBeUndefined();
+          yield* Deferred.succeed(world.proofGate!, undefined);
+        }),
+      ).pipe(
+        Effect.provide(
+          layerFor(
+            world,
+            Layer.merge(
+              Layer.succeed(Settings, { ...testSettings(), idleGrace: 0 }),
+              registryOf([testRung("cheap")], [testReviewer("cheap")]),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
 
   it.live("a tick starts other work while a proof for the same project is running", () =>
     Effect.gen(function* () {
