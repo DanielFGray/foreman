@@ -8,7 +8,7 @@ import {
   addAlias,
   addModel,
   addRow,
-  poolOf,
+  seatsNamed,
   moveRow,
   parseRows,
   readLadder,
@@ -290,9 +290,9 @@ describe("model aliases", () => {
           const sql = yield* SqlClient.SqlClient;
           yield* listed(sql, spelling);
           yield* addAlias(spelling, target);
-          const row = yield* poolOf(spelling);
-          expect(row).toEqual(yield* poolOf(target));
-          expect(Option.isSome(row)).toBe(true);
+          const seats = yield* seatsNamed(spelling);
+          expect(seats).toEqual(yield* seatsNamed(target));
+          expect(seats).toEqual([{ harness: "opencode", pool: "OpenCode Zen" }]);
         }),
       ),
   );
@@ -352,5 +352,59 @@ describe("model aliases", () => {
         expect(refused.detail).toMatch(/alias of opencode\/claude-sonnet-5/);
       }),
     ),
+  );
+
+  it.live(
+    "one model reached through two harnesses: an alias in one harness does not claim the name in another",
+    () =>
+      withStore(
+        rig,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const runs = yield* Runs;
+          yield* addModel({
+            model: "opus",
+            harness: "claude",
+            provider: "anthropic",
+            pool: "Claude Max",
+            limitScope: "pool",
+            modelsDev: Option.none(),
+          });
+          yield* addAlias("claude-opus-5-5", "opus");
+          yield* addModel({
+            model: "claude-opus-5-5",
+            harness: "antigravity",
+            provider: "google",
+            pool: "Google AI Pro Claude",
+            limitScope: "pool",
+            modelsDev: Option.some("anthropic/claude-opus-5-5"),
+          });
+          // The alias answers for claude's opus; antigravity's row of the same name is its own seat.
+          const seats = [...(yield* seatsNamed("claude-opus-5-5"))].sort((a, b) =>
+            a.harness.localeCompare(b.harness),
+          );
+          expect(seats).toEqual([
+            { harness: "antigravity", pool: "Google AI Pro Claude" },
+            { harness: "claude", pool: "Claude Max" },
+          ]);
+          for (const kind of ["claude", "antigravity"]) {
+            yield* runs.openRun({
+              project: "p",
+              task: `ts-${kind}`,
+              slice: "a slice",
+              kind,
+              pool: kind === "claude" ? "Claude Max" : "Google AI Pro Claude",
+              model: "claude-opus-5-5",
+              node: "author",
+              work: "build",
+            });
+          }
+          const filed = yield* sql`SELECT kind, model, raw_model FROM runs ORDER BY kind`;
+          expect(filed).toEqual([
+            { kind: "antigravity", model: "claude-opus-5-5", raw_model: null },
+            { kind: "claude", model: "opus", raw_model: "claude-opus-5-5" },
+          ]);
+        }),
+      ),
   );
 });

@@ -5,7 +5,7 @@ import {
   handRunFor,
   modelOf,
   rangeToStore,
-  registeredOf,
+  seatOfHand,
   type HandTerminal,
   type RawFlags,
 } from "./runs-record.ts";
@@ -138,20 +138,35 @@ describe("modelOf", () => {
   );
 });
 
-describe("registeredOf", () => {
-  it.live("takes the pool and harness of the model's registry row", () =>
+describe("seatOfHand", () => {
+  const seat = (harness: string, pool: string) => ({ harness, pool });
+  const onProgram = (program: string): HandTerminal =>
+    terminal({ foreground: { argv: [`/usr/bin/${program}`, "--model", "claude-opus-5-5"] } });
+
+  it.live("takes the one seat that lists the model name", () =>
     Effect.gen(function* () {
-      const row = yield* registeredOf(
-        "claude-opus-5-5",
-        Option.some({ pool: "Anthropic", harness: "claude" }),
+      const found = yield* seatOfHand(onProgram("claude"), "claude-opus-5-5", [
+        seat("claude", "Anthropic"),
+      ]);
+      expect(found).toEqual({ harness: "claude", pool: "Anthropic" });
+    }),
+  );
+
+  it.live("tells the same name in two harnesses apart by the terminal's program", () =>
+    Effect.gen(function* () {
+      const seats = [seat("claude", "Anthropic"), seat("antigravity", "Google AI Pro Claude")];
+      const found = yield* seatOfHand(onProgram("agy"), "claude-opus-5-5", seats);
+      expect(found).toEqual({ harness: "antigravity", pool: "Google AI Pro Claude" });
+      const refusal = yield* seatOfHand(onProgram("codex"), "claude-opus-5-5", seats).pipe(
+        Effect.flip,
       );
-      expect(row).toEqual({ pool: "Anthropic", harness: "claude" });
+      expect(refusal.detail).toMatch(/listed in claude, antigravity/);
     }),
   );
 
   it.live("refuses a model with no registry row, naming the command that adds it", () =>
     Effect.gen(function* () {
-      const refusal = yield* registeredOf("openai-codex/gpt-5.6-luna", Option.none()).pipe(
+      const refusal = yield* seatOfHand(terminal(), "openai-codex/gpt-5.6-luna", []).pipe(
         Effect.flip,
       );
       expect(refusal.detail).toBe(
