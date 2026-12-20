@@ -154,8 +154,13 @@ describe.skipIf(!hcAvailable)("against hc", () => {
           Effect.promise(async () => (await placementOf(directory)) !== undefined),
           "hc to list the project's terminal",
         );
-        // hc names a terminal's `where` after its folder or title. Ownership is by folder, so
-        // placement must still find this terminal when its `where` names another project.
+        // hc names a terminal's `where` once its shell reports its folder, after start. Wait for that
+        // first, so the conflicting label below is the last write: a later hc name would overwrite it.
+        yield* waitFor(
+          Effect.promise(async () => (await labelsOfTerminal(first)).where !== undefined),
+          "hc to name the terminal after its folder",
+        );
+        // Ownership is by folder, so placement must still find this terminal when its `where` names another project.
         yield* Effect.promise(() => exec(["hc", "label", first, "where=some-other-folder / 1"]));
         yield* waitFor(
           Effect.promise(
