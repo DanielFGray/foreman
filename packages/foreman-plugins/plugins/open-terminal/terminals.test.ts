@@ -38,8 +38,7 @@ describe("programs", () => {
 });
 
 describe("placement", () => {
-  test("a terminal in the project's folder lends its tab whatever hc names it", async () => {
-    // `where` is a display label that other writers may change, so ownership must not read it.
+  test("a terminal in the project's folder lends its tab whatever its where label says", async () => {
     const calls: Array<string> = [];
     const run = async (argv: ReadonlyArray<string>) => {
       calls.push(argv.join(" "));
