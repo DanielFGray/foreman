@@ -405,37 +405,50 @@ describe("schedules", () => {
     expect(policy.projects).toEqual({ alpha: { schedules: [retro] } });
   });
 
-  it.live("a schedule survives a write and a read when unknown fields are dropped", () =>
+  it.live("a schedule survives a write and a read", () =>
     Effect.gen(function* () {
       const folder = mkdtempSync(join(tmpdir(), "foreman-schedule-"));
       const path = join(folder, "policy.json");
       try {
         writeFileSync(
           path,
-          JSON.stringify({
-            slots: 2,
-            queue: ["ts-a"],
-            projects: {
-              alpha: {
-                schedules: [{ ...retro, mystery: true }],
-                leftover: "gone",
-              },
-            },
-          }),
+          JSON.stringify({ slots: 2, queue: ["ts-a"], projects: { alpha: { schedules: [retro] } } }),
         );
         const read = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
+        expect(read.error).toBeUndefined();
         expect(schedulesOf(read.policy, "alpha")).toEqual([retro]);
         yield* updatePolicy(path, (policy) =>
           addSchedule(policy, "alpha", { ...retro, every: { landed: 7 } }),
         ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))));
         const again = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
         expect(schedulesOf(again.policy, "alpha")).toEqual([{ ...retro, every: { landed: 7 } }]);
-        expect(JSON.parse(readFileSync(path, "utf8")).projects.alpha.leftover).toBeUndefined();
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }
     }),
   );
+
+  const strays: ReadonlyArray<readonly [string, string, unknown]> = [
+    ["top level", "mystery", { slots: 2, mystery: true }],
+    ["project", "leftover", { projects: { alpha: { leftover: "x" } } }],
+    ["schedule entry", "mystery", { projects: { alpha: { schedules: [{ ...retro, mystery: true }] } } }],
+  ];
+  for (const [where, field, body] of strays) {
+    it.live(`an unknown field at the ${where} pauses the fleet and names the field`, () =>
+      Effect.gen(function* () {
+        const folder = mkdtempSync(join(tmpdir(), "foreman-schedule-"));
+        const path = join(folder, "policy.json");
+        try {
+          writeFileSync(path, JSON.stringify(body));
+          const read = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
+          expect(read.policy.mode).toBe("paused");
+          expect(read.error).toContain(field);
+        } finally {
+          rmSync(folder, { recursive: true, force: true });
+        }
+      }),
+    );
+  }
 });
 
 describe("the project registry", () => {
