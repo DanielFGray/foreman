@@ -74,7 +74,7 @@ A landing that the plan leaves for a tick names its blocker on its row, as a
 `landing held:` line: the hold on the task's checkout, such as another task's
 busy hold, or a start the same pass plans into it. The plan records that
 reason without a store write, so the row clears on the first tick the landing
-runs. A tick that finds the project's proof still at work writes no reason yet.
+runs. A landing waiting for a proof names the proof or the known red target.
 
 When the target passes alone, the failure belongs to the batch, and foreman
 charges it as landing the branches one at a time would. It halves the batch to

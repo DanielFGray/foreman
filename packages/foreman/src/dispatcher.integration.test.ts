@@ -2205,6 +2205,31 @@ describe("Dispatcher tick", () => {
     merged: `${output}\nbroken: merged-only.test.ts`,
   });
 
+  it.live("a red target remains visible while its next proof waits", () =>
+    Effect.gen(function* () {
+      const task = approvedAt("ts-on-red", "c1");
+      const world = new World(task);
+      withBranches(world, [[task.id, "c1"]]);
+      world.movedTips.set(TRUNK, "t1");
+      world.landing = redAt("t1");
+      yield* Dispatcher.use((dispatcher) =>
+        Effect.gen(function* () {
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          for (let i = 0; i < 4; i++) {
+            world.proofGate = yield* Deferred.make<void>();
+            yield* dispatcher.tick;
+            const reading = yield* SubscriptionRef.get(dispatcher.state);
+            expect(reading.landingHolds.get(task.id)).toContain(
+              "fails its verification on its own",
+            );
+            yield* Deferred.succeed(world.proofGate, undefined);
+          }
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+    }),
+  );
+
   // A red target holds every landing without blaming the branch, surfaces the
   // target in attention, files one fix task, and is not proved again until the
   // target moves: the redness is a fact about one commit of the target.

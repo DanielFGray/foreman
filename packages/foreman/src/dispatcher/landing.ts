@@ -789,7 +789,15 @@ export const makeLanding = Effect.gen(function* () {
       const result = yield* proofOf(task, project, approved, start);
       // The project's proving fiber is still at work, on this task or another.
       // The tick moves on and reads the verdict when it arrives.
-      if (result === undefined) return;
+      if (result === undefined) {
+        yield* holdLanding(
+          task,
+          knownRed === undefined
+            ? `${project.name}'s landing proof is in progress`
+            : redHold(project.name, knownRed),
+        );
+        return;
+      }
       // The hold was stated when the target was found red; restating it each
       // tick keeps the reason on the row without a line in the log.
       if (result._tag === "StillRed") {
