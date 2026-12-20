@@ -501,6 +501,18 @@ export const pushSample = (
     return { ...level, points: [...level.points, { ...sample, n: 1 }].slice(-level.capacity) };
   });
 
+/**
+ * The machine's CPU points the window bar's sparkline draws: one per reading
+ * that measured CPU, the newest CPU_POINTS kept. Per reading, not per clock
+ * step, so a point is one reading's busy share.
+ */
+export const CPU_POINTS = 30;
+
+export const pushCpu = (
+  history: ReadonlyArray<number>,
+  cpu: number | null,
+): ReadonlyArray<number> => (cpu === null ? history : [...history, cpu].slice(-CPU_POINTS));
+
 export const historyView = (history: ReadonlyArray<HistoryLevel>): ReadonlyArray<PowerLevel> =>
   history.map(({ stepMs, points }) => ({
     stepMs,

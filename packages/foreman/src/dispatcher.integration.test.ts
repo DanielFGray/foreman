@@ -1135,7 +1135,7 @@ const promptText = Layer.succeed(Prompts, {
  * test depend on whatever else the host is running.
  */
 const FIXED_POWER: Power = {
-  machine: { total: 16 * 2 ** 30, psi: null, load: null, cpu: null },
+  machine: { total: 16 * 2 ** 30, psi: null, load: null, cpu: null, cpuHistory: [] },
   terminals: [],
   projects: [],
   tasks: [],
