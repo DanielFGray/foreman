@@ -1,7 +1,10 @@
-import { describe, expect, test } from "@effect/vitest";
-import { Option } from "effect";
+import { describe, expect, it, test } from "@effect/vitest";
+import { Effect, Option } from "effect";
 import { Item } from "tasks";
-import { pruneCandidates } from "./prune-candidates.ts";
+import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
+import { TrackerError } from "./errors.ts";
+import { type Adapter, routeByProject } from "./tracker.ts";
+import { pruneCandidates, readPruneBatch } from "./prune-candidates.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date("2026-12-21T00:00:00.000Z");
@@ -47,7 +50,12 @@ describe("pruneCandidates", () => {
     expect(picked).toEqual([]);
   });
 
-  test("drops tasks that are not open, and epics", () => {
+  test("keeps a blocked task, the adapters' name for an open task with an outstanding blocker", () => {
+    const picked = pruneCandidates([item("ts-blocked", { status: "blocked" })], now);
+    expect(picked.map((task) => task.id)).toEqual(["ts-blocked"]);
+  });
+
+  test("drops tasks that are claimed or not open, and epics", () => {
     const picked = pruneCandidates(
       [
         item("ts-draft", { status: "draft" }),
@@ -82,4 +90,47 @@ describe("pruneCandidates", () => {
     pruneCandidates(tasks, now);
     expect(tasks.map((task) => task.id)).toEqual(before);
   });
+});
+
+describe("readPruneBatch", () => {
+  // Only `list` is exercised by the routed read; the other adapter methods are never called.
+  const adapter = (list: Adapter["list"]): Adapter =>
+    ({ list, lookup: () => Effect.die("unused") }) as unknown as Adapter;
+
+  it.effect(
+    "one failing tracker, one registered and one unregistered project: the failing tracker is left out, the unregistered project never appears",
+    () =>
+      Effect.gen(function* () {
+        const policy = setProjectTracker(
+          setProjectTracker(DEFAULT_POLICY, "beta", "github"),
+          "delta",
+          "github",
+        );
+        const local = [
+          item("ts-alpha", { project: "alpha", lastActivityAt: daysAgo(40) }),
+          item("ts-gamma", { project: "gamma", lastActivityAt: daysAgo(90) }),
+        ];
+        const github = adapter((filter) =>
+          filter.project === "beta"
+            ? Effect.fail(new TrackerError({ command: "list", detail: "read beta" }))
+            : Effect.succeed([
+                item("delta#1", {
+                  project: "delta",
+                  status: "blocked",
+                  lastActivityAt: daysAgo(60),
+                }),
+              ]),
+        );
+        const router = routeByProject(
+          { tasks: adapter(() => Effect.succeed(local)), github, linear: github },
+          Effect.succeed(policy),
+        );
+        const batch = yield* readPruneBatch(
+          (filter) => router.list(filter),
+          ["alpha", "beta", "delta"],
+          now,
+        );
+        expect(batch.map((task) => task.id)).toEqual(["delta#1", "ts-alpha"]);
+      }),
+  );
 });

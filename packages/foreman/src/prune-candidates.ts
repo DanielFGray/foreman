@@ -1,4 +1,6 @@
-import type { Item } from "tasks";
+import { Effect } from "effect";
+import type { Item, ListFilterInput } from "tasks";
+import type { TrackerError } from "./errors.ts";
 
 /** A task idle this many days or more is a prune candidate. */
 export const PRUNE_IDLE_DAYS = 30;
@@ -13,26 +15,48 @@ export const idleDaysOf = (item: Item, now: Date): number =>
   Math.floor((now.getTime() - item.lastActivityAt.getTime()) / DAY_MS);
 
 /**
- * The open tasks idle for `idleDays` or more at `now`, oldest activity first,
- * at most `limit` of them.
+ * The unclaimed tasks idle for `PRUNE_IDLE_DAYS` or more at `now`, oldest
+ * activity first, at most `PRUNE_BATCH` of them.
  *
- * Idle means the item's `lastActivityAt` is that old: it is the later of its
- * last update and its newest log entry, so a fresh log keeps a task out. Only
- * open tasks qualify; a proposal, a draft, a claimed task and an epic are
- * never pruned. Pure: the caller reads the items and passes `now`.
+ * Idle means `lastActivityAt` is that old: the later of the last update and
+ * the newest log entry, so a fresh log keeps a task out. Open and blocked both
+ * qualify. An adapter reports a task whose open blocker is outstanding as
+ * blocked, where the local store reports it open; one rule keeps the answer the
+ * same in every tracker. Proposals, drafts, claimed tasks and epics never
+ * qualify. Pure: the caller reads the items and passes `now`.
  */
-export const pruneCandidates = (
-  items: ReadonlyArray<Item>,
-  now: Date,
-  idleDays: number = PRUNE_IDLE_DAYS,
-  limit: number = PRUNE_BATCH,
-): ReadonlyArray<Item> => {
-  const cutoff = now.getTime() - idleDays * DAY_MS;
+export const pruneCandidates = (items: ReadonlyArray<Item>, now: Date): ReadonlyArray<Item> => {
+  const cutoff = now.getTime() - PRUNE_IDLE_DAYS * DAY_MS;
   return [...items]
     .filter(
       (item) =>
-        item.type === "task" && item.status === "open" && item.lastActivityAt.getTime() <= cutoff,
+        item.type === "task" &&
+        (item.status === "open" || item.status === "blocked") &&
+        item.lastActivityAt.getTime() <= cutoff,
     )
     .sort((first, second) => first.lastActivityAt.getTime() - second.lastActivityAt.getTime())
-    .slice(0, limit);
+    .slice(0, PRUNE_BATCH);
 };
+
+/**
+ * The next prune batch over the registered projects.
+ *
+ * `list` with no project filter is the routed read: it joins every tracker and
+ * leaves out a project whose read fails, with a warning, so one tracker that
+ * does not answer does not stop the batch. The routed read also returns the
+ * local store's rows for projects no tracker is registered for, which
+ * `registered` filters out.
+ */
+export const readPruneBatch = (
+  list: (filter: ListFilterInput) => Effect.Effect<ReadonlyArray<Item>, TrackerError>,
+  registered: ReadonlyArray<string>,
+  now: Date,
+): Effect.Effect<ReadonlyArray<Item>, TrackerError> =>
+  list({}).pipe(
+    Effect.map((items) =>
+      pruneCandidates(
+        items.filter((item) => registered.includes(item.project)),
+        now,
+      ),
+    ),
+  );
