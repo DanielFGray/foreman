@@ -356,6 +356,33 @@ describe("the migrator", () => {
     ),
   );
 
+  it.effect("dates the closed items of an older store at their last change", () =>
+    withTempDir((made) =>
+      Effect.gen(function* () {
+        const path = join(made, "older.db");
+        const before = new Database(path);
+        before.exec(`
+        CREATE TABLE items (id TEXT PRIMARY KEY, project TEXT NOT NULL, type TEXT NOT NULL,
+          title TEXT NOT NULL, description TEXT, status TEXT NOT NULL, priority INTEGER,
+          parent_id TEXT, created_at DATETIME, updated_at DATETIME, definition_of_done TEXT);
+        INSERT INTO items (id, project, type, title, status, updated_at) VALUES
+          ('ts-done', 'p', 'task', 'd', 'done', '2026-01-02 03:04:05'),
+          ('ts-open', 'p', 'task', 'o', 'open', '2026-01-02 03:04:05');
+      `);
+        before.close();
+        yield* Effect.void.pipe(Effect.provide(connectionAt(path)));
+        yield* withReadonly(path, (sqlite) =>
+          Effect.sync(() => {
+            expect(sqlite.query("SELECT id, closed_at FROM items ORDER BY id").all()).toEqual([
+              { id: "ts-done", closed_at: "2026-01-02 03:04:05" },
+              { id: "ts-open", closed_at: null },
+            ]);
+          }),
+        );
+      }),
+    ),
+  );
+
   it.effect("drops the learnings a store from prog holds", () =>
     withTempDir((made) =>
       Effect.gen(function* () {

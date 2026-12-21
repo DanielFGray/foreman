@@ -389,9 +389,9 @@ export const MIGRATIONS = Migrator.fromRecord({
       yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN turn_ended_at TEXT`);
     }
   }),
-  // When an item moved into `done` or `canceled`; NULL while it is in neither,
-  // and on rows closed before the column, whose time nothing recorded.
-  // Triggers hold the rule, so a process built before the column follows it too.
+  // When an item moved into `done` or `canceled`; NULL while it is in neither.
+  // Nothing recorded that time for rows already closed, so they take their last
+  // change: late for one edited after it closed. Triggers hold the rule, so a process built before the column follows it too.
   "0026_item_closed_at": Effect.gen(function* () {
     const sql = yield* SqlClient;
     const columns = yield* sql.unsafe<{ name: string }>(
@@ -399,6 +399,9 @@ export const MIGRATIONS = Migrator.fromRecord({
     );
     if (!columns.some((column) => column.name === "closed_at")) {
       yield* sql.unsafe(`ALTER TABLE items ADD COLUMN closed_at TEXT`);
+      yield* sql.unsafe(
+        `UPDATE items SET closed_at = updated_at WHERE status IN ('done', 'canceled')`,
+      );
     }
     for (const statement of CLOSED_AT_TRIGGERS) yield* sql.unsafe(statement);
   }),

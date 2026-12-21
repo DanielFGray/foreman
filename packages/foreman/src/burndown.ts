@@ -52,7 +52,7 @@ export type Burndown = typeof Burndown.Type;
  * Folds tasks and their runs into burn-down numbers as of `now` (epoch ms).
  *
  * A task counts as closed, and as landed (`landedTaskIds`), at its `closedAt`.
- * One closed at a time its tracker did not record counts in no period.
+ * A closed task whose tracker gives no time counts in no period.
  */
 export const burndown = (
   items: ReadonlyArray<Item>,
