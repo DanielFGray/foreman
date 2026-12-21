@@ -709,6 +709,8 @@ describe("the instructions foreman ships for agent blocks", () => {
           }
           expect(prompt).toContain(`\`foreman blocks <question id> ${id}\``);
           expect(prompt).toContain("It charges no failure and counts no attempt.");
+          // Both roles ask an operator decision live before they name a blocked exit.
+          expect(prompt).toContain("harness's question tool");
         }
       }),
   );

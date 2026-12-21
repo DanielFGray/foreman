@@ -107,6 +107,12 @@ missing operator decision, an unfinished prerequisite, a brief that contradicts
 the code, an environment that cannot run the work) stops with no exit. The stop
 counts as an attempt, and the next rung meets the same wall.
 
+An operator decision is asked live first, when the harness has a question tool:
+the author asks at its brief check, and the reviewer before its verdict. The
+agent waits for the answer. The `blocked-decision` ending is the route for a
+harness without a question tool, and the one foreman files when a live question
+goes unanswered (see "Foreman parks a waiting question" below).
+
 The blocked endings are fixed in code, not drawn:
 
 - **Not a route.** A blocked run says nothing about where the task goes next,
