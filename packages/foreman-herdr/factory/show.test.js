@@ -5,10 +5,13 @@ import { gpuiBase, gpuiKit, herdr, renderElements } from "../foreman/gpui-stub.j
 let paneList = [];
 let agentList = [];
 let terminalList = [];
+let spaceList = [];
 let hcReply = async () => ({ code: 1, stdout: "", stderr: "" });
+let execReply = async () => ({ code: 1, stdout: "", stderr: "" });
 const ran = [];
 const overlays = [];
 const hcCalls = [];
+const execCalls = [];
 mock.module(
   "herdr",
   herdr({
@@ -16,9 +19,14 @@ mock.module(
     panes: () => paneList,
     agents: () => agentList,
     terminals: () => terminalList,
+    spaces: () => spaceList,
     hc: (args) => {
       hcCalls.push(args);
       return hcReply(args);
+    },
+    exec: (cmd, args, opts) => {
+      execCalls.push([cmd, args, opts]);
+      return execReply(cmd, args, opts);
     },
     run: (command, args) => ran.push([command, args]),
     openOverlay: (spec) => overlays.push(spec),
@@ -29,17 +37,20 @@ mock.module("gpui-base", gpuiBase);
 mock.module("websocket", () => ({ WebSocket: {} }));
 const { agentRailView } = await import("./agent-rail-view.js");
 const { chipMenu, menuSize } = await import("./menu.js");
-const { focusAgent, openMenu, openTerminalMenu, showTerminal } = await import("./show.js");
+const { focusAgent, openMenu, openSpaceMenu, openTerminalMenu, showTerminal } = await import("./show.js");
 const { terminalWindowSpec } = await import("./windows.js");
 
 beforeEach(() => {
   ran.length = 0;
   overlays.length = 0;
   hcCalls.length = 0;
+  execCalls.length = 0;
   paneList = [{ pane: "p3", terminal: "t7" }];
   agentList = [];
   terminalList = [];
+  spaceList = [];
   hcReply = async () => ({ code: 1, stdout: "", stderr: "" });
+  execReply = async () => ({ code: 1, stdout: "", stderr: "" });
 });
 
 describe("showTerminal under the main placement", () => {
@@ -173,6 +184,39 @@ describe("openTerminalMenu and openMenu", () => {
     const spec = overlays[0];
     expect({ width: spec.width, height: spec.height }).toEqual(menuSize(1, true));
     expect(spec.props.url).toBe("ws://127.0.0.1:7341/rpc");
+  });
+
+  test("openSpaceMenu probes git checkout state and adds worktree actions for linked worktrees", async () => {
+    spaceList = [
+      { id: "s1", name: "feat", folder: "/home/dan/.herdr/worktrees/app/feat", machine: "box", tabs: [{ id: "tab1" }] },
+    ];
+    paneList = [{ pane: "p1", tab: "tab1", terminal: "t1", cwd: "/home/dan/.herdr/worktrees/app/feat" }];
+    execReply = async (_cmd, args) => {
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: "/home/dan/.herdr/worktrees/app/feat\n", stderr: "" };
+      if (args.includes("--git-common-dir")) return { code: 0, stdout: "/home/dan/build/app/.git\n", stderr: "" };
+      return { code: 1, stdout: "", stderr: "" };
+    };
+    await openSpaceMenu({ title: "feat", ids: ["s1"], omitSelect: true });
+    expect(execCalls.every(([, , opts]) => opts.on === "box")).toBe(true);
+    expect(overlays).toHaveLength(1);
+    expect(overlays[0].props.items.map((item) => item.id)).toEqual([
+      "rename:s1",
+      "worktree:new",
+      "worktree:open",
+      "worktree:remove:s1",
+      "close:s1",
+    ]);
+  });
+
+  test("openSpaceMenu drops a stale git probe when another menu opens meanwhile", async () => {
+    spaceList = [{ id: "s1", name: "app", folder: "/w/app", tabs: [] }];
+    const pendingResolvers = [];
+    execReply = () => new Promise((resolve) => pendingResolvers.push(resolve));
+    const pending = openSpaceMenu({ title: "app", ids: ["s1"] });
+    openMenu("newer", [{ id: "show", label: "show", act: { do: "none" } }]);
+    for (const resolve of pendingResolvers) resolve({ code: 1, stdout: "", stderr: "" });
+    await pending;
+    expect(overlays.map((spec) => spec.props.title)).toEqual(["newer"]);
   });
 });
 

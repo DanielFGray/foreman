@@ -170,7 +170,13 @@ export const agentRailModel = (entries, { sort = "status", tied = new Map() } = 
     const existing = groupById.get(id);
     if (existing) existing.members.push(item);
     else {
-      const group = { id, label, state: byPriority ? section : null, members: [item] };
+      const group = {
+        id,
+        label,
+        state: byPriority ? section : null,
+        space: byPriority ? null : (agent.space ?? null),
+        members: [item],
+      };
       groupById.set(id, group);
       groups.push(group);
     }

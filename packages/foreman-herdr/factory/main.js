@@ -102,15 +102,16 @@ import { chromeBar, initBar } from "./chrome-bar.js";
 import { initTabs, tabsView } from "./tabs-view.js";
 import { answersNeedsYou, NEEDS_YOU_ASKED } from "./chrome.js";
 import { usagePanel } from "./usage-bar.js";
-import { ageText, spaceMenu, spaceRows } from "./menu.js";
+import { ageText } from "./menu.js";
 import { initMenu, menuView } from "./menu-view.js";
 import { initPane, paneView } from "./pane-view.js";
 import { initMovePane, movePaneView } from "./move-pane-view.js";
+import { initWorktree, worktreeView } from "./worktree-view.js";
 import { initSay, openSay, sayView } from "./say-view.js";
 import { sayChoices } from "./say.js";
 import { initEvidence, evidenceView, openEvidence } from "./evidence-view.js";
 import { verbsOf } from "./evidence.js";
-import { focusAgent, listOf, openMenu, openTerminalMenu, showInMain, showTerminal } from "./show.js";
+import { focusAgent, listOf, openMenu, openSpaceMenu, openTerminalMenu, showInMain, showTerminal } from "./show.js";
 
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 2;
@@ -152,6 +153,7 @@ export default class Factory extends View {
     if (this.part === "menu") return initMenu(this, cx);
     if (this.part === "pane") return initPane(this);
     if (this.part === "move-pane") return initMovePane(this, cx);
+    if (this.part === "worktree") return initWorktree(this, cx);
     if (this.part === "say") return initSay(this, cx);
     if (this.part === "evidence") return initEvidence(this, cx);
     if (this.part === "pipeline") return initPipeline(this, cx);
@@ -829,19 +831,8 @@ export default class Factory extends View {
 
   // The menu of a card or a tile over the spaces `ids`; `project` is null
   // for a tile that is no project's.
-  // A tile in no project offers to register its folder when that folder is a
-  // git checkout's root (`git rev-parse` says so before the menu opens).
   openSpaceMenu(title, project, folder, ids) {
-    const open = (checkout) =>
-      this.openMenu(
-        title,
-        spaceMenu({ project, folder, checkout, spaces: spaceRows(ids, spaces(), panes()) }),
-      );
-    if (project !== null || folder === null) return open(null);
-    exec("git", ["-C", folder, "rev-parse", "--show-toplevel"]).then(
-      (result) => open(result.code === 0 && result.stdout.trim() === folder ? folder : null),
-      () => open(null),
-    );
+    openSpaceMenu({ title, project, folder, ids, url: this.client.url });
   }
 
   // A "+" that opens a row of what can start in `target` ({ project, folder,
@@ -915,6 +906,7 @@ export default class Factory extends View {
     if (this.part === "menu") return menuView(t, this);
     if (this.part === "pane") return paneView(t, this);
     if (this.part === "move-pane") return movePaneView(t, this);
+    if (this.part === "worktree") return worktreeView(t, this);
     if (this.part === "say") return sayView(t, this);
     if (this.part === "evidence") return evidenceView(t, this);
     if (this.part === "bar") return chromeBar(t, this);

@@ -11,6 +11,7 @@ import { reasonOf } from "./reason.js";
 import { UiClient } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
+import { worktreeOverlaySpec } from "./worktree.js";
 
 export const initMenu = (view, cx) => {
   view.armed = null;
@@ -104,6 +105,7 @@ const pick = (view, item, cx) => {
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
   else if (act.do === "move") openMovePane(act);
+  else if (act.do === "worktree") openWorktree(act);
   else run(act.command, act.args);
 };
 
@@ -141,5 +143,7 @@ const openMovePane = (act) =>
     height: 0.7,
     props: { part: "move-pane", terminal: act.terminal, pane: act.pane },
   });
+
+const openWorktree = ({ do: _do, ...worktreeProps }) => openOverlay(worktreeOverlaySpec(worktreeProps));
 
 const close = () => closeOverlay(props().overlay);

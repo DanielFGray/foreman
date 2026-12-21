@@ -13,6 +13,7 @@ import {
   setAgentOrder,
   setShared,
   shared,
+  spaces,
   terminals,
 } from "herdr";
 import {
@@ -26,7 +27,7 @@ import {
 import { agentIcon } from "./agent-strip-view.js";
 import { ageText } from "./menu.js";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
-import { focusAgent, openTerminalMenu, showTaskAgent } from "./show.js";
+import { focusAgent, openSpaceMenu, openTerminalMenu, showTaskAgent } from "./show.js";
 import { button, card } from "./parts.js";
 import { findingText } from "./findings.js";
 import { panelOf } from "./power.js";
@@ -326,7 +327,7 @@ const collapsedRail = (t, view, model, now, shown, otherCount) =>
         ),
     );
 
-const renderGroup = (t, view, { id, label, members, state }, { byPriority, choices, now, shown, tied, other }) => {
+const renderGroup = (t, view, { id, label, members, state, space }, { byPriority, choices, now, shown, tied, other }) => {
   const idle = state === "idle";
   const extra = state === "blocked" ? other : [];
   const open = idle ? view.railIdleOpen : !view.railFolded.has(id);
@@ -358,6 +359,13 @@ const renderGroup = (t, view, { id, label, members, state }, { byPriority, choic
       }
       cx.notify();
     })
+    .when(Boolean(space), (el) =>
+      el.on_mouse_down("right", (_event, cx) => {
+        cx.stop_propagation();
+        const target = spaces().find((one) => one.id === space);
+        if (target) openSpaceMenu({ title: target.name, ids: [target.id], omitSelect: Boolean(target.active) });
+      }),
+    )
     .child(div().font_medium().truncate().child(label))
     .when(byPriority || !open, (el) => el.child(div().text_color(t.muted).child(String(members.length + extra.length))))
     .child(div().flex_1())
