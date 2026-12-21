@@ -136,6 +136,16 @@ export class Fleet extends Context.Service<
      */
     readonly intake: (options: IntakeOptions) => Effect.Effect<IntakeResult, FleetError>;
 
+    /**
+     * Starts the day's checkup: a Claude agent in the checkout, unless a
+     * terminal of that day's checkup is on record.
+     *
+     * The terminal carries the fleet label, so it may not write what only the
+     * operator writes, and no task label, so it is nobody's worker and holds no
+     * slot.
+     */
+    readonly checkup: (options: CheckupOptions) => Effect.Effect<IntakeResult, FleetError>;
+
     /** Brings a task's workspace to the front so a human can take over. */
     readonly focus: (worker: Worker) => Effect.Effect<void, FleetError>;
 
@@ -219,6 +229,18 @@ export interface IntakeOptions {
   /** What the operator said; may be empty. */
   readonly words: string;
 }
+
+export interface CheckupOptions {
+  /** Foreman's own checkout, where the agent starts. */
+  readonly checkout: string;
+  /** The local day the checkup belongs to, as `YYYY-MM-DD`. */
+  readonly day: string;
+  /** The rendered checkup prompt. */
+  readonly instructions: string;
+}
+
+/** The hc label that marks a checkup terminal; its value is the day. */
+export const CHECKUP_LABEL = "fm.checkup";
 
 export interface IntakeResult {
   readonly address: string;

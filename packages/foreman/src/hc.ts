@@ -6,6 +6,9 @@ import {
   type AgentRole,
   AgentRole as AgentRoleSchema,
   agentEnv,
+  CHECKOUT_ENV,
+  CHECKUP_LABEL,
+  type CheckupOptions,
   type AttachOptions,
   type CloseOptions,
   Fleet,
@@ -495,6 +498,40 @@ export function hcFleetOver() {
               labels: plan.labels,
             });
             return { address: started.address, started: true } satisfies IntakeResult;
+          }),
+
+        checkup: (options: CheckupOptions) =>
+          Effect.gen(function* () {
+            const today = (yield* call(TerminalList, "checkup", "terminal.list", {
+              all: true,
+              labels: { [CHECKUP_LABEL]: options.day },
+            })).terminals[0];
+            if (today !== undefined) return { address: today.address, started: false };
+            const open = (yield* call(TerminalList, "checkup", "terminal.list", {})).terminals;
+            const place = placementOf(open, "checkup", options.checkout);
+            const launch = harnessLaunch({
+              // The backlog holds private data, so the agent is Claude.
+              kind: "claude",
+              model: undefined,
+              prompt: options.instructions,
+              directory: options.checkout,
+              repository: options.checkout,
+            });
+            const started = yield* call(Started, "checkup", "terminal.run", {
+              argv: launch.argv,
+              // The agent stands in the operator's checkout, so its rules apply.
+              env: { ...launch.env, [CHECKOUT_ENV]: options.checkout },
+              cwd: options.checkout,
+              name: `checkup-${options.day}`,
+              no_parent: true,
+              labels: {
+                [FLEET]: "foreman",
+                [CHECKUP_LABEL]: options.day,
+                "herdr.space": place.space,
+                "herdr.tab": place.tab,
+              },
+            });
+            return { address: started.address, started: true };
           }),
 
         focus: (worker: Worker) =>

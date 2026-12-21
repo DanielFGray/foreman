@@ -1,0 +1,35 @@
+# The morning checkup
+
+The checkup is one Claude agent that takes the operator through what the fleet
+needs from them. It is the first part of a chief-of-staff role: that role owns
+the operator's attention, and dispatch and queue rules stay foreman's.
+`prompts/checkup.md` holds its order, its timebox and what it may do with an
+answer.
+
+## When it starts
+
+`foreman policy resume`, without `--project`, on a drained or paused fleet
+writes the mode and then starts the checkup. A morning timer that runs that
+command therefore needs no second unit. A resume of a running fleet and the UI
+server's resume start none: the first changes nothing, and the second is an
+operator already at the screen.
+
+The write comes first. A checkup that cannot start fails the command, so the
+timer's unit shows the failure, and the fleet is running all the same.
+
+## One a day
+
+The terminal is labelled `fm.checkup=<local day>`. A terminal of that day on
+record, finished ones included, means no second checkup. hc's record is the
+memory: removing the day's terminal lets the next resume start another.
+
+## The terminal
+
+It runs Claude, because the backlog holds private data, in foreman's checkout,
+in that checkout's space. It carries `fm.fleet` and no `fm.task`: it is
+foreman's agent, so `Fleet.inWorker` refuses it what only the operator writes,
+and it is no task's worker, so it holds no slot and settle never ends it.
+
+## Needs you
+
+While it is blocked on a question, the `needs-you` plugin lists it first.

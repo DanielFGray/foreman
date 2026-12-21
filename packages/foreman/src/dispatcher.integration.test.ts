@@ -529,6 +529,7 @@ class World {
       Effect.succeed(Option.fromNullishOr(this.sessions.get(target.task))),
     say: () => this.write("fleet.say", () => undefined),
     intake: () => this.write("fleet.intake", () => ({ address: "intake", started: true })),
+    checkup: () => this.write("fleet.checkup", () => ({ address: "checkup", started: true })),
     screen: (target: Worker) =>
       this.write("fleet.screen", () => Option.fromNullishOr(this.screens.get(target.task))),
     stop: (target: Worker, role: AgentRole) =>

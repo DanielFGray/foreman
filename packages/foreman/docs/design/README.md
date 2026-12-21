@@ -26,4 +26,5 @@ edit the record that holds it.
 - Trackers: `docs/issue-trackers.md`. Heavy runs: `docs/heavy.md`.
 - Events: `docs/design/events.md`, `docs/design/reactive-dispatcher.md`.
 - Harnesses and agent rules: `docs/design/harness-integrations.md`.
+- The morning checkup: `docs/design/checkup.md`.
 - Intake sessions, forked agent blocks and fan-out: `docs/design/intake.md`.

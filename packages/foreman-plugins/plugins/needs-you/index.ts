@@ -13,8 +13,9 @@
  * policy file is unreadable) has no click. The panel's title carries the
  * count. Answers live on the command card, not here.
  *
- * Order: foreman's alerts first, in the order foreman ranks them, then the
- * terminals oldest first. A `FactoryAlert` carries no time, so the two cannot
+ * Order: the morning checkup first while it waits for an answer, then
+ * foreman's alerts, in the order foreman ranks them, then the other terminals
+ * oldest first. A `FactoryAlert` carries no time, so the two cannot
  * share one oldest-first order.
  */
 import { Clock, Effect, Schema, Stream } from "effect";
@@ -51,7 +52,8 @@ export const Row = Schema.Struct({
 export type Row = typeof Row.Type;
 
 /**
- * What needs the operator: foreman's alerts, then the waiting terminals. A
+ * What needs the operator: a checkup that waits for an answer, foreman's
+ * alerts, then the other waiting terminals. A
  * task alert whose agent's terminal already waits is that terminal's row, not
  * a second one.
  */
@@ -84,22 +86,25 @@ export const needsYou = (
       },
     ];
   });
-  const terminals = [...waiting]
-    .sort((a, b) => a.since - b.since || a.address.localeCompare(b.address))
-    .map((terminal): Row => ({
-      mark: terminal.urgency === "blocked" ? "status_blocked" : "status_done",
-      project: "",
-      text: [
-        terminal.urgency === "done" ? "finished" : "blocked",
-        terminal.title,
-        terminal.question,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      since: terminal.since > 0 ? terminal.since : null,
-      fly: { _tag: "Terminal", address: terminal.address },
-    }));
-  return [...alerts, ...terminals];
+  const terminalRow = (terminal: WaitingTerminal): Row => ({
+    mark: terminal.urgency === "blocked" ? "status_blocked" : "status_done",
+    project: "",
+    text: [terminal.urgency === "done" ? "finished" : "blocked", terminal.title, terminal.question]
+      .filter(Boolean)
+      .join(" · "),
+    since: terminal.since > 0 ? terminal.since : null,
+    fly: { _tag: "Terminal", address: terminal.address },
+  });
+  const asking = (terminal: WaitingTerminal) =>
+    terminal.checkup === true && terminal.urgency === "blocked";
+  const terminals = [...waiting].sort(
+    (a, b) => a.since - b.since || a.address.localeCompare(b.address),
+  );
+  return [
+    ...terminals.filter(asking).map(terminalRow),
+    ...alerts,
+    ...terminals.filter((terminal) => !asking(terminal)).map(terminalRow),
+  ];
 };
 
 const alertText = (title: string, detail: string | null): string =>

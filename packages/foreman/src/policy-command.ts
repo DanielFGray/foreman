@@ -2,6 +2,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Option, Schema } from "effect";
 import {
   CLOSED_PULL_REQUESTS,
+  modeOf,
   pauseProject,
   PULL_REQUEST_REVIEWS,
   setFallback,
@@ -14,6 +15,7 @@ import {
   type Policy as PolicyType,
 } from "./policy.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
+import { startCheckup } from "./checkup.ts";
 import { Linear } from "./linear.ts";
 import { checkPlace } from "./linear-tracker.ts";
 import { TrackerError } from "./errors.ts";
@@ -78,18 +80,28 @@ const projectFlag = Flag.String("project").pipe(
   Flag.optional,
 );
 
-const pauseOrResume = (name: "pause" | "resume") => {
-  const verb = name === "pause" ? policyPause : policyResume;
-  return Command.make(name, { project: projectFlag }, ({ project }) =>
-    verb({ project }).pipe(Effect.flatMap(print)),
-  ).pipe(
-    Command.withDescription(
-      name === "pause"
-        ? "Stop the fleet until resumed; with --project, stop that project only"
-        : "Return the fleet to running from paused or draining; with --project, resume that project only",
-    ),
-  );
-};
+const pause = Command.make("pause", { project: projectFlag }, ({ project }) =>
+  policyPause({ project }).pipe(Effect.flatMap(print)),
+).pipe(
+  Command.withDescription("Stop the fleet until resumed; with --project, stop that project only"),
+);
+
+/**
+ * A fleet-wide resume of a held fleet starts the day's checkup, after the
+ * write: a checkup that cannot start fails the command and leaves the fleet
+ * running.
+ */
+const resume = Command.make("resume", { project: projectFlag }, ({ project }) =>
+  Effect.gen(function* () {
+    const before = yield* readPolicy(policyPath());
+    yield* policyResume({ project }).pipe(Effect.flatMap(print));
+    if (Option.isNone(project) && modeOf(before.policy) !== "running") yield* startCheckup;
+  }),
+).pipe(
+  Command.withDescription(
+    "Return the fleet to running from paused or draining, and start the day's checkup; with --project, resume that project only",
+  ),
+);
 
 const drain = Command.make("drain", {}, () => policyDrain().pipe(Effect.flatMap(print))).pipe(
   Command.withDescription(
@@ -218,9 +230,9 @@ export const policyCommand = Command.make("policy", {}).pipe(
   Command.withDescription(`Read and change what the fleet may do by itself (${policyPath()})`),
   Command.withSubcommands([
     show,
-    pauseOrResume("pause"),
+    pause,
     drain,
-    pauseOrResume("resume"),
+    resume,
     pullRequest,
     tracker,
     slots,
