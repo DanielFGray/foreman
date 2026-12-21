@@ -7,7 +7,7 @@ import { Fleet, type Worker } from "./fleet.ts";
  * caller is, and refuses every call that would reach hc. `worker` says whether
  * the caller is inside a fleet worker's terminal.
  */
-export const callerFleet = (worker: boolean) =>
+export const callerFleet = (worker: boolean, overrides: Partial<Fleet["Service"]> = {}) =>
   Layer.succeed(
     Fleet,
     Fleet.of({
@@ -27,5 +27,7 @@ export const callerFleet = (worker: boolean) =>
       notify: () => Effect.void,
       inWorker: Effect.succeed(worker),
       terminals: Effect.succeed([]),
+      checkup: () => Effect.fail(new FleetError({ operation: "checkup", detail: "unused" })),
+      ...overrides,
     }),
   );

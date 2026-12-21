@@ -26,6 +26,7 @@ import { subcommands } from "./commands.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
 import { compositeCommand } from "./composite-command.ts";
 import { HcFleet } from "./hc.ts";
+import { Prompts } from "./prompt.ts";
 import { policyCommand } from "./policy-command.ts";
 import { projectCommand } from "./project-command.ts";
 import { pluginsCommand } from "./plugins-command.ts";
@@ -197,7 +198,10 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(listCommand, storeServices),
     Command.provide(pruneCandidatesCommand, storeServices),
     Command.provide(runsCommand, Layer.merge(storeServices, Repository.Default)),
-    Command.provide(policyCommand, Layer.merge(storeServices, HcFleet)),
+    Command.provide(
+      policyCommand,
+      Layer.mergeAll(HcFleet, Prompts.Default).pipe(Layer.provideMerge(storeServices)),
+    ),
     projectCommand,
     pluginsCommand,
     Command.provide(heavyCommand, Repository.Default),

@@ -357,3 +357,61 @@ describe("opening a task's worktree", () => {
     }),
   );
 });
+
+describe("the morning checkup", () => {
+  const options = { checkout: "/work/foreman", day: "2026-01-02", instructions: "ask" };
+
+  it.live("starts Claude in the checkout, labelled as foreman's and as no task's", () =>
+    Effect.gen(function* () {
+      const { result, run } = yield* withFakeHc([], (fleet, calls) =>
+        Effect.gen(function* () {
+          const result = yield* fleet.checkup(options);
+          return { result, run: calls.requests.find((r) => r.method === "terminal.run")!.params };
+        }),
+      );
+      expect(result).toEqual({ address: "t9", started: true });
+      expect((run.argv as Array<string>)[0]).toBe("claude");
+      expect(run.cwd).toBe("/work/foreman");
+      // With no `fm.task` it is no worker, so it holds no slot.
+      expect(run.labels).toEqual({
+        "fm.fleet": "foreman",
+        "fm.checkup": "2026-01-02",
+        "herdr.space": "fm-checkup",
+        "herdr.tab": "fm-checkup",
+      });
+    }),
+  );
+
+  it.live("starts no second checkup the same day, finished ones included", () =>
+    Effect.gen(function* () {
+      const earlier = {
+        ...finishedForeman,
+        address: "t4",
+        labels: { "fm.fleet": "foreman", "fm.checkup": "2026-01-02" },
+      };
+      const { result, roster, methods } = yield* withFakeHc([earlier], (fleet, calls) =>
+        Effect.gen(function* () {
+          const result = yield* fleet.checkup(options);
+          const methods = calls.requests.map((request) => request.method);
+          return { result, methods, roster: yield* fleet.roster };
+        }),
+      );
+      expect(result).toEqual({ address: "t4", started: false });
+      expect(methods).not.toContain("terminal.run");
+      expect(roster).toEqual([]);
+    }),
+  );
+
+  it.live("opens in the space of a terminal already in the checkout", () =>
+    Effect.gen(function* () {
+      const open = { ...liveHand, cwd: "/work/foreman", labels: { "herdr.space": "s1" } };
+      const labels = yield* withFakeHc([open], (fleet, calls) =>
+        Effect.gen(function* () {
+          yield* fleet.checkup(options);
+          return calls.requests.find((r) => r.method === "terminal.run")!.params.labels;
+        }),
+      );
+      expect(labels).toMatchObject({ "herdr.space": "s1", "herdr.tab": "fm-checkup" });
+    }),
+  );
+});

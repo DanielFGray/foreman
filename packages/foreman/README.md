@@ -87,7 +87,8 @@ The policy's `mode` says whether a tick acts at all:
 Change it with `foreman policy` (`drain`, `pause`, `resume`, `slots <n>`,
 `fallback <n>`, `tracker`, `pull-request`, `heavy-slots <n>`), `foreman queue`, or the
 Foreman pane. Both write the file the same way, and the dispatcher reads it on
-every tick. With no file the fleet is running with an empty queue and fallback
+every tick. A `resume` of a drained or paused fleet also starts the day's
+checkup agent (`docs/design/checkup.md`). With no file the fleet is running with an empty queue and fallback
 0, so nothing starts. A file that does not decode pauses the fleet, and the
 Foreman pane shows why.
 

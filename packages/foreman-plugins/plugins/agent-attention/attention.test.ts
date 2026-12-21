@@ -167,3 +167,16 @@ describe("following hc events", () => {
     expect(fold(state, JSON.stringify({ method: "heartbeat" }))).toBe(state);
   });
 });
+
+test("a terminal with the checkup label is marked as the checkup", () => {
+  const line = JSON.stringify({
+    terminals: [
+      { address: "t1", status: { state: "blocked" }, labels: { "fm.checkup": "2026-01-02" } },
+      { address: "t2", status: { state: "blocked" }, labels: {} },
+    ],
+  });
+  expect(queueOf(fold(new Map(), line)).map((item) => [item.address, item.checkup])).toEqual([
+    ["t1", true],
+    ["t2", undefined],
+  ]);
+});
