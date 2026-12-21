@@ -2884,6 +2884,22 @@ layer(services, { excludeTestServices: true })("Repository commit tracing", (it)
     }),
   );
 
+  it.effect("a revert of a commit in the range is found, and a kept commit has none", () =>
+    Effect.gen(function* () {
+      const { root, commit } = yield* trace();
+      yield* commit("base.txt", "base\n");
+      yield* git(root, "checkout", "-q", "-b", "work");
+      const kept = yield* commit("kept.txt", "kept\n");
+      const fix = yield* commit("fix.txt", "fix\n");
+      yield* git(root, "revert", "--no-edit", fix);
+      const tip = yield* git(root, "rev-parse", "HEAD");
+      const reverses = (candidate: string) =>
+        Repository.use((repository) => repository.reverses(root, candidate, candidate, tip));
+      expect(yield* reverses(fix)).toBe(true);
+      expect(yield* reverses(kept)).toBe(false);
+    }),
+  );
+
   it.effect(
     "a run's range leaves out commits that predate it, and committedAt reads a commit's time",
     () =>

@@ -1672,6 +1672,24 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }),
 
       /**
+       * Whether a commit in `base..tip` reverses `commit`: a `git revert` of
+       * it. Read from the patch, not the message: a revert's diff is the exact
+       * reverse of the commit it undoes, so `git patch-id` gives it the id of
+       * the reverse diff, which no other commit in the range has.
+       */
+      reverses: (directory: string, commit: string, base: string, tip: string) =>
+        Effect.gen(function* () {
+          const patches = yield* gitRaw(directory, "diff", commit, `${commit}^`);
+          if (patches.trim() === "") return false;
+          const result = yield* run(directory, "git", ["patch-id", "--stable"], patches);
+          const printed = yield* output(directory, "git", result, "patch-id");
+          const reverse = printed.trim().split(" ")[0];
+          if (reverse === undefined || reverse === "") return false;
+          const ids = yield* patchIds(directory, `${base}..${tip}`);
+          return [...ids.values()].includes(reverse);
+        }),
+
+      /**
        * What `branch` holds beyond `base`, as git prints it: `log` is one
        * `sha<US>subject` line per commit, newest first, and `numstat` the
        * NUL-ended `added<TAB>removed<TAB>path` records of the change. Both

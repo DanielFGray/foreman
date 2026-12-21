@@ -796,6 +796,16 @@ export const ONBOARD = "onboard";
 export const RESEARCH = "research";
 
 /**
+ * The labels a drive-by papercut carries: the task whose branch holds its fix
+ * (`fixed-in:<task>`) and that fix commit (`fix:<sha>`). The papercut waits
+ * `proposed` so it is not dispatched before the work it rides on lands;
+ * landing settles it then (docs/design/landing.md, "Papercuts").
+ */
+export const FIXED_IN = "fixed-in";
+export const fixedInLabel = (task: string): string => `${FIXED_IN}:${task}`;
+export const FIX = "fix";
+
+/**
  * The accounts a task's agents have stopped on a usage wall: the providers of
  * the seats whose runs ended `walled` since the task last landed, an author's
  * or a reviewer's.

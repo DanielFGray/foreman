@@ -353,6 +353,8 @@ class World {
   readonly remoteHeads = new Map<string, string>();
   /** The `ancestor..descendant` pairs git would say descend. */
   readonly ancestors = new Set<string>();
+  /** Fix commits a later commit in the landed range reverses. */
+  readonly reversed = new Set<string>();
   /** Every `gh` call the dispatcher made, with its options at the same index. */
   readonly ghCalls: Array<ReadonlyArray<string>> = [];
   readonly ghOptions: Array<GhOptions> = [];
@@ -611,8 +613,12 @@ class World {
           new TrackerError({ command: "add", detail: "the tracker refused the write" }),
         );
       }),
-    reopen: () => Effect.die("unused"),
-    complete: () => Effect.die("unused"),
+    reopen: (id) =>
+      this.write("tracker.reopen", () => this.update(id, (task) => ({ ...task, status: "open" }))),
+    complete: (id) =>
+      this.write("tracker.complete", () =>
+        this.update(id, (task) => ({ ...task, status: "done" })),
+      ),
     cancel: (id) =>
       this.write("tracker.cancel", () =>
         this.update(id, (task) => ({ ...task, status: "canceled" })),
@@ -1065,6 +1071,7 @@ class World {
       }),
     descends: (_directory: string, ancestor: string, descendant: string) =>
       Effect.sync(() => this.ancestors.has(`${ancestor}..${descendant}`)),
+    reverses: (_directory: string, commit: string) => Effect.sync(() => this.reversed.has(commit)),
     // git refuses to delete a branch a checkout has out.
     dropBranch: (directory: string, branch: string) =>
       Effect.suspend(() =>
@@ -2394,6 +2401,49 @@ describe("Dispatcher tick", () => {
 
       expect(world.tasks.get(task.id)?.status).toBe("done");
       expect(world.closed).toContain(task.id);
+    }),
+  );
+
+  it.live("landing closes a kept papercut and opens the one the reviewer reverted", () =>
+    Effect.gen(function* () {
+      const task = item("ts-papercut", "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1", open: false }),
+      ]);
+      const kept = item("ts-papercut-kept", "proposed", [
+        "papercut",
+        "fixed-in:ts-papercut",
+        "fix:fix1",
+      ]);
+      const reverted = item("ts-papercut-reverted", "proposed", [
+        "papercut",
+        "fixed-in:ts-papercut",
+        "fix:fix2",
+      ]);
+      const world = new World(task, kept, reverted);
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      world.ancestors.add("fix1..c1");
+      world.ancestors.add("fix2..c1");
+      world.reversed.add("fix2");
+      // No fallback: the reverted papercut stays open instead of being
+      // dispatched in the same tick that landed the work.
+      usePolicy({ ...ALLOWED, fallback: 0 });
+
+      yield* tick(world);
+
+      expect(world.tasks.get(task.id)?.status).toBe("done");
+      expect(world.tasks.get(kept.id)?.status).toBe("done");
+      expect(world.tasks.get(reverted.id)?.status).toBe("open");
+      expect(world.logs).toContainEqual([
+        reverted.id,
+        expect.stringContaining("the reviewer reverted it"),
+      ]);
     }),
   );
 
