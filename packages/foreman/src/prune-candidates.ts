@@ -26,7 +26,7 @@ const isPruneCandidate = (item: Item, now: Date): boolean =>
 
 /** The next batch of `items`: candidates, oldest activity first, at most `PRUNE_BATCH`. */
 export const pruneCandidates = (items: ReadonlyArray<Item>, now: Date): ReadonlyArray<Item> =>
-  [...items]
+  items
     .filter((item) => isPruneCandidate(item, now))
     .sort((first, second) => first.lastActivityAt.getTime() - second.lastActivityAt.getTime())
     .slice(0, PRUNE_BATCH);

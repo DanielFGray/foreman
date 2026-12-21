@@ -42,7 +42,7 @@ unclaimed tasks of the registered projects whose last activity is 30 days old
 or more. Activity is the later of a task's last update and its newest log entry.
 
 So the checkup records each answer as a log entry on the task. A canceled task
-is cancelled by `foreman prune-cancel`, which logs its reason and then cancels
+is canceled by `foreman prune-cancel`, which logs its reason and then cancels
 it, and refuses a task claimed or touched since the read. A kept task gets a
 `kept:` log entry with the reason, which moves its last activity to the day of
 the answer and keeps it out of the batch for 30 more days. Without that entry
