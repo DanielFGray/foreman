@@ -21,6 +21,13 @@ import { TrackerError } from "./errors.ts";
 export const TaskAddStatus = S.Literals(["open", "proposed"]);
 export type TaskAddStatus = typeof TaskAddStatus.Type;
 
+/** A log entry whose `message` is the text as written; `author` names who wrote it, when the tracker knows. */
+export type TrackedLog = LogEntry & { readonly author?: string };
+
+/** One log entry as a person reads it: the author, when known, then the message. */
+export const logText = (entry: TrackedLog): string =>
+  entry.author === undefined ? entry.message : `${entry.author}: ${entry.message}`;
+
 /**
  * The task tracker foreman takes its work from, in tracker terms: which tasks
  * exist and in what status, their labels, their logs, and the status moves
@@ -34,13 +41,6 @@ export type TaskAddStatus = typeof TaskAddStatus.Type;
  * `ProjectTracker` is the `Tracker` the rest of foreman sees: it sends each
  * call to the adapter of the task's project, as the policy file chooses it.
  */
-/** A log entry whose `message` is the text as written; `author` names who wrote it, when the tracker knows. */
-export type TrackedLog = LogEntry & { readonly author?: string };
-
-/** One log entry as a person reads it: the author, when known, then the message. */
-export const logText = (entry: TrackedLog): string =>
-  entry.author === undefined ? entry.message : `${entry.author}: ${entry.message}`;
-
 export class Tracker extends Context.Service<
   Tracker,
   TrackerBase &
