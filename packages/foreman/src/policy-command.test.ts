@@ -6,7 +6,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { policyCommand } from "./policy-command.ts";
+import { FleetError } from "./errors.ts";
+import type { CheckupOptions } from "./fleet.ts";
 import { callerFleet } from "./fleet-fixture.ts";
+import { Prompts } from "./prompt.ts";
 import { Paths } from "./paths.ts";
 import { Records } from "./records.ts";
 import { ScratchStore } from "./scratch-store.ts";
@@ -15,15 +18,37 @@ const folder = mkdtempSync(join(tmpdir(), "foreman-policy-command-"));
 const path = join(folder, "policy.json");
 process.env["FOREMAN_POLICY"] = path;
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
-beforeEach(() => rmSync(path, { force: true }));
+beforeEach(() => {
+  rmSync(path, { force: true });
+  checkups.length = 0;
+  refuseCheckup = false;
+});
 
 const run = (...args: ReadonlyArray<string>) =>
   Command.runWith(policyCommand, { version: "test" })(args);
 
-const commandLayer = Records.layer.pipe(
+/** The checkups the fleet was asked to start. */
+const checkups: Array<CheckupOptions> = [];
+
+/** Set to make the next checkup fail as a fleet would. */
+let refuseCheckup = false;
+
+const commandLayer = Prompts.Default.pipe(
+  Layer.provideMerge(Records.layer),
   Layer.provideMerge(ScratchStore.connected),
   Layer.provideMerge(Paths.layer),
-  Layer.provideMerge(callerFleet(false)),
+  Layer.provideMerge(
+    callerFleet(false, {
+      checkup: (options) =>
+        Effect.suspend(() => {
+          if (refuseCheckup) {
+            return Effect.fail(new FleetError({ operation: "checkup", detail: "no hc" }));
+          }
+          checkups.push(options);
+          return Effect.succeed({ address: "t9", started: true });
+        }),
+    }),
+  ),
   Layer.provideMerge(BunServices.layer),
 );
 const written = () => JSON.parse(readFileSync(path, "utf8"));
@@ -54,6 +79,38 @@ layer(commandLayer, { excludeTestServices: true })("foreman policy --project", (
       expect(written().mode).toBe("draining");
       yield* run("resume");
       expect(written().mode).toBe("running");
+    }),
+  );
+
+  it.effect("resume of a drained or paused fleet starts the checkup after the write", () =>
+    Effect.gen(function* () {
+      for (const held of ["drain", "pause"]) {
+        yield* run(held);
+        yield* run("resume");
+      }
+      expect(checkups.map((checkup) => checkup.instructions)).toEqual([
+        expect.stringContaining("30 minutes"),
+        expect.stringContaining("30 minutes"),
+      ]);
+    }),
+  );
+
+  it.effect("a checkup that cannot start fails the resume and leaves the fleet running", () =>
+    Effect.gen(function* () {
+      yield* run("drain");
+      refuseCheckup = true;
+      const failed = yield* Effect.flip(run("resume"));
+      expect(failed).toMatchObject({ detail: expect.stringContaining("no hc") });
+      expect(written().mode).toBe("running");
+    }),
+  );
+
+  it.effect("resume of a running fleet, or of one project, starts no checkup", () =>
+    Effect.gen(function* () {
+      yield* run("resume");
+      yield* run("drain");
+      yield* run("resume", "--project", "amux");
+      expect(checkups).toEqual([]);
     }),
   );
 

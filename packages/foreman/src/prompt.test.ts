@@ -957,6 +957,27 @@ describe("an author on old work", () => {
   );
 });
 
+describe("checkup prompt", () => {
+  it.live("holds the order, the timebox and the rounds", () =>
+    Effect.gen(function* () {
+      const prompt = yield* run((prompts) => prompts.template("checkup", { day: "2026-01-02" }));
+      const order = [
+        "Burn-down",
+        "parked task",
+        "Overnight failures",
+        "prune batch",
+        "Proposals",
+        "queue:",
+      ];
+      const at = order.map((step) => prompt.indexOf(step));
+      expect(at).toEqual(at.toSorted((a, b) => a - b));
+      expect(at).not.toContain(-1);
+      expect(prompt).toContain("30 minutes");
+      expect(prompt).toContain("4 questions");
+    }),
+  );
+});
+
 describe("intake prompt", () => {
   it.live("names the project, files open tasks and never dispatches", () =>
     Effect.gen(function* () {

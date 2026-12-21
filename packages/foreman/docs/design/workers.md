@@ -19,7 +19,8 @@ worktree git still has registered for the branch, else creating both. Teardown
 reads git's record of the branch too, so a worktree whose agents already ended is
 removed rather than orphaned.
 
-The roster is every foreman terminal on the hc server, plus every live terminal
+The roster is every foreman terminal with a task label on the hc server (the
+checkup terminal has none, `docs/design/checkup.md`), plus every live terminal
 with a task label and no fleet label. `ours` in `src/dispatcher/fleet-state.ts` keeps the workers whose `fm.repo` checkout is a managed
 project, so ownership is settled before the store is asked anything.
 

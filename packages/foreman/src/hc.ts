@@ -6,6 +6,9 @@ import {
   type AgentRole,
   AgentRole as AgentRoleSchema,
   agentEnv,
+  CHECKOUT_ENV,
+  CHECKUP_LABEL,
+  type CheckupOptions,
   type AttachOptions,
   type CloseOptions,
   Fleet,
@@ -126,7 +129,9 @@ export function hcFleetOver() {
       /**
        * Foreman's own terminals, finished ones included: an agent that exited
        * is a role that is `gone`, which is a question for the operator, and only
-       * `stop` and `close` remove the record. Only these are ever acted on.
+       * `stop` and `close` remove the record. Only these are ever acted on. The
+       * checkup's terminal is among them; it has no task, so every reader that
+       * groups by task drops it.
        */
       const terminals = call(TerminalList, "roster", "terminal.list", {
         all: true,
@@ -497,6 +502,40 @@ export function hcFleetOver() {
             return { address: started.address, started: true } satisfies IntakeResult;
           }),
 
+        checkup: (options: CheckupOptions) =>
+          Effect.gen(function* () {
+            const today = (yield* call(TerminalList, "checkup", "terminal.list", {
+              all: true,
+              labels: { [CHECKUP_LABEL]: options.day },
+            })).terminals[0];
+            if (today !== undefined) return { address: today.address, started: false };
+            const open = (yield* call(TerminalList, "checkup", "terminal.list", {})).terminals;
+            const place = placementOf(open, "checkup", options.checkout);
+            const launch = harnessLaunch({
+              // The backlog holds private data, so the agent is Claude.
+              kind: "claude",
+              model: undefined,
+              prompt: options.instructions,
+              directory: options.checkout,
+              repository: options.checkout,
+            });
+            const started = yield* call(Started, "checkup", "terminal.run", {
+              argv: launch.argv,
+              // The agent stands in the operator's checkout, so its rules apply.
+              env: { ...launch.env, [CHECKOUT_ENV]: options.checkout },
+              cwd: options.checkout,
+              name: `checkup-${options.day}`,
+              no_parent: true,
+              labels: {
+                [FLEET]: "foreman",
+                [CHECKUP_LABEL]: options.day,
+                "herdr.space": place.space,
+                "herdr.tab": place.tab,
+              },
+            });
+            return { address: started.address, started: true };
+          }),
+
         focus: (worker: Worker) =>
           Effect.gen(function* () {
             // Showing a pane changes nothing, so a hand-started agent's terminal
@@ -655,9 +694,9 @@ export const INTAKE = "fm.intake";
  * words into the project's live intake agent, or start one in its place.
  *
  * A new agent's labels name the project's intake and where herdr-app shows it
- * (the project's space), and never the fleet or a task: those labels are what
- * make a terminal a worker, and an intake agent is the operator's
- * conversation, which foreman reads and acts on nowhere.
+ * (the project's space), and never the fleet or a task: the fleet label makes
+ * a terminal foreman's and the task label makes it a worker's, and an intake
+ * agent is the operator's conversation, which foreman reads and acts on nowhere.
  */
 export const intakePlan = (
   open: ReadonlyArray<{

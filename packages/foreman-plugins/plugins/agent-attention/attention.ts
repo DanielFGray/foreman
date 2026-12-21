@@ -11,6 +11,7 @@
  */
 
 import type { Stream } from "effect";
+import { CHECKUP_LABEL } from "foreman/fleet";
 import { pluginService } from "../../src/plugin-host.ts";
 
 export const SEEN_LABEL = "herdr.seen";
@@ -116,6 +117,8 @@ export interface Item {
    * an API error.
    */
   readonly question?: string;
+  /** Set on foreman's morning checkup, which `needs-you` lists first while it is blocked. */
+  readonly checkup?: true;
 }
 
 /**
@@ -132,6 +135,7 @@ const itemOf = (terminal: Terminal, urgency: Urgent): Item => {
     title: titleOf(terminal),
     since: terminal.status_ms ?? 0,
     ...(question === undefined ? {} : { question }),
+    ...(terminal.labels?.[CHECKUP_LABEL] === undefined ? {} : { checkup: true as const }),
   };
 };
 
