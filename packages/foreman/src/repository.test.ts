@@ -2901,6 +2901,32 @@ layer(services, { excludeTestServices: true })("Repository commit tracing", (it)
   );
 
   it.effect(
+    "a revert is found when an intervening commit changed a nearby line, and a nearby edit is not one",
+    () =>
+      Effect.gen(function* () {
+        const { root, commit } = yield* trace();
+        const lines = Array.from({ length: 20 }, (_, index) => String(index + 1));
+        yield* commit("seq.txt", `${lines.join("\n")}\n`);
+        yield* git(root, "checkout", "-q", "-b", "work");
+        const change = (line: number, text: string) =>
+          Effect.gen(function* () {
+            lines[line - 1] = text;
+            return yield* commit("seq.txt", `${lines.join("\n")}\n`);
+          });
+        const kept = yield* change(4, "four");
+        yield* change(6, "six");
+        const fix = yield* change(10, "ten");
+        yield* change(12, "twelve");
+        yield* git(root, "revert", "--no-edit", fix);
+        const tip = yield* git(root, "rev-parse", "HEAD");
+        const reverses = (candidate: string) =>
+          Repository.use((repository) => repository.reverses(root, candidate, candidate, tip));
+        expect(yield* reverses(fix)).toBe(true);
+        expect(yield* reverses(kept)).toBe(false);
+      }),
+  );
+
+  it.effect(
     "a run's range leaves out commits that predate it, and committedAt reads a commit's time",
     () =>
       Effect.gen(function* () {

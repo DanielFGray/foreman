@@ -160,10 +160,12 @@ branch holds the fix and the commit that makes it.
 
 Landing settles the `fixed-in:<task>` papercuts of a task whose work has landed.
 A fix is in the landed range when its commit is an ancestor of the approved tip
-and no commit after it reverses its patch. A kept fix completes the papercut. A
-reverted fix opens the papercut, with a log line saying the reviewer reverted
-it, so the work becomes its own task. A papercut never holds a landing: a
-settlement that fails is logged and the landing stands.
+and no commit after it reverses the fix's changed lines. Reversal compares
+zero-context patches, so a commit that changed a nearby line does not hide the
+revert. A kept fix completes the papercut. A reverted fix opens the papercut,
+with a log line saying the reviewer reverted it, so the work becomes its own
+task. A papercut never holds a landing: a settlement that fails is logged and
+the landing stands.
 
 The reviewer judges a papercut like the rest of the diff. A wrong or too-large
 one is reverted in place as a review fix and does not return the main task.

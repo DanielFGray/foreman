@@ -492,24 +492,9 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         ),
       );
 
-    /**
-     * `git patch-id --stable` of every commit `log` selects, by commit. A merge
-     * commit shows no patch, so it has no entry. Stable ids ignore line numbers
-     * and whitespace order, so a commit rebased or cherry-picked onto another
-     * base keeps its id. A squash keeps it only for a branch of one commit: a
-     * squash of several has the patch of all of them, which no one of them has.
-     */
-    const patchIds = (directory: string, ...selection: ReadonlyArray<string>) =>
+    /** The patch ids `git patch-id --stable` reads from `patches`, by commit. */
+    const patchIdsFrom = (directory: string, patches: string) =>
       Effect.gen(function* () {
-        const patches = yield* gitRaw(
-          directory,
-          "log",
-          "-p",
-          "--reverse",
-          "--no-color",
-          "--no-ext-diff",
-          ...selection,
-        );
         const ids = new Map<string, string>();
         if (patches.trim() === "") return ids as ReadonlyMap<string, string>;
         const result = yield* run(directory, "git", ["patch-id", "--stable"], patches);
@@ -520,6 +505,29 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }
         return ids as ReadonlyMap<string, string>;
       });
+
+    /**
+     * `git patch-id --stable` of every commit `log` selects, by commit. A merge
+     * commit shows no patch, so it has no entry. Stable ids ignore line numbers
+     * and whitespace order, so a commit rebased or cherry-picked onto another
+     * base keeps its id. A squash keeps it only for a branch of one commit: a
+     * squash of several has the patch of all of them, which no one of them has.
+     */
+    const patchIds = (directory: string, ...selection: ReadonlyArray<string>) =>
+      gitRaw(directory, "log", "-p", "--reverse", "--no-color", "--no-ext-diff", ...selection).pipe(
+        Effect.flatMap((patches) => patchIdsFrom(directory, patches)),
+      );
+
+    /**
+     * The `git patch-id --stable` of `commit`'s reverse diff with no context
+     * lines, or undefined when the diff is empty. The git flags keep the
+     * operator's diff and colour config out of the id.
+     */
+    const reversePatchId = (directory: string, commit: string) =>
+      gitRaw(directory, "diff", "--no-color", "--no-ext-diff", "-U0", commit, `${commit}^`).pipe(
+        Effect.flatMap((patches) => patchIdsFrom(directory, patches)),
+        Effect.map((ids) => [...ids.values()][0]),
+      );
 
     /**
      * What one run of a project's verification command said about the tree.
@@ -1673,19 +1681,16 @@ export class Repository extends Context.Service<Repository>()("Repository", {
 
       /**
        * Whether a commit in `base..tip` reverses `commit`: a `git revert` of
-       * it. Read from the patch, not the message: a revert's diff is the exact
-       * reverse of the commit it undoes, so `git patch-id` gives it the id of
-       * the reverse diff, which no other commit in the range has.
+       * it. Read from the patch, not the message, and with no diff context:
+       * a revert restores the lines `commit` added and removed, but an
+       * intervening commit may have changed a line near the hunk, so the
+       * revert's context need not match the reverse of `commit`'s diff.
        */
       reverses: (directory: string, commit: string, base: string, tip: string) =>
         Effect.gen(function* () {
-          const patches = yield* gitRaw(directory, "diff", commit, `${commit}^`);
-          if (patches.trim() === "") return false;
-          const result = yield* run(directory, "git", ["patch-id", "--stable"], patches);
-          const printed = yield* output(directory, "git", result, "patch-id");
-          const reverse = printed.trim().split(" ")[0];
-          if (reverse === undefined || reverse === "") return false;
-          const ids = yield* patchIds(directory, `${base}..${tip}`);
+          const reverse = yield* reversePatchId(directory, commit);
+          if (reverse === undefined) return false;
+          const ids = yield* patchIds(directory, "-U0", `${base}..${tip}`);
           return [...ids.values()].includes(reverse);
         }),
 
