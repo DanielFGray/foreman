@@ -3,6 +3,7 @@
  * and first prompt. Pure: the fleet adapter runs what this returns.
  */
 
+import type { TurnState } from "./claude-turn-hook.ts";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option } from "effect";
@@ -134,6 +135,10 @@ export const harnessLaunch = (options: {
             },
             hooks: {
               Stop: [{ hooks: [{ type: "command", command: claudeTurnHookCommand("ended") }] }],
+              // A turn that ends on an API error fires StopFailure, not Stop.
+              StopFailure: [
+                { hooks: [{ type: "command", command: claudeTurnHookCommand("failed") }] },
+              ],
               UserPromptSubmit: [
                 { hooks: [{ type: "command", command: claudeTurnHookCommand("started") }] },
               ],
@@ -173,7 +178,7 @@ const antigravitySettings = (directory: string): Record<string, unknown> => ({
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
-const claudeTurnHookCommand = (state: "ended" | "started"): string =>
+const claudeTurnHookCommand = (state: TurnState): string =>
   `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-turn-hook.ts", import.meta.url)))} ${state}`;
 
 /**

@@ -6425,12 +6425,30 @@ describe("a usage wall", () => {
   );
 
   it.live(
-    "a Claude author whose turn-end report passed the grace is stalled even when hc reports working",
+    "a Claude author whose turn-end report passed the grace is left alone while hc reports working",
+    () =>
+      Effect.gen(function* () {
+        const { world, claudeLadder, claudeReviewers } = claudeAuthor(
+          "ts-claude-background",
+          "working",
+          0,
+          new Date(Date.now() - 10 * 60_000),
+        );
+
+        yield* tick(world, claudeLadder, claudeReviewers);
+
+        expect(world.tasks.get("ts-claude-background")?.runs[0]).toMatchObject({ open: true });
+        expect(world.stopped).toEqual([]);
+      }),
+  );
+
+  it.live(
+    "a Claude author whose turn-end report passed the grace is stalled once hc reports idle",
     () =>
       Effect.gen(function* () {
         const { world, claudeLadder, claudeReviewers } = claudeAuthor(
           "ts-claude-stalled",
-          "working",
+          "settled",
           0,
           new Date(Date.now() - 10 * 60_000),
         );

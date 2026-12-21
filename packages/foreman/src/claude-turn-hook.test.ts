@@ -37,6 +37,23 @@ describe("reportTurn", () => {
     ]);
   });
 
+  test("reports a failed turn as an ended turn and an error in the task log", async () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    await reportTurn(
+      "failed",
+      { FOREMAN_TASK: "ts-1" },
+      async (argv) => {
+        calls.push(argv);
+        return 0;
+      },
+      "/foreman/main.ts",
+    );
+    expect(calls.map((argv) => argv.slice(2, 5))).toEqual([
+      ["turn", "ended", "ts-1"],
+      ["log", "ts-1", "Claude Code's turn ended on an API error (StopFailure hook)"],
+    ]);
+  });
+
   test("swallows a failed foreman invocation so the hook never breaks a turn", async () => {
     await expect(
       reportTurn("ended", { FOREMAN_TASK: "ts-1" }, async () => {

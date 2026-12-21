@@ -484,9 +484,6 @@ export const makeSettle = Effect.gen(function* () {
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
         const atWork = roleAtWork(task);
         const rung = runSeatOf(task, atWork);
-        const hookDriven = rung !== undefined && reportsTurnEnd(rung.harness);
-        const agentEnded =
-          reportedTurnEnd(task, atWork) !== undefined || reportedWall(task, atWork) !== undefined;
         return (
           pipeline !== undefined &&
           // A task whose last exit the drawing lost, or that waits before an
@@ -502,9 +499,10 @@ export const makeSettle = Effect.gen(function* () {
           !waitsOnward(pipeline, task) &&
           // A canceled task's agent has no work left to finish: the operator
           // ended the task, so a live pane is torn down with its workspace.
-          // For a harness that reports turn hooks, stall comes from its report,
-          // even when hc still reads the pane as working.
-          (worker.state !== "working" || task.status === "canceled" || (hookDriven && agentEnded))
+          // A working pane is busy for every harness: hc takes working/idle
+          // from the agent's own terminal codes, so background work after a
+          // turn-end report keeps the agent out of the stall state.
+          (worker.state !== "working" || task.status === "canceled")
         );
       }),
       ({ task, worker, kind }) =>
@@ -519,13 +517,13 @@ export const makeSettle = Effect.gen(function* () {
           const rung = runSeatOf(task, role);
           const hookDriven = rung !== undefined && reportsTurnEnd(rung.harness);
           const turnEnded = reportedTurnEnd(task, atWork);
-          // A harness that reports turn hooks is stalled only on its reported
-          // turn end past the grace (or a reported wall), never on hc's pane
-          // state. Harnesses without verified start events still fall back to
-          // hc's idle transition (`worker.since`).
+          // A harness that reports turn hooks is stalled when its agent
+          // reported a turn end past the grace and its pane is not working
+          // (a turn-end report alone is not idleness: Claude's Stop fires
+          // while background work runs). Harnesses without verified start
+          // events fall back to hc's idle transition (`worker.since`).
           const stalled = hookDriven
-            ? worker.state !== "gone" &&
-              worker.state !== "blocked" &&
+            ? worker.state === "settled" &&
               (reportedWall(task, atWork) !== undefined ||
                 (turnEnded !== undefined &&
                   turnEnded.getTime() <= stallCutoff &&

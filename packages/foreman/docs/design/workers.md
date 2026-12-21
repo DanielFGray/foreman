@@ -110,13 +110,22 @@ idle for `stallGraceMinutes` (default 5). For a harness that reports its own
 turn hooks (`reportsTurnEnd` in `src/harness.ts`: Claude Code's `Stop` and
 `UserPromptSubmit` hooks via `src/claude-turn-hook.ts` and `foreman turn`),
 the clock starts at the run's recorded `turn_ended_at` and clears when the next
-turn starts, so a busy turn is never stalled and a reported turn end stalls
-even when hc reads the pane as working. Harnesses without verified turn-start
+turn starts. A turn-end report alone is not idleness: Claude Code's `Stop`
+fires while a background job still runs. So the agent is stalled only when its
+report is older than the grace and hc reads its pane as not working. hc takes
+working and idle from the terminal codes the agent itself emits, so that status
+is an agent report, not a read of the screen. A turn that ends on an API error
+fires `StopFailure`, not `Stop`; the hook records it as an ended turn and logs
+the error on the task. A user interrupt (Esc) fires no hook that foreman
+verified; such a run has no report and is not stalled. A `Stop` hook that
+blocks continues the turn without `UserPromptSubmit`, so the first report
+stands through the continuation. Claude panes launched before the hooks
+existed carry none and are never stalled. Harnesses without verified turn-start
 events still count from the time hc reports for the last turn (`status_ms`). An
 agent whose directory holds a heavy command, running, waiting for a slot, or
 ended inside the window, is not stalled: it is waiting on that command
-(`docs/heavy.md`). An interrupted turn, a harness that stopped mid-task and an
-agent that forgot its exit all look like this, and the window lets the operator
+(`docs/heavy.md`). A harness that stopped mid-task and an
+agent that forgot its exit look like this, and the window lets the operator
 steer the pane by hand: typing starts a new turn, which resets the count. Past
 the window foreman stops the pane and keeps the worktree when it holds work, so
 the next author is told to continue from it, as after a vanished pane; only an
