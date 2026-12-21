@@ -5,6 +5,7 @@ import { runTable } from "./store-commands.ts";
 
 const record = (fields: Partial<RunRecord>): RunRecord => ({
   id: 1,
+  wall: Option.none(),
   project: "p",
   task: "ts-1",
   work: "build",

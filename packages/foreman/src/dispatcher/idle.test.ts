@@ -1,5 +1,7 @@
+import { spendsAccount } from "../account.ts";
 import { describe, expect, test } from "@effect/vitest";
 import { idleOf, quotaFreesAt, type IdleInput } from "./idle.ts";
+import type { Item } from "../records.ts";
 
 const quiet: IdleInput = {
   slotInUse: false,
@@ -78,6 +80,7 @@ describe("when the fleet is not idle", () => {
 });
 
 describe("when an account frees", () => {
+  const zen = spendsAccount({ vendor: "opencode", login: "zen" });
   const seats = { ladder: [], reviewers: [] };
   const account = {
     rungs: [],
@@ -93,17 +96,43 @@ describe("when an account frees", () => {
             ...account,
             allowances: [{ window: "5h", usedPercent: 100, resetsAt: wall }],
             onBreak: undefined,
+            holds: [],
           },
-          { ...account, allowances: [], onBreak: { until: rest, windows: [] } },
+          { ...account, allowances: [], onBreak: { until: rest, windows: [] }, holds: [] },
         ],
         seats,
         [],
       ),
     ).toEqual(rest);
   });
+  // `quotaFreesAt` reads only the hold's block and fallback flag, never the task.
+  const fallbackTask = { id: "ts-1" } as Item;
+  test("a fallback start waits for a hold on every seat of the only account to end", () => {
+    const until = new Date("2026-12-16T09:00:00Z");
+    const held = {
+      ...account,
+      rungs: [],
+      allowances: [],
+      onBreak: undefined,
+      holds: [
+        {
+          account: "opencode zen",
+          scope: { _tag: "Workspace" as const, account: "opencode zen" },
+          spends: zen,
+          rungs: ["free"],
+          reviewers: [],
+          until,
+          wall: "Free usage limit reached",
+        },
+      ],
+    };
+    expect(
+      quotaFreesAt([held], seats, [{ task: fallbackTask, block: undefined, fallback: true }]),
+    ).toEqual(until);
+  });
   test("is nothing when no account is held", () => {
     expect(
-      quotaFreesAt([{ ...account, allowances: [], onBreak: undefined }], seats, []),
+      quotaFreesAt([{ ...account, allowances: [], onBreak: undefined, holds: [] }], seats, []),
     ).toBeUndefined();
   });
 });

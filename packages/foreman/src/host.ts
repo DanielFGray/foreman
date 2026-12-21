@@ -24,11 +24,13 @@ import { Paths } from "./paths.ts";
 import { publishedOf, publishedQueue } from "./published.ts";
 import { readPolicy } from "./policy-file.ts";
 import { Machine } from "./machine.ts";
-import { breakLabel } from "./format.ts";
+import { breakLabel, holdLabel } from "./format.ts";
+import { spendsName } from "./account.ts";
+import { accountsWithHolds, holdsOn, readWallHolds } from "./wall-hold.ts";
 import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
 import { authorFor, accountsOf, rungsOn } from "./ladder.ts";
 import { epicChainsOf, queueEntriesOf, queueFrom } from "./queue.ts";
-import { Registry, readLadder } from "./registry.ts";
+import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { Logins } from "./logins.ts";
 import { Repository } from "./repository.ts";
 import { RepositoryError } from "./errors.ts";
@@ -173,20 +175,31 @@ export const queueOf = (project: Option.Option<string>) =>
   });
 
 /**
- * Why no author starts, when the break of an account holds the next one back:
- * one line naming each account on break, its end and the windows behind it.
- * Empty when nothing is held. An account foreman cannot read has no break.
+ * Why no author starts, when the break of an account or a usage wall's hold
+ * holds the next one back: one line naming each account on break or hold, its
+ * end and the reason. Empty when nothing is held. An account foreman cannot
+ * read has no break, but a usage wall holds it (`readWallHolds`).
  *
  * The same reading and the same `authorFor` as a tick, so the line and the
- * tick agree. It reads the ladder alone, as `foreman queue` has no fleet.
+ * tick agree. It reads the registry and run history without a fleet.
  */
 export const breakNotes = Effect.gen(function* () {
   const ladder = yield* readLadder;
+  // A wall a reviewer hit holds the account's author seats too, and only the
+  // reviewers resolve a review run to its account.
+  const reviewers = yield* readReviewers;
   const quota = yield* Quota;
   const settings = yield* Settings;
+  const records = yield* Records;
   const now = new Date();
+  const holds = yield* readWallHolds(
+    records.closedSince,
+    settings.wallHold,
+    { ladder, reviewers },
+    now,
+  );
   const accounts = yield* Effect.forEach(
-    accountsOf(ladder),
+    accountsWithHolds(accountsOf(ladder), holds),
     (spends) =>
       quota.usage(spends).pipe(
         Effect.map((usage) => ({
@@ -194,11 +207,23 @@ export const breakNotes = Effect.gen(function* () {
           rungs: rungsOn(ladder, usage.account),
           reviewers: [],
           onBreak: breakOf(usage, now, settings.paceOf(usage.account)),
+          holds: holdsOn(holds, usage.account),
         })),
-        Effect.option,
+        // A hold stands without a reading: its account has no usage to read.
+        Effect.catch(() =>
+          Effect.succeed({
+            account: spendsName(spends),
+            plan: undefined,
+            allowances: [],
+            rungs: rungsOn(ladder, spendsName(spends)),
+            reviewers: [],
+            onBreak: undefined,
+            holds: holdsOn(holds, spendsName(spends)),
+          }),
+        ),
       ),
     { concurrency: "unbounded" },
-  ).pipe(Effect.map(Arr.getSomes));
+  );
   // The bottom level holds the size-1 and size-2 starts, so a break there stops those. A
   // larger or unlabeled task may still start above it, which the note does not claim.
   const next = authorFor(
@@ -210,12 +235,15 @@ export const breakNotes = Effect.gen(function* () {
     new Map(),
     pacedSeats(accounts).author,
   );
-  if (next._tag !== "Waiting" || next.onBreak.length === 0) return [];
-  return accounts.flatMap(({ account, onBreak, rungs }) =>
-    onBreak !== undefined && rungs.some((rung) => next.onBreak.includes(rung))
+  if (next._tag !== "Waiting") return [];
+  return accounts.flatMap(({ account, onBreak, rungs, holds: held }) => [
+    ...(onBreak !== undefined && rungs.some((rung) => next.onBreak.includes(rung))
       ? [`no author starts: ${account} ${breakLabel(onBreak, now)}`]
-      : [],
-  );
+      : []),
+    ...held
+      .filter((hold) => hold.rungs.some((rung) => next.walled.includes(rung)))
+      .map((hold) => `no author starts: ${account} ${holdLabel(hold, now)}`),
+  ]);
 });
 
 /**

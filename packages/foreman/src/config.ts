@@ -56,6 +56,7 @@ const loadSettings: Effect.Effect<typeof Settings.Service, ConfigError, Paths> =
       otlpEndpoint: raw.otlpEndpoint.replace(/\/+$/, ""),
       staleAfter: raw.staleAfterHours,
       stallGrace: raw.stallGraceMinutes,
+      wallHold: raw.wallHoldHours,
       idleGrace: raw.idleGraceMinutes,
       landedWindow: raw.landedWindowDays,
       attemptsPerLevel: raw.attemptsPerLevel,
@@ -92,6 +93,11 @@ interface SettingsShape {
   /** Minutes the fleet may sit idle before the operator is told. */
   readonly idleGrace: number;
   readonly landedWindow: number;
+  /**
+   * Hours an account with no readable quota stays on break after a usage wall
+   * its agent hit on it (`wallHoldsOf`).
+   */
+  readonly wallHold: number;
 
   /**
    * How many attempts one level of the ladder gets before a task climbs.
@@ -191,6 +197,13 @@ const ConfigFile = Schema.Struct({
    * starts again within the window is not idleness.
    */
   idleGraceMinutes: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(10))),
+
+  /**
+   * How many hours an account with no readable quota stays on break after a
+   * usage wall. No usage endpoint says when such an account has room again, so
+   * this is a default the operator can change.
+   */
+  wallHoldHours: Positive.pipe(Schema.withDecodingDefault(Effect.succeed(24))),
 
   /**
    * How far back the dashboard's landed column reaches. tasks list has no

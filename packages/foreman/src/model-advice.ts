@@ -17,6 +17,9 @@ import {
 import type { Allowance, Pace, Usage } from "./quota.ts";
 import { accountView, AccountView, spendsName, Spends } from "./account.ts";
 import { breakOf, exhausted, freeAt, pacedSeats, walledSeats } from "./quota.ts";
+import type { Seats } from "./reviewers.ts";
+import { accountsWithHolds, holdsOn, type WallHold } from "./wall-hold.ts";
+import type { Provider } from "./dispatcher/model.ts";
 
 /** USD per million tokens. Absence means the catalog states no rate. */
 export const RateSheet = S.Struct({
@@ -598,9 +601,10 @@ const buildCandidate = (
 /**
  * The rung dispatch would give a task that `failures` failed: `authorFor` over
  * the ladder, passing over the rungs a spent account stops, read from the same
- * account readings dispatch takes (`walledSeats`), and holding back the rungs of an
- * account on break at `now` (`pacedSeats`). An account with no reading walls
- * nothing and has no pace, as in dispatch.
+ * account readings dispatch takes (`walledSeats`), with the wall holds dispatch
+ * adds to them (`holds`), and holding back the rungs of an account on break
+ * at `now` (`pacedSeats`). An account with no reading contributes no allowance
+ * wall or pace break.
  *
  * `size` is the task size the answer is for. The advisory passes 1: its answer is the
  * failure floor, and a size-1 task starts at the bottom, so the floor alone decides.
@@ -609,37 +613,43 @@ const buildCandidate = (
  * and no tick has drawn an account yet: those two inputs of dispatch are empty.
  */
 export const ladderChoice = (
-  ladder: Ladder,
+  seats: Seats,
   failures: ReadonlyArray<string>,
   size: number | undefined,
   usageOf: (account: string) => Option.Option<Usage>,
+  holds: ReadonlyArray<WallHold>,
   lastStarts: LastStarts,
   now: Date,
   paceOf: (account: string) => Pace,
 ): Choice => {
-  const providers = accountsOf(ladder)
-    .map(spendsName)
-    .flatMap((provider) =>
-      Option.match(usageOf(provider), {
-        onNone: () => [],
-        onSome: (usage) => [
-          {
-            ...usage,
-            rungs: rungsOn(ladder, provider),
-            reviewers: [],
-            onBreak: breakOf(usage, now, paceOf(provider)),
-          },
-        ],
+  const { ladder } = seats;
+  const readings = accountsWithHolds(accountsOf(ladder), holds).map((spends): Provider => {
+    const account = spendsName(spends);
+    const usage = usageOf(account);
+    return {
+      account,
+      plan: undefined,
+      allowances: [],
+      ...Option.getOrUndefined(usage),
+      spends,
+      unreadable: undefined,
+      rungs: rungsOn(ladder, account),
+      reviewers: [],
+      onBreak: Option.match(usage, {
+        onNone: () => undefined,
+        onSome: (one) => breakOf(one, now, paceOf(account)),
       }),
-    );
+      holds: holdsOn(holds, account),
+    };
+  });
   return authorFor(
     ladder,
     failures,
     size,
-    walledSeats(providers).author,
+    walledSeats(readings).author,
     new Set(),
     lastStarts,
-    pacedSeats(providers).author,
+    pacedSeats(readings).author,
   );
 };
 

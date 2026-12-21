@@ -22,6 +22,7 @@ const run = (over: Partial<RunRecord> & { closed?: number; started?: number } = 
   const { closed = HOUR / 2, started, ...rest } = over;
   return {
     id: 1,
+    wall: Option.none(),
     project: "p",
     task: "ts-1",
     work: "build",

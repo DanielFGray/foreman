@@ -273,16 +273,24 @@ layer(freshRuns(), { buildPerTest: true })("runs", (it) => {
 layer(freshRuns(), { buildPerTest: true })("a reported usage wall", (it) => {
   it.effect("lands on the open run of the reporting role, and stays when the run closes", () =>
     Effect.gen(function* () {
-      const [open, closed] = yield* Effect.gen(function* () {
+      const [open, closed, history] = yield* Effect.gen(function* () {
         const runs = yield* Runs;
         const author = yield* runs.openRun(run({ work: "build" }));
         yield* runs.recordWall("ts-1", "author", "provider.free-limit: Free usage limit reached");
         const open = (yield* runs.runsOf(["ts-1"])).get("ts-1")?.[0]?.wall;
         yield* runs.closeRun(author, { ending: "walled" });
-        return [open, (yield* runs.runsOf(["ts-1"])).get("ts-1")?.[0]?.wall] as const;
+        return [
+          open,
+          (yield* runs.runsOf(["ts-1"])).get("ts-1")?.[0]?.wall,
+          (yield* runs.closedSince(new Date(0)))[0],
+        ] as const;
       });
       expect(open).toEqual(Option.some("provider.free-limit: Free usage limit reached"));
       expect(closed).toEqual(open);
+      expect(history).toMatchObject({
+        ending: Option.some("walled"),
+        wall: open,
+      });
     }),
   );
 

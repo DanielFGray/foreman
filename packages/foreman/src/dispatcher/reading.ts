@@ -1,6 +1,7 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
 import { activeBreak, breakOf, Quota } from "../quota.ts";
+import { accountsWithHolds, holdsOn, readWallHolds, withFreshHolds } from "../wall-hold.ts";
 import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
 import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
@@ -223,8 +224,8 @@ export const makeReading = Effect.gen(function* () {
    * An account foreman could not read, its login included, is carried to the
    * dashboard but never counted as spent: an unreachable usage endpoint is
    * foreman's own network trouble, and stopping the fleet on it would be the
-   * opposite of what the gate is for. Its rungs stay dispatchable and an
-   * agent meets the wall itself.
+   * opposite of what the gate is for. Its rungs stay dispatchable, unless a
+   * usage wall the account's agents hit holds it (`holds` on its row).
    */
   const readProviders = (seats: Seats) =>
     Effect.gen(function* () {
@@ -233,8 +234,9 @@ export const makeReading = Effect.gen(function* () {
       const previousByAccount = new Map(
         previous.providers.map((provider) => [provider.account, provider]),
       );
+      const holds = yield* readWallHolds(records.closedSince, settings.wallHold, seats, now);
       return yield* Effect.forEach(
-        accountsOf(seats.ladder, seats.reviewers),
+        accountsWithHolds(accountsOf(seats.ladder, seats.reviewers), holds),
         (spends) => {
           const provider = spendsName(spends);
           const rungs = rungsOn(seats.ladder, provider);
@@ -249,6 +251,7 @@ export const makeReading = Effect.gen(function* () {
               rungs,
               reviewers,
               unreadable: undefined,
+              holds: holdsOn(holds, provider),
             })),
             Effect.catch((error) =>
               (error.permanent
@@ -268,6 +271,7 @@ export const makeReading = Effect.gen(function* () {
                   reviewers,
                   unreadable: error.detail,
                   onBreak: activeBreak(previousByAccount.get(provider)?.onBreak, now),
+                  holds: holdsOn(holds, provider),
                 }),
               ),
             ),
@@ -286,11 +290,25 @@ export const makeReading = Effect.gen(function* () {
     Effect.gen(function* () {
       const observation = yield* observe(seats);
       const failed = failedTasks(failures);
+      // Settle may have ended a run on a usage wall since the readings were
+      // taken, which holds its account for the tasks fill is about to start.
+      const held = withFreshHolds(
+        providers,
+        yield* readWallHolds(
+          records.closedSince,
+          settings.wallHold,
+          seats,
+          DateTime.toDate(yield* DateTime.now),
+        ),
+      );
+      // The dispatch steps pick a seat from the published state, so the fresh
+      // holds are published too.
+      yield* SubscriptionRef.update(state, (current) => ({ ...current, providers: held }));
       // Read once per tick, for fill alone: which rung of a level is next
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
       return {
-        ...dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds)),
+        ...dispatchFrom(observation, held, failed, yield* Ref.get(landingHolds)),
         lastStarts,
       };
     });

@@ -9,6 +9,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
 import type { PerRole } from "./agent-rung.ts";
+import type { WallHold } from "./wall-hold.ts";
 import { opencodeDatabase, readOpencodeCredentials, usageToken } from "./opencode-credentials.ts";
 import { latestClaudeStatus, statusDirectoryFor } from "./claude-status.ts";
 import { publishedPath } from "./paths.ts";
@@ -192,7 +193,8 @@ export const activeBreak = (onBreak: Break | undefined, now: Date): Break | unde
 
 /**
  * The account's break at `now`, or nothing when every window is on pace. An
- * unreadable account has no windows, so it is never on break.
+ * unreadable account has no windows, so this is never on break: a usage wall
+ * holds it instead (`WallHold`, on the account's `holds`).
  */
 export const breakOf = (usage: Usage, now: Date, pace: Pace): Break | undefined => {
   const windows = usage.allowances.flatMap((allowance) => windowBreak(allowance, now, pace) ?? []);
@@ -209,8 +211,38 @@ export const breakOf = (usage: Usage, now: Date, pace: Pace): Break | undefined 
  * true; queued work still passes its own seat's gate.
  */
 export const quotaSpare = (
-  providers: ReadonlyArray<Pick<Usage, "allowances"> & { readonly onBreak: Break | undefined }>,
-): boolean => providers.some((provider) => !exhausted(provider) && provider.onBreak === undefined);
+  providers: ReadonlyArray<
+    Pick<Usage, "allowances"> & {
+      readonly onBreak: Break | undefined;
+      readonly rungs?: ReadonlyArray<string>;
+      readonly reviewers?: ReadonlyArray<string>;
+      readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
+    }
+  >,
+): boolean =>
+  providers.some(
+    (provider) => !exhausted(provider) && provider.onBreak === undefined && !fullyHeld(provider),
+  );
+
+/**
+ * Whether wall holds stop every seat the account supplies. An account whose
+ * seats are all unmetered has no rungs of its own, so its seats are the ones
+ * its holds name. A hold on part of the seats leaves the rest available.
+ */
+const fullyHeld = (provider: {
+  readonly rungs?: ReadonlyArray<string>;
+  readonly reviewers?: ReadonlyArray<string>;
+  readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
+}): boolean => {
+  const holds = provider.holds ?? [];
+  if (holds.length === 0) return false;
+  const heldRungs = new Set(holds.flatMap((hold) => hold.rungs));
+  const heldReviewers = new Set(holds.flatMap((hold) => hold.reviewers));
+  return (
+    (provider.rungs ?? []).every((rung) => heldRungs.has(rung)) &&
+    (provider.reviewers ?? []).every((reviewer) => heldReviewers.has(reviewer))
+  );
+};
 
 /**
  * Every rung and every reviewer an account on break supplies, per role. An
@@ -244,13 +276,17 @@ export const walledSeats = (
     Pick<Usage, "allowances"> & {
       readonly rungs: ReadonlyArray<string>;
       readonly reviewers: ReadonlyArray<string>;
+      readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
     }
   >,
 ): PerRole<ReadonlySet<string>> => {
   const spent = providers.filter(exhausted);
+  // A wall hold stands in for an allowance the wall spent: the account has no
+  // reading to show the spend, so the seats it stopped count as spent until it ends.
+  const held = providers.flatMap((provider) => provider.holds ?? []);
   return {
-    author: new Set(spent.flatMap((provider) => provider.rungs)),
-    review: new Set(spent.flatMap((provider) => provider.reviewers)),
+    author: new Set([...spent.flatMap((p) => p.rungs), ...held.flatMap((h) => h.rungs)]),
+    review: new Set([...spent.flatMap((p) => p.reviewers), ...held.flatMap((h) => h.reviewers)]),
   };
 };
 
@@ -271,8 +307,9 @@ export type UsageSource =
 /**
  * The probe the account's own wallet answers. A subscription has paced
  * windows a signed-in client states; a key bills dollars and zen a balance,
- * which no endpoint foreman reads states, so those are unreadable for good
- * and never gated, and so is a login foreman could not read.
+ * which no endpoint foreman reads states, so those are unreadable for good:
+ * no reading gates them, and a usage wall on one holds it (`wallHoldsOf`). A
+ * login foreman could not read is unreadable too.
  */
 export const usageSourceOf = (spends: Spends): UsageSource => {
   if (spends._tag === "Unread") {

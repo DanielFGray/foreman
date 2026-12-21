@@ -219,7 +219,12 @@ export class Models {
       .when(quota.length === 0, (el) => el.child(div().text_color(t.muted).child("no account reading yet")))
       .children(quota.map((row) => {
         const account = published.accounts.find((one) => one.account === row.key);
-        const seats = [...(account?.rungs ?? []), ...(account?.reviewers ?? []).map((name) => `reviewer ${name}`)];
+        // A usage wall's hold names seats the account's metered rungs leave out (a free workspace pool).
+        const held = account?.holds ?? [];
+        const seats = [...new Set([
+          ...(account?.rungs ?? []), ...held.flatMap((hold) => hold.rungs),
+          ...[...(account?.reviewers ?? []), ...held.flatMap((hold) => hold.reviewers)].map((name) => `reviewer ${name}`),
+        ])];
         return v_flex().gap(1)
           .child(h_flex().gap(8)
             .child(div().font_semibold().child(row.label))

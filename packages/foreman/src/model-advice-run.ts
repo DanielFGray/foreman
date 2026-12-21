@@ -27,7 +27,8 @@ import {
 import { loadCatalog, lookupRates, type LoadedCatalog } from "./model-advice-catalog.ts";
 import { Settings } from "./config.ts";
 import { Quota, type Usage } from "./quota.ts";
-import { readLadder, storeStep } from "./registry.ts";
+import { readLadder, readReviewers, storeStep } from "./registry.ts";
+import { readWallHolds } from "./wall-hold.ts";
 import { RegistryError } from "./errors.ts";
 
 /** Non-negative integers for token/context CLI flags (rejects negatives). */
@@ -98,6 +99,7 @@ export const runSuggest = (rawOptions: unknown) =>
 
     const settings = yield* Settings;
     const ladder = yield* readLadder;
+    const reviewers = yield* readReviewers;
     const rows = yield* readCandidates(ladder);
     const floor = yield* resolveFloor(options.after, ladder);
     const runs = yield* Runs;
@@ -115,6 +117,12 @@ export const runSuggest = (rawOptions: unknown) =>
       ),
     );
     const readingOf = (account: string) => Option.fromNullishOr(byAccount.get(account));
+    const holds = yield* readWallHolds(
+      runs.closedSince,
+      settings.wallHold,
+      { ladder, reviewers },
+      now,
+    );
 
     const trials = yield* readTrialBudget(options.size);
     const budget = mergeBudget(trials, {
@@ -133,10 +141,11 @@ export const runSuggest = (rawOptions: unknown) =>
       loaded,
       (account) => quotaStatusOf(readingOf(account)),
       ladderChoice(
-        ladder,
+        { ladder, reviewers },
         Option.toArray(floor.label),
         1,
         (provider) => usageIn(readingOf(provider)),
+        holds,
         starts,
         now,
         settings.paceOf,

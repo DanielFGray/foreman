@@ -300,6 +300,7 @@ describe("UI server beside supervise", () => {
               stallGrace: 5,
               idleGrace: 10,
               landedWindow: 7,
+              wallHold: 24,
               attemptsPerLevel: 2,
               paceOf: () => DEFAULT_PACE,
             }),

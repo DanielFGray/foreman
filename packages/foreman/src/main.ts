@@ -9,7 +9,9 @@ import { Runs, store } from "tasks";
 import { settingsLayer, Settings } from "./config.ts";
 import { Paths } from "./paths.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
-import { breakLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
+import { breakLabel, holdLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
+import { Records } from "./records.ts";
+import { accountsWithHolds, holdsOn, readWallHolds } from "./wall-hold.ts";
 import { accountsOf, rungsOn } from "./ladder.ts";
 import { spendsName } from "./account.ts";
 import { Logins } from "./logins.ts";
@@ -67,11 +69,18 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     const reviewers = yield* readReviewers;
     const quota = yield* Quota;
     const settings = yield* Settings;
+    const records = yield* Records;
 
     const rungsOf = (account: string) => rungsOn(ladder, account);
+    const holds = yield* readWallHolds(
+      records.closedSince,
+      settings.wallHold,
+      { ladder, reviewers },
+      new Date(),
+    );
 
     const readings = yield* Effect.forEach(
-      accountsOf(ladder, reviewers),
+      accountsWithHolds(accountsOf(ladder, reviewers), holds),
       (spends) =>
         quota.usage(spends).pipe(
           Effect.map((usage) => ({ _tag: "usage", spends, usage }) as const),
@@ -87,7 +96,7 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     );
 
     if (json) {
-      yield* Console.log(quotaJson(readings, rungsOf, settings.paceOf));
+      yield* Console.log(quotaJson(readings, rungsOf, settings.paceOf, holds));
       return;
     }
 
@@ -109,13 +118,21 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
         );
       } else {
         // Unreadable is not spent. The dispatcher dispatches such a rung anyway,
-        // so this must say the same thing rather than read as a wall.
-        yield* Console.log(`${spendsName(reading.spends)}  unreadable: ${reading.detail}`);
+        // unless a usage wall holds it (`readWallHolds`), and this must say the
+        // same thing rather than read as a wall.
+        const account = spendsName(reading.spends);
+        const held = holdsOn(holds, account);
+        if (held.length === 0) {
+          yield* Console.log(`${account}  unreadable: ${reading.detail}`);
+        }
+        for (const hold of held) {
+          yield* Console.log(`${account}  ${holdLabel(hold)}`);
+        }
       }
     }
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(quotaOn(Quota.Default), settingsLayer, Registry.layerSql).pipe(
+      Layer.mergeAll(quotaOn(Quota.Default), settingsLayer, Registry.layerSql, Records.layer).pipe(
         Layer.provide(Paths.layer),
         Layer.provide(store),
         Layer.provide(Logins.layer),

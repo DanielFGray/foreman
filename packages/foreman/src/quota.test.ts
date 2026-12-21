@@ -12,6 +12,7 @@ import {
   activeBreak,
   goUsageFrom,
   pacedSeats,
+  quotaSpare,
   DEFAULT_PACE,
   windowBreak,
   QuotaError,
@@ -558,4 +559,30 @@ describe("antigravityUsageFrom", () => {
       expect(failure).toMatchObject({ _tag: "QuotaError", permanent: false });
     }),
   );
+});
+
+describe("quotaSpare with wall holds", () => {
+  const row = (rungs: string[], held: string[]) => ({
+    allowances: [],
+    onBreak: undefined,
+    rungs,
+    reviewers: [],
+    holds: held.length === 0 ? [] : [{ rungs: held, reviewers: [] }],
+  });
+
+  test("an account whose every seat is held is not spare", () => {
+    expect(quotaSpare([row(["paid"], ["paid"])])).toBe(false);
+  });
+
+  test("an account whose seats are all unmetered is held by the seats its hold names", () => {
+    expect(quotaSpare([row([], ["free"])])).toBe(false);
+  });
+
+  test("a hold on part of an account's seats leaves the rest spare", () => {
+    expect(quotaSpare([row(["paid"], ["free"])])).toBe(true);
+  });
+
+  test("another account with room keeps the fleet spare", () => {
+    expect(quotaSpare([row([], ["free"]), row(["haiku"], [])])).toBe(true);
+  });
 });

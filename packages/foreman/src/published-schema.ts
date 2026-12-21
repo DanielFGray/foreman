@@ -234,6 +234,19 @@ export const Published = S.Struct({
           ),
         }),
       ),
+      /**
+       * The usage walls holding seats of an account with no readable quota: the
+       * scope and end in `label`, and the wall's own text.
+       */
+      holds: S.Array(
+        S.Struct({
+          label: S.String,
+          until: S.String,
+          wall: S.String,
+          rungs: S.Array(S.String),
+          reviewers: S.Array(S.String),
+        }),
+      ),
       rungs: S.Array(S.String),
       reviewers: S.Array(S.String),
     }),

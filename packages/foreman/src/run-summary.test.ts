@@ -12,6 +12,7 @@ const run = (fields: Partial<RunRecord> & Pick<RunRecord, "id" | "work">): RunRe
   model: Option.none(),
   node: Option.none(),
   commit: Option.none(),
+  wall: Option.none(),
   ending: Option.none(),
   outcome: Option.none(),
   rounds: Option.none(),

@@ -299,7 +299,16 @@ const suggested = (
           usage: found,
         })),
       ),
-    ladderChoice(ladder, failures, 1, usageOf, starts, NOW, () => DEFAULT_PACE),
+    ladderChoice(
+      { ladder, reviewers: [] },
+      failures,
+      1,
+      usageOf,
+      [],
+      starts,
+      NOW,
+      () => DEFAULT_PACE,
+    ),
   );
 };
 
