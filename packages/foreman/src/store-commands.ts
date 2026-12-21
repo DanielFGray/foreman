@@ -415,22 +415,26 @@ export const pruneCandidatesCommand = Command.make("prune-candidates", { json },
 ).pipe(Command.withDescription("Print the next prune batch of idle, unclaimed tasks"));
 
 const pruneReason = Flag.String("reason").pipe(
-  Flag.withDescription("Why the task is canceled; logged on the task before the cancel"),
+  Flag.withDescription("Why the task is canceled; logged on the task"),
 );
 
-/** Cancels one task of a prune batch, after logging the reason on it. */
+/** Cancels one task of a prune batch and logs the reason on it (`cancelPruneCandidate`). */
 export const pruneCancelCommand = Command.make(
   "prune-cancel",
   { id, reason: pruneReason },
   (args) =>
     Effect.gen(function* () {
-      const text = (yield* prose(args.reason)).trim();
-      if (text === "") return yield* new Refused({ detail: "the reason is empty" });
+      const reason = yield* prose(args.reason);
+      const registered = (yield* projectList).map((project) => project.name);
       const now = new Date(yield* Clock.currentTimeMillis);
-      yield* cancelPruneCandidate(yield* Tracker, args.id, text, now);
+      yield* cancelPruneCandidate(yield* Tracker, registered, args.id, reason, now);
       yield* Console.log(`canceled ${args.id}`);
     }),
-).pipe(Command.withDescription("Cancel one prune-batch task, logging the reason on it first"));
+).pipe(
+  Command.withDescription(
+    "Cancel one prune-batch task and log the reason on it; after a failure, run it again",
+  ),
+);
 
 /**
  * A closed run as `foreman runs --json` prints it: the record, with its role

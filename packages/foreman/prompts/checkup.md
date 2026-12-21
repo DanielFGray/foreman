@@ -31,7 +31,7 @@ task by what it does.
    stale or unreviewed branches, accounts on break.
 4. One prune batch. Its tasks come from `foreman prune-candidates --json`: the
    unclaimed tasks in the registered projects that no update or log has touched
-   for 30 days or more, oldest first, at most 20. Before you ask, mark each task
+   for {{ idle_days }} days or more, oldest first, at most {{ batch }}. Before you ask, mark each task
    that is a likely duplicate (search that project's backlog with
    `foreman list -p <project> --json`) and each task the code already makes moot
    (read the project's checkout). Put the batch in one question with two options:
@@ -52,10 +52,12 @@ queue. When foreman refuses one of those writes from your terminal, give the
 operator the command to run, in your question tool, and go on.
 
 For a prune batch, the answer decides each task. For each task it cancels, run
-`foreman prune-cancel <id> --reason "<reason>"`. The command logs the reason on
-the task, then cancels it through its tracker. It refuses a task that was
+`foreman prune-cancel <id> --reason "<reason>"`. The command cancels the task
+through its tracker, then logs the reason on it. It refuses a task that was
 claimed or touched since the batch was read, and writes nothing for that task:
-report each refusal to the operator. For each task it keeps, log
+report each refusal to the operator. When it fails for another reason, run the
+same command again: the retry finishes what the first run left. For each task
+the operator keeps, log
 `foreman log <id> "kept: <reason>"`. That log entry is what keeps the task out
 of the next batch: the read has no memory of the answer, so a kept task with no
-new activity comes back in 30 days.
+new activity comes back in {{ idle_days }} days.

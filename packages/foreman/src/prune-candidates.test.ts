@@ -11,6 +11,8 @@ const DAY = 24 * 60 * 60 * 1000;
 const now = new Date("2026-12-21T00:00:00.000Z");
 const daysAgo = (days: number) => new Date(now.getTime() - days * DAY);
 
+const REGISTERED = ["p"];
+
 const item = (id: string, over: Partial<Item> = {}): Item =>
   Item.make({
     id,
@@ -38,6 +40,7 @@ describe("pruneCandidates", () => {
         item("ts-old", { lastActivityAt: daysAgo(90) }),
         item("ts-mid", { lastActivityAt: daysAgo(45) }),
       ],
+      REGISTERED,
       now,
     );
     expect(picked.map((task) => task.id)).toEqual(["ts-old", "ts-mid", "ts-month"]);
@@ -46,13 +49,14 @@ describe("pruneCandidates", () => {
   test("idleness is the later of the last update and the last log, so a fresh log keeps a task out", () => {
     const picked = pruneCandidates(
       [item("ts-logged", { updatedAt: daysAgo(90), lastActivityAt: daysAgo(3) })],
+      REGISTERED,
       now,
     );
     expect(picked).toEqual([]);
   });
 
   test("keeps a blocked task, the adapters' name for an open task with an outstanding blocker", () => {
-    const picked = pruneCandidates([item("ts-blocked", { status: "blocked" })], now);
+    const picked = pruneCandidates([item("ts-blocked", { status: "blocked" })], REGISTERED, now);
     expect(picked.map((task) => task.id)).toEqual(["ts-blocked"]);
   });
 
@@ -67,6 +71,7 @@ describe("pruneCandidates", () => {
         item("ep-epic", { type: "epic" }),
         item("ts-open"),
       ],
+      REGISTERED,
       now,
     );
     expect(picked.map((task) => task.id)).toEqual(["ts-open"]);
@@ -76,7 +81,7 @@ describe("pruneCandidates", () => {
     const tasks = Array.from({ length: 25 }, (_, index) =>
       item(`ts-${String(index).padStart(6, "0")}`, { lastActivityAt: daysAgo(40 + index) }),
     );
-    const picked = pruneCandidates(tasks, now);
+    const picked = pruneCandidates(tasks, REGISTERED, now);
     expect(picked).toHaveLength(20);
     expect(picked[0]?.id).toBe("ts-000024");
     expect(picked[19]?.id).toBe("ts-000005");
@@ -88,7 +93,7 @@ describe("pruneCandidates", () => {
       item("ts-b", { lastActivityAt: daysAgo(60) }),
     ];
     const before = tasks.map((task) => task.id);
-    pruneCandidates(tasks, now);
+    pruneCandidates(tasks, REGISTERED, now);
     expect(tasks.map((task) => task.id)).toEqual(before);
   });
 });
@@ -141,39 +146,128 @@ layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })(
   "cancelPruneCandidate on the tasks store",
   (it) => {
     const later = new Date(Date.now() + 40 * DAY);
+    const registered = ["demo"];
 
-    it.effect("logs the reason and cancels an unclaimed backlog task", () =>
+    const add = (project: string, title: string) =>
       Effect.gen(function* () {
         const tracker = yield* TasksTracker;
         const id = yield* tracker.add({
-          project: "demo",
-          title: "old idea",
+          project,
+          title,
           description: "",
           labels: [],
         });
-        yield* cancelPruneCandidate(tracker, id, "duplicate of ts-other", later);
+        return { tracker, id };
+      });
+
+    const stateOf = (tracker: Adapter, id: string) =>
+      Effect.gen(function* () {
         const found = yield* tracker.lookup(id);
-        expect(Option.map(found, (task) => task.status)).toEqual(Option.some("canceled"));
         const logs = yield* tracker.logs(id);
-        expect(logs.map((entry) => entry.message)).toEqual(["duplicate of ts-other"]);
+        return {
+          status: Option.getOrThrow(found).status,
+          logs: logs.map((entry) => entry.message),
+        };
+      });
+
+    const down = () => Effect.fail(new TrackerError({ command: "write", detail: "no answer" }));
+
+    it.effect("cancels an unclaimed backlog task and logs the reason", () =>
+      Effect.gen(function* () {
+        const { tracker, id } = yield* add("demo", "old idea");
+        yield* cancelPruneCandidate(tracker, registered, id, " duplicate of ts-other\n", later);
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "canceled",
+          logs: ["Canceled: duplicate of ts-other"],
+        });
+      }),
+    );
+
+    it.effect("after a failed cancel writes nothing, and a retry cancels", () =>
+      Effect.gen(function* () {
+        const { tracker, id } = yield* add("demo", "cancel fails");
+        const broken = { ...tracker, cancel: down };
+        const failed = yield* Effect.flip(
+          cancelPruneCandidate(broken, registered, id, "moot", later),
+        );
+        expect(failed._tag).toBe("TrackerError");
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "open",
+          logs: [],
+        });
+        yield* cancelPruneCandidate(tracker, registered, id, "moot", later);
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "canceled",
+          logs: ["Canceled: moot"],
+        });
+      }),
+    );
+
+    it.effect("after a failed log, a retry adds the reason to the canceled task once", () =>
+      Effect.gen(function* () {
+        const { tracker, id } = yield* add("demo", "log fails");
+        const broken = { ...tracker, log: down };
+        yield* Effect.flip(cancelPruneCandidate(broken, registered, id, "moot", later));
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "canceled",
+          logs: [],
+        });
+        yield* cancelPruneCandidate(tracker, registered, id, "moot", later);
+        const again = yield* Effect.flip(
+          cancelPruneCandidate(tracker, registered, id, "moot", later),
+        );
+        expect(again.message).toContain("already canceled");
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "canceled",
+          logs: ["Canceled: moot"],
+        });
       }),
     );
 
     it.effect("refuses a task claimed since the read, and writes nothing", () =>
       Effect.gen(function* () {
-        const tracker = yield* TasksTracker;
-        const id = yield* tracker.add({
-          project: "demo",
-          title: "claimed meanwhile",
-          description: "",
-          labels: [],
-        });
+        const { tracker, id } = yield* add("demo", "claimed meanwhile");
         yield* tracker.claim(id);
-        const refused = yield* Effect.flip(cancelPruneCandidate(tracker, id, "moot", later));
+        const refused = yield* Effect.flip(
+          cancelPruneCandidate(tracker, registered, id, "moot", later),
+        );
         expect(refused._tag).toBe("Refused");
-        const found = yield* tracker.lookup(id);
-        expect(Option.map(found, (task) => task.status)).toEqual(Option.some("in_progress"));
-        expect((yield* tracker.logs(id)).map((entry) => entry.message)).toEqual([]);
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "in_progress",
+          logs: [],
+        });
+      }),
+    );
+
+    it.effect("refuses a task of an unregistered project, which the batch never holds", () =>
+      Effect.gen(function* () {
+        const { tracker, id } = yield* add("elsewhere", "not ours to prune");
+        const refused = yield* Effect.flip(
+          cancelPruneCandidate(tracker, registered, id, "moot", later),
+        );
+        expect(refused.message).toContain("not a task in a registered project");
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "open",
+          logs: [],
+        });
+      }),
+    );
+
+    it.effect("refuses an unknown id and an empty reason", () =>
+      Effect.gen(function* () {
+        const { tracker, id } = yield* add("demo", "no reason");
+        const unknown = yield* Effect.flip(
+          cancelPruneCandidate(tracker, registered, "ts-nope00", "moot", later),
+        );
+        expect(unknown.message).toContain("no task ts-nope00");
+        const empty = yield* Effect.flip(
+          cancelPruneCandidate(tracker, registered, id, "  ", later),
+        );
+        expect(empty.message).toContain("the reason is empty");
+        expect(yield* stateOf(tracker, id)).toEqual({
+          status: "open",
+          logs: [],
+        });
       }),
     );
   },

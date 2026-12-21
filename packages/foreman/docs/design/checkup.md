@@ -38,12 +38,18 @@ While it is blocked on a question, the `needs-you` plugin lists it first.
 ## The prune batch
 
 The batch is read, not remembered. `foreman prune-candidates` lists the
-unclaimed tasks of the registered projects whose last activity is 30 days old
-or more. Activity is the later of a task's last update and its newest log entry.
+unclaimed tasks of the registered projects whose last activity is at least
+`PRUNE_IDLE_DAYS` old, at most `PRUNE_BATCH` of them
+(`src/prune-candidates.ts`). Activity is the later of a task's last update and
+its newest log entry. `foreman prune-cancel` holds a write to the same registry
+and the same idle rule, and refuses a task claimed or touched since the read.
 
-So the checkup records each answer as a log entry on the task. A canceled task
-is canceled by `foreman prune-cancel`, which logs its reason and then cancels
-it, and refuses a task claimed or touched since the read. A kept task gets a
-`kept:` log entry with the reason, which moves its last activity to the day of
-the answer and keeps it out of the batch for 30 more days. Without that entry
+So the checkup records each answer as a log entry on the task. A kept task gets
+a `kept:` entry with the reason, which moves its last activity to the day of the
+answer and keeps it out of the batch for another idle period. Without that entry
 the next day's batch would offer the same task again.
+
+`prune-cancel` cancels first and logs the reason second. A log is activity, so a
+reason logged before a cancel that fails would leave the task too fresh to
+cancel. A tracker cannot make both writes as one, so the command is safe to
+repeat: on a canceled task that lacks the reason, it adds the reason.
