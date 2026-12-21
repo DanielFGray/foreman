@@ -31,6 +31,15 @@ reaches every command of every harness, and no plugin hook repeats it.
 `GIT_OPTIONAL_LOCKS=0` keeps an agent's read-only git from taking
 `index.lock` in a checkout that a landing writes.
 
+An unattended agent must not wait on a permission prompt, so each launch sets
+what its harness would otherwise ask (`harnessLaunch` in `src/harness.ts`).
+agy runs every role, reviewers included, in `--mode auto`: its plan mode asks
+before each command. agy keeps `--sandbox`, because it runs hooks only with
+it, and its session settings trust the worktree and allow reads outside it,
+which a linked worktree's `.git` file and the skills need. A reviewer on any
+harness is held to review by its prompt and by foreman's own checks, not by a
+read-only mode.
+
 ## The agent rules
 
 `packages/agent-rules` is the one list of rules foreman holds every agent to

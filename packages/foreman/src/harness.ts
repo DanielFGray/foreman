@@ -35,8 +35,6 @@ export const harnessLaunch = (options: {
   readonly session?: string | undefined;
   /** The quota account to attach to this launch's status line. */
   readonly account?: string | undefined;
-  /** The agent role; reviewers on harnesses with a read-only mode launch in it. */
-  readonly role?: "author" | "review" | undefined;
 }): Launch => {
   const { kind, prompt, resume, session } = options;
   switch (kind) {
@@ -44,15 +42,15 @@ export const harnessLaunch = (options: {
       return {
         argv: [
           harnessProgram(kind),
+          // Every role runs in auto mode, which runs the commands agy judges
+          // safe without asking. Plan mode asks before each command, so a
+          // reviewer in it waits on the operator at every step. agy runs hooks
+          // only with `--sandbox`, and the agent rules are a hook.
           "--mode",
-          options.role === "review" ? "plan" : "auto",
+          "auto",
           "--sandbox",
-          // agy asks before it works in a folder it has not been told to trust,
-          // and a trusted parent does not cover its subfolders, so every new
-          // worktree would wait on the operator. The session-only setting
-          // trusts this one folder without writing agy's settings file.
           "--settings",
-          JSON.stringify({ trustedWorkspaces: [options.directory] }),
+          JSON.stringify(antigravitySettings(options.directory)),
           ...launchArguments(options),
           ...(resume === undefined ? [] : ["--resume", resume]),
           "-i",
@@ -151,6 +149,21 @@ export const harnessLaunch = (options: {
       };
   }
 };
+
+/**
+ * agy's settings for one unattended session, never saved to its settings file.
+ *
+ * agy asks before it works in a folder it has not been told to trust, and a
+ * trusted parent does not cover its subfolders, so every new worktree would
+ * wait on the operator: the session trusts this one folder. It also asks
+ * before each read outside that folder, and an agent reads outside it all the
+ * time: a linked worktree's `.git` file names the checkout's git folder, and
+ * the skills and sibling projects live elsewhere. Reads outside are allowed.
+ */
+const antigravitySettings = (directory: string): Record<string, unknown> => ({
+  trustedWorkspaces: [directory],
+  allowNonWorkspaceAccess: true,
+});
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
