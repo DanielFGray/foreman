@@ -110,6 +110,12 @@ export const Run = S.Struct({
    * long as the run: settle reads it to end the run `walled`.
    */
   wall: S.Option(S.String),
+  /**
+   * When the run's harness last reported its turn ended, cleared when the next
+   * turn starts. Absent while a turn runs or when the harness reports no turn
+   * hooks.
+   */
+  turnEndedAt: S.Option(S.Date),
 });
 export type Run = typeof Run.Type;
 
@@ -324,6 +330,7 @@ const RunRow = S.Struct({
   started_at: S.OptionFromNullOr(S.String),
   closed_at: S.OptionFromNullOr(S.String),
   wall: S.OptionFromNullOr(S.String),
+  turn_ended_at: S.OptionFromNullOr(S.String),
   session: S.OptionFromNullOr(S.String),
 });
 
@@ -349,6 +356,7 @@ const runOf = (row: typeof RunRow.Type): Run => ({
   landed: landedOf(row.outcome),
   startedAt: Option.flatMap(row.started_at, parseStored),
   wall: row.wall,
+  turnEndedAt: Option.flatMap(row.turn_ended_at, parseStored),
 });
 
 /**
@@ -703,6 +711,23 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       });
 
     /**
+     * Records when the run's harness reported its turn ended, or clears it
+     * (`at === null`) when the next turn starts. Fenced like `recordWall`: a
+     * caller that names its run writes only while that run is open.
+     */
+    const recordTurn = (task: string, role: Role, at: Date | null, run?: number) =>
+      Effect.gen(function* () {
+        const value = at === null ? null : at.toISOString();
+        const changed = yield* sql`UPDATE runs SET turn_ended_at = ${value}
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
+                        AND ${ofRole(role)} AND (${run ?? null} IS NULL OR id = ${run ?? null}))
+          RETURNING id`;
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
+      });
+
+    /**
      * Writes a run's token counts and cost, as the harness's totals for the
      * whole run, over any it reported before. It lands on the latest run of
      * the role that carries a lap's totals (`carrying`), open or closed: a
@@ -816,7 +841,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const grouped = new Map<string, Array<Run>>();
         if (ids.length === 0) return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
         const rows =
-          yield* sql`SELECT id, task, work, kind, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, session, notes
+          yield* sql`SELECT id, task, work, kind, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, turn_ended_at, session, notes
           FROM runs WHERE ${sql.in("task", ids)} ORDER BY id`.pipe(Effect.flatMap(rowsOf(RunRow)));
         for (const row of rows) pushTo(grouped, row.task, runOf(row));
         return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
@@ -1034,6 +1059,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       addRound,
       recordSession,
       recordWall,
+      recordTurn,
       recordUsage,
       recordExit,
       nameExit,
