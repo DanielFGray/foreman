@@ -11,7 +11,7 @@ import {
   usageWallScopeOf,
 } from "../ladder.ts";
 import { type Seats, seatOf } from "../reviewers.ts";
-import { hitWall, wallTargetOf } from "../harness.ts";
+import { hitWall, reportsTurnEnd, wallTargetOf } from "../harness.ts";
 import {
   countOf,
   diagnosticIntent,
@@ -32,6 +32,7 @@ import {
   authoredBy,
   judgedAt,
   lapAuthor,
+  reportedTurnEnd,
   reportedWall,
   roleAtWork,
   submissionOf,
@@ -468,6 +469,11 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
+    const runSeatOf = (task: Item, role: AgentRole) => {
+      const ran = role === "review" ? reviewedBy(task) : authoredBy(task);
+      return ran === undefined ? undefined : seatOf(seats, { role, rung: Option.some(ran) });
+    };
+
     yield* Effect.forEach(
       current.owned.filter(({ task, worker }) => {
         // A hand worker is never settled: its turn ending is not the end of the task.
@@ -476,6 +482,11 @@ export const makeSettle = Effect.gen(function* () {
         }
         const pipeline = pipelineOf(task);
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
+        const atWork = roleAtWork(task);
+        const rung = runSeatOf(task, atWork);
+        const hookDriven = rung !== undefined && reportsTurnEnd(rung.harness);
+        const agentEnded =
+          reportedTurnEnd(task, atWork) !== undefined || reportedWall(task, atWork) !== undefined;
         return (
           pipeline !== undefined &&
           // A task whose last exit the drawing lost, or that waits before an
@@ -491,7 +502,9 @@ export const makeSettle = Effect.gen(function* () {
           !waitsOnward(pipeline, task) &&
           // A canceled task's agent has no work left to finish: the operator
           // ended the task, so a live pane is torn down with its workspace.
-          (worker.state !== "working" || task.status === "canceled")
+          // For a harness that reports turn hooks, stall comes from its report,
+          // even when hc still reads the pane as working.
+          (worker.state !== "working" || task.status === "canceled" || (hookDriven && agentEnded))
         );
       }),
       ({ task, worker, kind }) =>
@@ -500,14 +513,27 @@ export const makeSettle = Effect.gen(function* () {
           // The reviewer matters to the phase only while it is the agent at
           // work: during a correction round the author is judged as an author.
           const reviewer = atWork === "review" ? reviewedBy(task) : undefined;
-          // A harness that reports no time for its idle turn gets no grace,
-          // and neither does a run whose harness reported a usage wall: the
-          // grace waits for an operator to steer, and the run cannot go on.
-          const stalled =
-            worker.state === "settled" &&
-            (reportedWall(task, atWork) !== undefined ||
-              ((worker.since === undefined || worker.since <= stallCutoff) &&
-                !heavyUnder(heavyFolders, worker.directory)));
+          // The rung that actually ran, which is what an outcome is about —
+          // the reviewer where one owns the pane, else the author.
+          const role = atWork;
+          const rung = runSeatOf(task, role);
+          const hookDriven = rung !== undefined && reportsTurnEnd(rung.harness);
+          const turnEnded = reportedTurnEnd(task, atWork);
+          // A harness that reports turn hooks is stalled only on its reported
+          // turn end past the grace (or a reported wall), never on hc's pane
+          // state. Harnesses without verified start events still fall back to
+          // hc's idle transition (`worker.since`).
+          const stalled = hookDriven
+            ? worker.state !== "gone" &&
+              worker.state !== "blocked" &&
+              (reportedWall(task, atWork) !== undefined ||
+                (turnEnded !== undefined &&
+                  turnEnded.getTime() <= stallCutoff &&
+                  !heavyUnder(heavyFolders, worker.directory)))
+            : worker.state === "settled" &&
+              (reportedWall(task, atWork) !== undefined ||
+                ((worker.since === undefined || worker.since <= stallCutoff) &&
+                  !heavyUnder(heavyFolders, worker.directory)));
           const holdsWork =
             (worker.state === "gone" || stalled) && !isOnboarding(task)
               ? yield* repository.holdsWork(worker.directory, labelFor(task.id))
@@ -517,20 +543,13 @@ export const makeSettle = Effect.gen(function* () {
           const phase = phaseOf({
             status: task.status,
             reviewer,
-            worker: worker.state,
+            worker: hookDriven && stalled ? "settled" : worker.state,
             attached: isOnboarding(task),
             committed: current.committed.has(task.id),
             holdsWork,
             underReview: at !== undefined && isUnderReview(at),
             stalled,
           });
-
-          // The rung that actually ran, which is what an outcome is about —
-          // the reviewer where one owns the pane, else the author.
-          const ran = atWork === "review" ? reviewedBy(task) : authoredBy(task);
-          const role = atWork;
-          const rung =
-            ran === undefined ? undefined : seatOf(seats, { role, rung: Option.some(ran) });
           // Only a stop without a verdict can be a wall: an onboarding worker
           // stands in the operator's own tree, which foreman never commits, so
           // it is left to the ordinary path.

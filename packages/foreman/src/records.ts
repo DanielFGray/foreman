@@ -431,6 +431,13 @@ export class Records extends Context.Service<Records>()("Records", {
        */
       recordWall: (task: string, role: AgentRole, reason: string, run?: number) =>
         runs.recordWall(task, role, reason, run).pipe(as(`record wall ${task}`)),
+      /**
+       * Records when the run's harness reported its turn ended, or clears it
+       * (`at === null`) when the next turn starts (`foreman turn`). Fenced by
+       * `run` like `recordWall`.
+       */
+      recordTurn: (task: string, role: AgentRole, at: Date | null, run?: number) =>
+        runs.recordTurn(task, role, at, run).pipe(as(`record turn ${task}`)),
       recordUsage: (task: string, role: AgentRole, usage: Usage, run?: number) =>
         runs.recordUsage(task, role, usage, run).pipe(as(`record usage ${task}`)),
 

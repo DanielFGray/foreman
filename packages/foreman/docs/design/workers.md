@@ -106,16 +106,22 @@ number, and a level of several peers is not tried more often than a level of
 one.
 
 An agent whose pane is idle without an exit is not stopped until it has sat
-idle for `stallGraceMinutes` (default 5), counted from the time hc reports
-for its last turn (`status_ms`). An agent whose directory holds a heavy
-command, running, waiting for a slot, or ended inside the window, is not
-stalled: it is waiting on that command (`docs/heavy.md`). An interrupted turn, a harness that stopped
-mid-task and an agent that forgot its exit all look like this, and the window
-lets the operator steer the pane by hand: typing starts a new turn, which
-resets the count. Past the window foreman stops the pane and keeps the
-worktree when it holds work, so the next author is told to continue from it,
-as after a vanished pane; only an empty worktree is removed. A harness that
-reports no status (cursor-agent) reads as working and never reaches this.
+idle for `stallGraceMinutes` (default 5). For a harness that reports its own
+turn hooks (`reportsTurnEnd` in `src/harness.ts`: Claude Code's `Stop` and
+`UserPromptSubmit` hooks via `src/claude-turn-hook.ts` and `foreman turn`),
+the clock starts at the run's recorded `turn_ended_at` and clears when the next
+turn starts, so a busy turn is never stalled and a reported turn end stalls
+even when hc reads the pane as working. Harnesses without verified turn-start
+events still count from the time hc reports for the last turn (`status_ms`). An
+agent whose directory holds a heavy command, running, waiting for a slot, or
+ended inside the window, is not stalled: it is waiting on that command
+(`docs/heavy.md`). An interrupted turn, a harness that stopped mid-task and an
+agent that forgot its exit all look like this, and the window lets the operator
+steer the pane by hand: typing starts a new turn, which resets the count. Past
+the window foreman stops the pane and keeps the worktree when it holds work, so
+the next author is told to continue from it, as after a vanished pane; only an
+empty worktree is removed. A harness that reports no status (cursor-agent)
+reads as working and never reaches this.
 
 A usage wall is the one stop that says something, and it says it about the
 account, not the model. A harness plugin reports it on the run with `foreman

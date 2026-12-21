@@ -134,6 +134,12 @@ export const harnessLaunch = (options: {
               type: "command",
               command: `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-statusline.ts", import.meta.url)))} ${shellQuote(options.account ?? "claude")}`,
             },
+            hooks: {
+              Stop: [{ hooks: [{ type: "command", command: claudeTurnHookCommand("ended") }] }],
+              UserPromptSubmit: [
+                { hooks: [{ type: "command", command: claudeTurnHookCommand("started") }] },
+              ],
+            },
           }),
           prompt,
         ],
@@ -153,6 +159,17 @@ export const harnessLaunch = (options: {
 };
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
+const claudeTurnHookCommand = (state: "ended" | "started"): string =>
+  `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-turn-hook.ts", import.meta.url)))} ${state}`;
+
+/**
+ * Whether `harness` reports its own turn end and start through hooks, so
+ * settle judges a stall from the agent's report instead of hc's pane state.
+ * Only Claude Code's `Stop` and `UserPromptSubmit` hooks are wired today;
+ * opencode and codex wait until their turn-start events are verified.
+ */
+export const reportsTurnEnd = (harness: string): boolean => harness === "claude";
 
 /** The program a harness kind is started with: cursor is `cursor-agent`, antigravity is `agy`, every other is its own name. */
 export const harnessProgram = (kind: string): string =>
