@@ -1,3 +1,4 @@
+import { FAILURE_CLEARED_LINE } from "./dispatcher/fleet-state.ts";
 import { refusalOf } from "./run-fence.ts";
 import { protectedHoldOf } from "./protected-hold.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
@@ -1743,6 +1744,7 @@ describe("Dispatcher tick", () => {
         // Retry clears the tally in the task's log: the review starts, and a
         // later dispatcher no longer holds the task as a decision.
         expect(retried).toEqual([[task.id, "review"]]);
+        expect(world.logs.map(([, text]) => text)).toContain(FAILURE_CLEARED_LINE);
         expect(rowsForView("attention", after).find((row) => row.key === task.id)).toBeUndefined();
       }),
   );

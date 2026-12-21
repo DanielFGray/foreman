@@ -41,18 +41,18 @@ view. Metered usage walls use the same account name.
 
 `routeOf` maps a seat's harness and model to the program that holds its login:
 
-| Harness and model                 | Login holder                                 |
-| --------------------------------- | -------------------------------------------- |
-| `claude`                          | the claude login                             |
-| `codex`                           | the codex login                              |
-| `cursor`                          | the cursor login                             |
-| `antigravity`, `claude-*`/`gpt-*` | the antigravity login (`google claude-gpt`)  |
-| `antigravity`, any other model    | the antigravity login (`google gemini`)      |
-| `opencode`, `claude-agent/...`    | the claude login                             |
-| `opencode`, any other `p/...`     | opencode's connection for provider id `p`    |
-| `opencode`, no `provider/` part   | none: no connection is named                 |
-| `pi`                              | none: pi has no login status command to read |
-| any other harness                 | none                                         |
+| Harness and model               | Login holder                                 |
+| ------------------------------- | -------------------------------------------- |
+| `claude`                        | the claude login                             |
+| `codex`                         | the codex login                              |
+| `cursor`                        | the cursor login                             |
+| `antigravity`, `claude-*`/`gpt-*` | the antigravity login (`google claude-gpt`) |
+| `antigravity`, any other model  | the antigravity login (`google gemini`)      |
+| `opencode`, `claude-agent/...`  | the claude login                             |
+| `opencode`, any other `p/...`   | opencode's connection for provider id `p`    |
+| `opencode`, no `provider/` part | none: no connection is named                 |
+| `pi`                            | none: pi has no login status command to read |
+| any other harness               | none                                         |
 
 A seat with no holder is unread, permanently, and never gated.
 
@@ -61,13 +61,13 @@ A seat with no holder is unread, permanently, and never gated.
 `Logins` runs each holder's status command, never a credential file. The status
 command is the program's own answer about which login it will use.
 
-| Program     | Command                               |
-| ----------- | ------------------------------------- |
-| claude      | `claude auth status --json`           |
-| codex       | `codex login status`                  |
-| cursor      | `cursor-agent status --format json`   |
+| Program  | Command                             |
+| -------- | ----------------------------------- |
+| claude   | `claude auth status --json`         |
+| codex    | `codex login status`                |
+| cursor   | `cursor-agent status --format json` |
 | antigravity | `agy login --status` (exit code only) |
-| opencode    | `opencode auth list --format json`    |
+| opencode | `opencode auth list --format json`  |
 
 - **Only the fields the derivation needs are decoded.** `claude auth status`
   also prints the email, the organisation and home paths. Codex prints a masked

@@ -79,12 +79,12 @@ window. The panel keeps its place in the layout, so it opens where it was.
 
 ## Who owns what
 
-| Part            | Owns                                                                                                                                                         | Why                                                                                               |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| Plugin          | The content, the title, the default slot, and whether the panel is open                                                                                      | It knows what the panel says and when it is useful                                                |
-| Plugin host     | Carries the key, title, default slot and close handler to each client; runs the close handler                                                                | It is the only process that holds both the plugin and the client                                  |
-| Front end       | Every place, the drag, the drop targets, the Move to menu, the dividers, the tabs, the floats, the floor panels, the free rect, and sending each layout edit | A drag needs an answer each frame, and the camera and the label placer read the result each frame |
-| `foreman serve` | Applies each layout edit to the layout in the floor layout file and sends the result to each client                                                          | It keeps the floor's places there, and many windows write it                                      |
+| Part           | Owns                                                                                                                 | Why                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Plugin         | The content, the title, the default slot, and whether the panel is open                                              | It knows what the panel says and when it is useful                                  |
+| Plugin host    | Carries the key, title, default slot and close handler to each client; runs the close handler                        | It is the only process that holds both the plugin and the client                    |
+| Front end      | Every place, the drag, the drop targets, the Move to menu, the dividers, the tabs, the floats, the floor panels, the free rect, and sending each layout edit | A drag needs an answer each frame, and the camera and the label placer read the result each frame |
+| `foreman serve`| Applies each layout edit to the layout in the floor layout file and sends the result to each client                  | It keeps the floor's places there, and many windows write it                        |
 
 Rejected: a plugin that owns the layout. A drag would send each pointer move to
 the plugin host and wait for a patch, which is too slow for a drag that follows

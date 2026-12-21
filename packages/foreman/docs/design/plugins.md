@@ -228,7 +228,7 @@ own vocabulary, Host and Commands, under one component model with `Html`.
   at the call site.
 - **Events.** Handlers stay in the plugin host (`setEvents`), because a
   handler is an opaque value. The client sends `(node id, event name,
-payload)`. The WireHost finds the handler and calls `dispatch`. An event for
+  payload)`. The WireHost finds the handler and calls `dispatch`. An event for
   a node or generation that is gone is dropped.
 - **One root per client.** The plugin host mounts each view once per client
   connection, with that connection's WireHost. Each client has its own view
