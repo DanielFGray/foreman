@@ -19,7 +19,8 @@ import {
 } from "../schedule-records.ts";
 import { slotAtOrBefore } from "../cron-time.ts";
 import { outputTail } from "../output-tail.ts";
-import { Paths, scratchIn, worktreeIn } from "../paths.ts";
+import { legacyWorktreeFolder, Paths, scratchIn, worktreeFolderIn } from "../paths.ts";
+import { taskOfWorktreeName } from "../fleet.ts";
 import { Repository } from "../repository.ts";
 import { Tracker } from "../tracker.ts";
 import { authoredBy, reviewedBy } from "../lap.ts";
@@ -84,20 +85,62 @@ export const makeMaintenance = Effect.gen(function* () {
     );
 
   /**
+   * Whether the task a worktree folder in the shared folder belongs to is
+   * closed. The folder name is a branch slug, which is not reversible (an
+   * issue id's `#` became `-`), so the task is any id that slugs to it. Only a
+   * known, closed task counts: a name no task owns is another tool's worktree.
+   */
+  const closedSlug = (project: string) => (name: string) =>
+    Effect.gen(function* () {
+      const suffix = taskOfWorktreeName(name);
+      if (suffix === undefined) return false;
+      const issue = suffix.startsWith(`${project}-`)
+        ? `${project}#${suffix.slice(project.length + 1)}`
+        : suffix;
+      const found = yield* Effect.forEach(issue === suffix ? [suffix] : [suffix, issue], (id) =>
+        records.lookup(id),
+      );
+      const items = found.flatMap((one) => (Option.isSome(one) ? [one.value] : []));
+      return (
+        items.length > 0 &&
+        items.every((item) => item.status === "done" || item.status === "canceled")
+      );
+    });
+
+  /**
    * Removes the worktrees of closed tasks that no branch names: one left
-   * detached has no ref for the branch sweep to find it by, so its folder
-   * under the checkouts directory is the only handle.
+   * detached has no ref for the branch sweep to find it by, so its path is the
+   * only handle. It looks in the shared worktrees folder, where only a
+   * `foreman-<task>` name is foreman's, and in the folder earlier worktrees
+   * were made in.
    */
   const tidyDetached = (project: Interpretation["projects"][number]) =>
     Effect.gen(function* () {
-      const folder = dirname(worktreeIn(paths.checkouts, project.name, "any"));
-      const stray = yield* repository.detachedWorktrees(project.directory, folder);
+      const folders = [
+        {
+          folder: worktreeFolderIn(paths.worktrees, project.directory),
+          closed: closedSlug(project.name),
+        },
+        {
+          folder: legacyWorktreeFolder(paths.checkouts, project.name),
+          closed: closedNow,
+        },
+      ];
+      const stray = (yield* Effect.forEach(folders, ({ folder, closed }) =>
+        repository
+          .detachedWorktrees(project.directory, folder)
+          .pipe(
+            Effect.map((found) =>
+              found.map((path) => ({ path, closed: closed(path.slice(folder.length + 1)) })),
+            ),
+          ),
+      )).flat();
       yield* Effect.forEach(
         stray,
-        (path) =>
-          closedNow(path.slice(folder.length + 1)).pipe(
-            Effect.flatMap((closed) =>
-              closed ? repository.removeIfSpent(project.directory, path) : Effect.succeed(false),
+        ({ path, closed }) =>
+          closed.pipe(
+            Effect.flatMap((isClosed) =>
+              isClosed ? repository.removeIfSpent(project.directory, path) : Effect.succeed(false),
             ),
             Effect.flatMap((removed) =>
               removed

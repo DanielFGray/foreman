@@ -46,7 +46,14 @@ import { EMPTY_FLEET, type FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
-import { directoryFor, Paths, resolve, scratchIn, worktreeIn } from "./paths.ts";
+import {
+  directoryFor,
+  legacyWorktreeFolder,
+  Paths,
+  resolve,
+  scratchIn,
+  worktreeIn,
+} from "./paths.ts";
 import { Settings } from "./config.ts";
 import { hcSignals, Signals } from "./signals.ts";
 import {
@@ -980,7 +987,8 @@ class World {
         { path: "/build/test", branch: this.checkedOut ?? "main", prunable: false },
         ...[...this.linkedWorktrees].map(([path, branch]) => ({ path, branch, prunable: false })),
       ]),
-    detachedWorktrees: () => Effect.succeed([...this.detached]),
+    detachedWorktrees: (_directory: string, folder: string) =>
+      Effect.succeed([...this.detached].filter((path) => path.startsWith(`${folder}/`))),
     removeIfSpent: (_directory: string, path: string) =>
       this.write("repository.removeIfSpent", () => {
         this.removedDetached.push(path);
@@ -1999,16 +2007,20 @@ describe("Dispatcher tick", () => {
 
   it.live("removes the detached worktree of a closed task and keeps a live task's", () =>
     Effect.gen(function* () {
-      const folder = dirname(worktreeIn(resolve().checkouts, "test", "any"));
+      const folder = dirname(worktreeIn(resolve().worktrees, "/build/test", "any"));
       const world = new World(
         item("ts-closed", "done", []),
         item("ts-live", "in_progress", [], "test", [authorDone("cheap")]),
       );
-      world.detached.push(`${folder}/ts-closed`, `${folder}/ts-live`);
+      world.detached.push(
+        `${folder}/foreman-ts-closed`,
+        `${folder}/foreman-ts-live`,
+        `${folder}/herdr-own`,
+      );
 
       yield* tick(world);
 
-      expect(world.removedDetached).toEqual([`${folder}/ts-closed`]);
+      expect(world.removedDetached).toEqual([`${folder}/foreman-ts-closed`]);
     }),
   );
 
@@ -3880,10 +3892,10 @@ describe("naming an exit", () => {
     );
   });
 
-  it.live("reads the checkouts directory from the Paths service it is given", () =>
+  it.live("reads the worktrees directory from the Paths service it is given", () =>
     Effect.gen(function* () {
       const base = resolve();
-      const paths = Layer.succeed(Paths, { ...base, checkouts: "/scratch/checkouts" });
+      const paths = Layer.succeed(Paths, { ...base, worktrees: "/scratch/worktrees" });
       const task = item("ts-paths", "open", []);
       const world = new World(task);
 
@@ -3891,7 +3903,7 @@ describe("naming an exit", () => {
         Effect.provide(layerFor(world, undefined, paths)),
       );
 
-      expect(world.opened[0]).toBe("/scratch/checkouts/worktrees/test/ts-paths");
+      expect(world.opened[0]).toBe("/scratch/worktrees/test/foreman-ts-paths");
     }),
   );
 
@@ -3930,12 +3942,12 @@ describe("starting an author by hand", () => {
       const task = item("ts-twice", "open", []);
       const world = new World(task);
       yield* author(world, task, Option.some("cheap"));
-      expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+      expect(world.caughtUp).toEqual([directoryFor("/build/test", task.id)]);
 
       yield* author(world, world.tasks.get(task.id) ?? task, Option.some("cheap")).pipe(
         Effect.ignore,
       );
-      expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+      expect(world.caughtUp).toEqual([directoryFor("/build/test", task.id)]);
     }),
   );
 
@@ -5256,7 +5268,7 @@ describe("a spent account and the reviewers", () => {
       yield* tickWith(world, []);
 
       expect(world.spawned).toEqual([["test#7", "author"]]);
-      expect(world.opened[0]).toMatch(/\/worktrees\/test\/test#7$/);
+      expect(world.opened[0]).toMatch(/\/worktrees\/test\/foreman-test-7$/);
     }),
   );
 
@@ -5265,7 +5277,7 @@ describe("a spent account and the reviewers", () => {
       const world = new World(item("test#ENG-7", "open", []));
       yield* tickWith(world, []);
       expect(world.spawned).toEqual([["test#ENG-7", "author"]]);
-      expect(world.opened[0]).toMatch(/\/worktrees\/test\/test#ENG-7$/);
+      expect(world.opened[0]).toMatch(/\/worktrees\/test\/foreman-test-ENG-7$/);
 
       const task = item("test#ENG-8", "in_progress", [], "test", [
         authorDone("cheap"),
@@ -6882,13 +6894,13 @@ describe("a route's workspace blocks", () => {
 
       yield* drive(world, task.id, onBranch(world, task.id));
 
-      expect(world.opened[0]).toBe(directoryFor("test", task.id));
+      expect(world.opened[0]).toBe(directoryFor("/build/test", task.id));
       expect(world.prompts).toEqual(["author", "review from base"]);
       expect(world.merged).toEqual(["c1"]);
       expect(authorRuns(world, task.id)[0]?.base).toEqual(Option.none());
       // Only the author's branch takes its target in, before setup installs
       // what the merged tree needs; the reviewer reads the tip it was sent.
-      expect(world.caughtUp).toEqual([directoryFor("test", task.id)]);
+      expect(world.caughtUp).toEqual([directoryFor("/build/test", task.id)]);
       expect(world.writes.indexOf("repository.catchUp")).toBeLessThan(
         world.writes.indexOf("repository.setup"),
       );
@@ -7004,7 +7016,7 @@ describe("a route's workspace blocks", () => {
         expect(world.spawned).toEqual([[id, "review"]]);
 
         // The returned review left the task branch out in its worktree.
-        const worktree = directoryFor("test", id);
+        const worktree = directoryFor("/build/test", id);
         world.linkedWorktrees.set(worktree, `foreman/${id}`);
         moveTip(world, "patch", "p2");
         world.dirty.add(worktree);
@@ -7935,7 +7947,7 @@ describe("a route's workspace blocks", () => {
         if (committed) {
           onBranch(world, task.id)();
         } else {
-          const worktree = directoryFor("test", task.id);
+          const worktree = directoryFor("/build/test", task.id);
           world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
           world.dirty.add(worktree);
         }
@@ -8010,7 +8022,7 @@ describe("a route's workspace blocks", () => {
       draw(EXAMPLE_PIPELINES.worktree.nodes);
       const task = item("ts-tree-holds", "in_progress", [], "test", [authorRun("cheap")]);
       const world = new World(task);
-      const worktree = directoryFor("test", task.id);
+      const worktree = directoryFor("/build/test", task.id);
       world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
       world.dirty.add(worktree);
 
@@ -8024,12 +8036,26 @@ describe("a route's workspace blocks", () => {
       draw(EXAMPLE_PIPELINES.worktree.nodes);
       const task = item("ts-detached-holds", "in_progress", [], "test", [authorRun("cheap")]);
       const world = new World(task);
-      const worktree = directoryFor("test", task.id);
+      const worktree = directoryFor("/build/test", task.id);
       // An agent that died mid-rebase leaves the worktree detached at foreman's path.
       world.linkedWorktrees.set(worktree, undefined);
       world.dirty.add(worktree);
 
       expect((yield* reading(world)).resumable.has(task.id)).toBe(true);
+
+      yield* diagnose(world, task.id);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+    }),
+  );
+
+  it.live("worktree: a worktree on its branch at the earlier folder is still found", () =>
+    Effect.gen(function* () {
+      draw(EXAMPLE_PIPELINES.worktree.nodes);
+      const task = item("ts-old-folder", "in_progress", [], "test", [authorRun("cheap")]);
+      const world = new World(task);
+      const worktree = `${legacyWorktreeFolder(resolve().checkouts, "test")}/${task.id}`;
+      world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
+      world.dirty.add(worktree);
 
       yield* diagnose(world, task.id);
       expect(world.spawned).toEqual([[task.id, "author"]]);

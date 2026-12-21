@@ -30,12 +30,7 @@ export const agentPrompt = (project: string, pipeline: Pipeline, block: string, 
     return yield* (yield* Prompts).agent(node, {
       task,
       worktree:
-        newWorkspace(
-          paths.checkouts,
-          workspace,
-          { name: project, directory: repository },
-          task.id,
-        ) ?? repository,
+        newWorkspace(paths.worktrees, workspace, { directory: repository }, task.id) ?? repository,
       repository,
       workspace,
       base: "<base>",

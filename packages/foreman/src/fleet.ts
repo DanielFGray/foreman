@@ -476,6 +476,22 @@ export const labelFor = (task: string): string => `foreman/${task}`;
 export const taskOf = (label: string): string | undefined =>
   label.startsWith("foreman/") ? label.slice("foreman/".length) : undefined;
 
+/**
+ * A branch as a folder name, as herdr-app's worktree mod makes it: each run of
+ * characters outside `[A-Za-z0-9._-]` becomes `-`, and the ends are trimmed.
+ */
+export const branchSlug = (branch: string): string =>
+  branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+
+/** What every task worktree's folder name starts with: `foreman-`. */
+const SLUG_PREFIX = `${branchSlug(labelFor(""))}-`;
+
+/** The task a worktree folder name belongs to, or none: herdr-app's own worktrees share the folder. */
+export const taskOfWorktreeName = (name: string): string | undefined =>
+  name.startsWith(SLUG_PREFIX) && name.length > SLUG_PREFIX.length
+    ? name.slice(SLUG_PREFIX.length)
+    : undefined;
+
 /** What a wait on a task's agents does next: wait on a turn, wait for the store, or return. */
 export type WaitStep = "turn" | "idle" | "done";
 

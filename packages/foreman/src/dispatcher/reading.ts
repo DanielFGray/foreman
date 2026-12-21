@@ -452,7 +452,7 @@ export const makeReading = Effect.gen(function* () {
         ? Option.none()
         : yield* machine.power(
             terminals.value,
-            { projects: current.projects, checkouts: paths.checkouts },
+            { projects: current.projects, checkouts: paths.checkouts, worktrees: paths.worktrees },
             heavyRuns,
           );
 

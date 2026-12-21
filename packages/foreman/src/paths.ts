@@ -7,6 +7,8 @@
 import { BunServices } from "@effect/platform-bun";
 import { Config, Context, Effect, Layer, Path, Schema as S } from "effect";
 import { PathsError } from "./errors.ts";
+import { branchSlug, labelFor } from "./fleet.ts";
+import { folderName } from "./projects.ts";
 
 export class Paths extends Context.Service<
   Paths,
@@ -34,6 +36,12 @@ export class Paths extends Context.Service<
      * links in them would fill the watch.
      */
     readonly checkouts: string;
+    /**
+     * Where new task worktrees go (`FOREMAN_WORKTREES`, else
+     * `~/.herdr/worktrees`): the folder herdr-app's worktree mod uses, so both
+     * tools and the editors and file pickers beside them find the same checkouts.
+     */
+    readonly worktrees: string;
     readonly linearToken: string;
   }
 >()("foreman/Paths") {
@@ -59,6 +67,7 @@ export class Paths extends Context.Service<
     );
 
     const override = (key: string, fallback: string) => process.env[key] ?? fallback;
+    const worktrees = override("FOREMAN_WORKTREES", path.join(home, ".herdr", "worktrees"));
 
     const configured = process.env["FOREMAN_CONFIG"];
     // A relative FOREMAN_CONFIG is resolved against the working directory, so
@@ -86,6 +95,7 @@ export class Paths extends Context.Service<
       ),
       published: override("FOREMAN_STATE", path.join(stateDirectory, "state.json")),
       checkouts,
+      worktrees,
       linearToken: path.join(configDirectory, "linear-token.json"),
     });
   });
@@ -107,6 +117,7 @@ export const resolve = (): {
   readonly floorLayout: string;
   readonly published: string;
   readonly checkouts: string;
+  readonly worktrees: string;
   readonly linearToken: string;
 } => Effect.runSync(Paths.make.pipe(Effect.provide(BunServices.layer)));
 
@@ -129,14 +140,30 @@ export const publishedPath = (): string => resolve().published;
 export const checkoutsDirectory = (): string => resolve().checkouts;
 
 /**
- * Where a task's worktree lives under `checkouts`.
- *
- * In foreman's checkouts folder rather than inside the repository: an in-tree
- * worktree would mean editing .gitignore in every project foreman touches, and
- * a stray checkout is far more confusing inside a repo than outside it.
+ * The folder a repository's task worktrees live in under `worktrees`:
+ * `<worktrees>/<repo>`, where `<repo>` is the last folder of the main checkout
+ * (not foreman's project name, which can differ). herdr-app's worktree mod
+ * uses the same folder.
  */
-export const worktreeIn = (checkouts: string, project: string, task: string): string =>
-  `${checkouts}/worktrees/${project}/${task}`;
+export const worktreeFolderIn = (worktrees: string, repository: string): string =>
+  `${worktrees}/${folderName(repository)}`;
+
+/**
+ * Where a task's new worktree goes: `<worktrees>/<repo>/<branch slug>`, as
+ * herdr-app's worktree mod places its own. The slug is the task's branch
+ * (`foreman/<task>`) with each run of characters outside `[A-Za-z0-9._-]`
+ * replaced by `-` and the ends trimmed, so `foreman/ts-1` is `foreman-ts-1`.
+ *
+ * Outside the repository: an in-tree worktree would mean editing .gitignore in
+ * every project foreman touches. A task's existing worktree is found by its
+ * branch, so one at an older path (`legacyWorktreeFolder`) stays where it is.
+ */
+export const worktreeIn = (worktrees: string, repository: string, task: string): string =>
+  `${worktreeFolderIn(worktrees, repository)}/${branchSlug(labelFor(task))}`;
+
+/** Where foreman put task worktrees before it shared herdr-app's folder. */
+export const legacyWorktreeFolder = (checkouts: string, project: string): string =>
+  `${checkouts}/worktrees/${project}`;
 
 /**
  * Where a project's landings are proved under `checkouts`.
@@ -165,9 +192,9 @@ export const scratchIn = (checkouts: string, task: string): string =>
 /** `scratchIn` under the process's checkouts directory. */
 export const scratchFor = (task: string): string => scratchIn(checkoutsDirectory(), task);
 
-/** `worktreeIn` under the process's checkouts directory. */
-export const directoryFor = (project: string, task: string): string =>
-  worktreeIn(checkoutsDirectory(), project, task);
+/** `worktreeIn` under the process's worktrees directory. */
+export const directoryFor = (repository: string, task: string): string =>
+  worktreeIn(resolve().worktrees, repository, task);
 
 /** `verifyIn` under the process's checkouts directory. */
 export const verifyDirectoryFor = (project: string): string =>

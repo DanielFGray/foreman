@@ -157,11 +157,23 @@ describe("attributePath", () => {
       { name: "app-ui", directory: "/work/app/ui" },
     ],
     checkouts: "/data/foreman",
+    worktrees: "/home/.herdr/worktrees",
   };
 
   test("a task worktree names its project and task", () => {
     expect(attributePath("/data/foreman/worktrees/app/ts-1/packages/x", where)).toEqual({
       project: "app",
+      task: "ts-1",
+    });
+  });
+
+  test("a worktree in the shared folder names its project by the checkout's folder, and its task", () => {
+    const shared = {
+      ...where,
+      projects: [{ name: "renamed", directory: "/work/app-repo" }],
+    };
+    expect(attributePath("/home/.herdr/worktrees/app-repo/foreman-ts-1/src", shared)).toEqual({
+      project: "renamed",
       task: "ts-1",
     });
   });
@@ -303,7 +315,11 @@ describe("leftoversOf", () => {
     row(70, 1),
   );
   const owners = ownersOf(procs, [{ pid: 10, id: "t1" }]);
-  const where = { projects: [{ name: "app", directory: "/work/app" }], checkouts: "/data" };
+  const where = {
+    projects: [{ name: "app", directory: "/work/app" }],
+    checkouts: "/data",
+    worktrees: "/wt",
+  };
 
   test("keeps processes outside every terminal whose cwd is under a project or worktree", () => {
     const cwds = new Map([
