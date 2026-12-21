@@ -30,7 +30,7 @@ export class Paths extends Context.Service<
     /** Published reading (`FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`). */
     readonly published: string;
     /**
-     * Task worktrees and verify checkouts: `$XDG_DATA_HOME/foreman`, else
+     * Legacy worktrees, scratch and verify checkouts: `$XDG_DATA_HOME/foreman`, else
      * `~/.local/share/foreman`. Apart from the published file, because a reader
      * watches that file's folder, and a checkout's dependency folders and the
      * links in them would fill the watch.
@@ -139,24 +139,11 @@ export const publishedPath = (): string => resolve().published;
 /** Where task worktrees and verify checkouts live. */
 export const checkoutsDirectory = (): string => resolve().checkouts;
 
-/**
- * The folder a repository's task worktrees live in under `worktrees`:
- * `<worktrees>/<repo>`, where `<repo>` is the last folder of the main checkout
- * (not foreman's project name, which can differ). herdr-app's worktree mod
- * uses the same folder.
- */
+/** herdr-app groups worktrees by checkout folder even when the project has another name. */
 export const worktreeFolderIn = (worktrees: string, repository: string): string =>
   `${worktrees}/${folderName(repository)}`;
 
-/**
- * Where a task's new worktree goes: `<worktrees>/<repo>/<branch slug>`, as
- * herdr-app's worktree mod places its own, with the task's branch as the slug
- * (`branchSlug`).
- *
- * Outside the repository: an in-tree worktree would mean editing .gitignore in
- * every project foreman touches. A task's existing worktree is found by its
- * branch, so one at an older path (`legacyWorktreeFolder`) stays where it is.
- */
+/** Only new worktrees use this path. Moving a live checkout would break its agent. */
 export const worktreeIn = (worktrees: string, repository: string, task: string): string =>
   `${worktreeFolderIn(worktrees, repository)}/${branchSlug(labelFor(task))}`;
 

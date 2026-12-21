@@ -476,15 +476,10 @@ export const labelFor = (task: string): string => `foreman/${task}`;
 export const taskOf = (label: string): string | undefined =>
   label.startsWith("foreman/") ? label.slice("foreman/".length) : undefined;
 
-/**
- * A branch as a folder name, as herdr-app's worktree mod makes it: each run of
- * characters outside `[A-Za-z0-9._-]` becomes `-`, and the ends are trimmed.
- * `foreman/ts-1` is `foreman-ts-1`.
- */
+/** Keep folder names compatible with herdr-app's worktree mod. */
 export const branchSlug = (branch: string): string =>
   branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
 
-/** What every task worktree's folder name starts with: `foreman-`. */
 const SLUG_PREFIX = `${branchSlug(labelFor(""))}-`;
 
 /**
