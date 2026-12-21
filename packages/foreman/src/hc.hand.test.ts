@@ -23,6 +23,7 @@ type Calls = { readonly requests: Array<Request>; left: boolean };
 const withFakeHc = <A>(
   terminals: ReadonlyArray<Terminal>,
   use: (fleet: Fleet["Service"], calls: Calls) => Effect.Effect<A, unknown>,
+  repositoryOverrides: Partial<Repository["Service"]> = {},
 ) => {
   const state: Calls = { requests: [], left: false };
   const encode = (text: string) => Stream.make(new TextEncoder().encode(text));
@@ -73,6 +74,7 @@ const withFakeHc = <A>(
       }),
     worktrees: () => Effect.succeed([]),
     removeWorktree: () => Effect.void,
+    ...repositoryOverrides,
   } as unknown as Repository["Service"];
   const layer = hcFleetOver().pipe(
     Layer.provide(BunFileSystem.layer),
@@ -305,6 +307,53 @@ describe("intake over a fake hc", () => {
       expect(run?.params.argv).toEqual(
         expect.arrayContaining(["codex", "--model", "gpt-6.1-sol", "model_reasoning_effort=high"]),
       );
+    }),
+  );
+});
+
+describe("opening a task's worktree", () => {
+  const options = {
+    task: "ts-123456",
+    repository: "/build/repo",
+    branch: "foreman/ts-123456",
+    directory: "/home/.herdr/worktrees/repo/foreman-ts-123456",
+    earlier: "/data/worktrees/proj/ts-123456",
+    onto: undefined,
+  };
+  const scripted = (listed: ReadonlyArray<{ path: string; branch: string | undefined }>) => {
+    const log = { listings: 0, restored: [] as string[] };
+    const overrides = {
+      worktrees: () =>
+        Effect.sync(() => {
+          log.listings += 1;
+          return listed.map((worktree) => ({ ...worktree, prunable: false }));
+        }),
+      restoreBranch: (path: string) => Effect.sync(() => void log.restored.push(path)),
+    } as unknown as Partial<Repository["Service"]>;
+    return { log, overrides };
+  };
+
+  it.live("lists once, and puts a detached worktree at the earlier path back on its branch", () =>
+    Effect.gen(function* () {
+      const { log, overrides } = scripted([
+        { path: "/build/repo", branch: "main" },
+        { path: options.earlier, branch: undefined },
+      ]);
+      const worker = yield* withFakeHc([], (fleet) => fleet.open(options), overrides);
+      expect(worker.directory).toBe(options.earlier);
+      expect(log).toEqual({ listings: 1, restored: [options.earlier] });
+    }),
+  );
+
+  it.live("refuses another branch's worktree at the shared path, and touches nothing", () =>
+    Effect.gen(function* () {
+      const { log, overrides } = scripted([
+        { path: "/build/repo", branch: "main" },
+        { path: options.directory, branch: "foreman-ts-123456" },
+      ]);
+      const exit = yield* Effect.exit(withFakeHc([], (fleet) => fleet.open(options), overrides));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(log).toEqual({ listings: 1, restored: [] });
     }),
   );
 });

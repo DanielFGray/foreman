@@ -28,6 +28,7 @@ const pathsAt = (root: string, path: string) =>
     floorLayout: join(root, "floor.json"),
     published: path,
     checkouts: join(root, "checkouts"),
+    worktrees: join(root, "worktrees"),
     linearToken: join(root, "token.json"),
   });
 

@@ -158,7 +158,7 @@ export const agentRailModel = (entries, { sort = "status", tied = new Map() } = 
 
   const pinned = top.filter((item) => item.agent.pinned);
   const rest = top.filter((item) => !item.agent.pinned);
-  const groups = pinned.length > 0 ? [{ id: "pinned", label: "Pinned", state: null, members: pinned }] : [];
+  const groups = pinned.length > 0 ? [{ id: "pinned", label: "Pinned", state: null, space: null, members: pinned }] : [];
   const groupById = new Map(groups.map((group) => [group.id, group]));
 
   for (const item of rest) {
@@ -170,7 +170,13 @@ export const agentRailModel = (entries, { sort = "status", tied = new Map() } = 
     const existing = groupById.get(id);
     if (existing) existing.members.push(item);
     else {
-      const group = { id, label, state: byPriority ? section : null, members: [item] };
+      const group = {
+        id,
+        label,
+        state: byPriority ? section : null,
+        space: byPriority ? null : (agent.space ?? null),
+        members: [item],
+      };
       groupById.set(id, group);
       groups.push(group);
     }

@@ -271,6 +271,11 @@ export function hcFleetOver() {
                   .checkoutBranch(options.repository, options.branch, options.onto)
                   .pipe(Effect.mapError(fail("open")));
                 break;
+              case "occupied":
+                return yield* new FleetError({
+                  operation: "open",
+                  detail: `${resolution.path} is another branch's worktree, not ${options.branch}'s`,
+                });
               case "create":
                 yield* repository
                   .addWorktree(options.repository, options.branch, options.directory, options.onto)
@@ -710,10 +715,13 @@ const idle = (task: string, directory: string, repository: string): Worker => ({
 
 /**
  * Where a task with nothing running finds its worktree: the one git has out
- * for its branch, else one registered at foreman's own path for it, which is
- * foreman's and only needs putting back on the branch, else a new one. Only a
- * path git has no worktree registered at is a create; anything else collides
- * with `git worktree add` on every attempt.
+ * for its branch, else a detached one at a path foreman made for it (its new
+ * path or its `earlier` one), which only needs putting back on the branch,
+ * else a new one. A path another branch holds is `occupied`: the shared
+ * worktrees folder also holds other tools' worktrees, and putting one of them
+ * on this task's branch would switch someone else's checkout. A path git has
+ * no worktree registered at is a create; anything else collides with
+ * `git worktree add` on every attempt.
  *
  * A directory that is the repository itself (branch mode) is a `switch`: the
  * operator's checkout is put on the branch rather than a worktree being made.
@@ -722,16 +730,27 @@ const idle = (task: string, directory: string, repository: string): Worker => ({
  */
 export const resolveOpen = (
   worktrees: ReadonlyArray<Worktree>,
-  options: { readonly branch: string; readonly directory: string; readonly repository: string },
-): { readonly kind: "adopt" | "restore" | "create" | "switch"; readonly path: string } => {
+  options: {
+    readonly branch: string;
+    readonly directory: string;
+    readonly repository: string;
+    readonly earlier?: string | undefined;
+  },
+): {
+  readonly kind: "adopt" | "restore" | "create" | "switch" | "occupied";
+  readonly path: string;
+} => {
   const onBranch = worktreeFor(worktrees, options.branch);
   if (onBranch) return { kind: "adopt", path: onBranch.path };
   if (options.directory === options.repository) return { kind: "switch", path: options.directory };
-  const atPath = worktrees.find(
-    (worktree) => worktree.path === options.directory && !worktree.prunable,
-  );
-  return atPath
-    ? { kind: "restore", path: atPath.path }
+  const at = (path: string | undefined) =>
+    worktrees.find((worktree) => worktree.path === path && !worktree.prunable);
+  const detached = [options.directory, options.earlier]
+    .map(at)
+    .find((worktree) => worktree?.branch === undefined && worktree !== undefined);
+  if (detached) return { kind: "restore", path: detached.path };
+  return at(options.directory)
+    ? { kind: "occupied", path: options.directory }
     : { kind: "create", path: options.directory };
 };
 

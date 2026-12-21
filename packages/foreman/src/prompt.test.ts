@@ -207,6 +207,24 @@ describe("Prompts", () => {
       }),
   );
 
+  it.live(
+    "leaves out ripwire's escaped echo of the task, which the task section already holds",
+    () =>
+      Effect.gen(function* () {
+        const echoed =
+          '<ctx task="Fix &quot;it&quot;&#10;second line" root="."><sigs><d n="labelFor">const labelFor</d></sigs></ctx>';
+        const author = yield* run(
+          (prompts) =>
+            authorPrompt(prompts, ready, mkdtempSync(join(scratch, "echo-")), scratch, "worktree"),
+          layerWithRipwire(echoed),
+        );
+        expect(author).toContain(
+          '<ctx root="."><sigs><d n="labelFor">const labelFor</d></sigs></ctx>',
+        );
+        expect(author).not.toContain("&#10;");
+      }),
+  );
+
   it.live("explains empty maps and failed commands without preventing a prompt", () =>
     Effect.gen(function* () {
       const prompt = (layer: typeof promptsLayer) =>

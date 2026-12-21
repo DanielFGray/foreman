@@ -1726,7 +1726,7 @@ afterAll(() =>
 layer(services, { excludeTestServices: true })("Repository worktrees", (it) => {
   const branch = "foreman/ts-1";
   // Nested under a directory that does not exist, like the real
-  // $XDG_DATA_HOME/foreman/worktrees/<project>/<task>.
+  // ~/.herdr/worktrees/<repo>/foreman-<task>.
   const path = `${project}.tasks/proj/ts-1`;
   const worktrees = () => Repository.use((repository) => repository.worktrees(project));
 
@@ -2773,7 +2773,8 @@ layer(services, { excludeTestServices: true })("detached worktrees", (it) => {
     writeFileSync(join(repo, "a.txt"), "a\n");
     yield* git(repo, "add", "a.txt");
     yield* git(repo, "commit", "-qm", "initial");
-    const stray = () => Repository.use((repository) => repository.detachedWorktrees(repo, folder));
+    const stray = () =>
+      Repository.use((repository) => repository.detachedWorktrees(repo, [folder]));
     const removeIfSpent = (path: string) =>
       Repository.use((repository) => repository.removeIfSpent(repo, path));
     return { repo, folder, stray, removeIfSpent };

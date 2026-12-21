@@ -171,7 +171,7 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
                     if (Number(code) !== 0)
                       return "## Ripwire task map\n\nRipwire failed. Start with the task and its definition of done.";
                     return /<sigs\b[^>]*>\s*<d\b/.test(stdout)
-                      ? `## Ripwire task map\n\nWhere to start reading for this task:\n\n${stdout.trim()}`
+                      ? `## Ripwire task map\n\nWhere to start reading for this task:\n\n${withoutTaskEcho(stdout).trim()}`
                       : "## Ripwire task map\n\nRipwire has no useful map for this task. Start with the task and its definition of done.";
                   }),
                 ).pipe(
@@ -538,3 +538,17 @@ export const roundPrompt = (input: {
         ]),
     `Fix exactly these findings and nothing else, commit, then name your exit again with \`foreman exit ${input.task} ${input.exit}\`. The reviewer waits for it.`,
   ].join("\n");
+
+/**
+ * Ripwire's map with its echo of the query taken out.
+ *
+ * `ripwire --for` repeats the whole query, here the task's title and
+ * description, as the root element's `task` attribute, XML-escaped
+ * (`&quot;`, `&#10;` for each newline). The prompt already holds the task in
+ * its own section, so the echo is a second, escaped copy of the brief. Ripwire
+ * has no flag to leave it out, and the echo still counts against
+ * `--token-budget`. An attribute value cannot hold a raw `"`, so the match ends
+ * at the value's own closing quote.
+ */
+const withoutTaskEcho = (map: string): string =>
+  map.replace(/^(\s*<ctx\b[^>]*?)\s+task="[^"]*"/, "$1");

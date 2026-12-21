@@ -1895,10 +1895,10 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         gitOutput(directory, "worktree", "list", "--porcelain").pipe(Effect.map(worktreesOf)),
 
       /**
-       * The linked worktrees under `folder` with no branch out, which no
+       * The linked worktrees under any of `folders` with no branch out, which no
        * branch sweep can reach: nothing names them but their path.
        */
-      detachedWorktrees: (directory: string, folder: string) =>
+      detachedWorktrees: (directory: string, folders: ReadonlyArray<string>) =>
         gitOutput(directory, "worktree", "list", "--porcelain").pipe(
           Effect.map((listed) =>
             worktreesOf(listed)
@@ -1907,7 +1907,7 @@ export class Repository extends Context.Service<Repository>()("Repository", {
                 (worktree) =>
                   worktree.branch === undefined &&
                   !worktree.prunable &&
-                  worktree.path.startsWith(`${folder}/`),
+                  folders.some((folder) => worktree.path.startsWith(`${folder}/`)),
               )
               .map((worktree) => worktree.path),
           ),

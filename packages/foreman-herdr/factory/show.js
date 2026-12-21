@@ -1,9 +1,11 @@
 // Shows a terminal that is not a task's agent. The floor and its menu popup
 // (`menu-view.js`) are separate copies of the mod, so both call these.
-import { agents, layoutOptions, openOverlay, panes, run, setShared, shared } from "herdr";
-import { chipMenu, menuSize } from "./menu.js";
+import { agents, exec, layoutOptions, openOverlay, panes, run, setShared, shared, spaces } from "herdr";
+import { chipMenu, menuSize, spaceMenu, spaceRows } from "./menu.js";
+import { PROJECT_COLORS } from "./move-pane.js";
 import { asksQuestions } from "./question.js";
 import { readAsk } from "./question-send.js";
+import { probeCheckout, spaceFolder } from "./checkout.js";
 import {
   placementOf,
   routeOf,
@@ -74,11 +76,15 @@ export const windowTerminal = (chip) => {
 export const openMenu = (title, items, url) => {
   menusAsked += 1;
   const calls = items.some((item) => item.act.do === "project");
+  // A colour item swaps the menu's rows for the picker's, one per colour
+  // (`menu-view.js`), so the popup is sized for the longer list.
+  const picks = items.some((item) => item.act.do === "colours");
+  const rows = picks ? Math.max(items.length, PROJECT_COLORS.length) : items.length;
   openOverlay({
     mod: "factory",
     kind: "popup",
     props: { part: "menu", title, items, url: calls ? url : undefined },
-    ...menuSize(items.length, calls),
+    ...menuSize(rows, calls),
   });
 };
 
@@ -100,4 +106,58 @@ export const openTerminalMenu = async (chip) => {
   const ask =
     agent !== undefined && asksQuestions(agent) ? await readAsk(chip.terminal).catch(() => null) : null;
   if (asked === menusAsked) openMenu(chip.name, chipMenu(chip, ask));
+};
+
+// Upper bound on git probes before opening a space menu so a slow remote
+// machine cannot stall select, rename, or close.
+export const SPACE_PROBE_TIMEOUT_MS = 1500;
+
+// Opens a space menu (`spaceMenu`) after probing git checkout state for each
+// space (and for `folder` when registering an unhandled tile or acting on a
+// project with no open spaces yet). Uses `menusAsked` so a slow remote probe
+// cannot open over a newer menu.
+export const openSpaceMenu = async ({
+  title,
+  project = null,
+  folder = null,
+  ids = [],
+  url,
+  omitSelect = false,
+}) => {
+  const asked = ++menusAsked;
+  const allSpaces = spaces();
+  const allPanes = panes();
+  const baseRows = spaceRows(ids, allSpaces, allPanes);
+  const spaceById = new Map(allSpaces.map((space) => [space.id, space]));
+
+  const probedRows = await Promise.all(
+    baseRows.map(async (row) => {
+      const space = spaceById.get(row.id);
+      const cwd = spaceFolder(space, allPanes);
+      const repo = await probeCheckout(exec, cwd, space?.machine ?? null, SPACE_PROBE_TIMEOUT_MS);
+      return { ...row, git: repo?.kind ?? null };
+    }),
+  );
+
+  let checkout = null;
+  let folderGit = null;
+  if (folder !== null && (project === null || probedRows.length === 0)) {
+    const repo = await probeCheckout(exec, folder, null, SPACE_PROBE_TIMEOUT_MS);
+    folderGit = repo?.kind ?? null;
+    if (project === null && repo !== null && repo.top === folder) checkout = folder;
+  }
+
+  if (asked !== menusAsked) return;
+  openMenu(
+    title,
+    spaceMenu({
+      project,
+      folder,
+      checkout,
+      git: folderGit,
+      omitSelect,
+      spaces: probedRows,
+    }),
+    url,
+  );
 };

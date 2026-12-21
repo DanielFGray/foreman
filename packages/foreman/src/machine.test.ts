@@ -121,7 +121,11 @@ describe("Machine.available", () => {
 });
 
 describe("Machine.power", () => {
-  const places = { projects: [{ name: "app", directory: "/work/app" }], checkouts: "/data" };
+  const places = {
+    projects: [{ name: "app", directory: "/work/app" }],
+    checkouts: "/data",
+    worktrees: "/wt",
+  };
   const agent: LiveTerminal = {
     address: "t1",
     cwd: "/data/worktrees/app/ts-1",

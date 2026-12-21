@@ -67,6 +67,7 @@ export const scratchWorld = (project = "demo") =>
       XDG_CONFIG_HOME: join(directory, "config"),
       XDG_STATE_HOME: join(directory, "state"),
       XDG_DATA_HOME: join(directory, "data"),
+      FOREMAN_WORKTREES: join(directory, "worktrees"),
     };
     yield* Effect.acquireRelease(
       Effect.sync(() => {
