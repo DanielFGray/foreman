@@ -204,8 +204,8 @@ before each.
      on a branch is also told that an exit handing the branch on is refused
      while it conflicts with its target, and that a stop then parks.
 
-   The instructions may use `{{ task }}`, `{{ branch }}`, `{{ base }}` and
-   `{{ worktree }}`, and each name in the block's `vars`
+   The instructions may use `{{ task }}`, `{{ project }}`, `{{ branch }}`,
+   `{{ base }}` and `{{ worktree }}`, and each name in the block's `vars`
    (`composite-blocks.md`). Any other placeholder stops the pipeline. When the
    operator changes the drawing, the prompt changes with it.
 

@@ -330,7 +330,10 @@ it — the same `tasks unlabel` foreman runs when a review ends.
 A reviewer arrives with no sunk cost in the implementation, which is the point.
 It may fix trivia in place; anything substantive goes back to the queue with the
 findings logged, and the branch stays put so the next agent continues from it.
-On approval the reviewer names the exit `approved` on the tip it read. Foreman then checks
+A papercut the author filed as its own `fix(...)` commit is judged like the rest
+of the diff: a wrong or too-large one is reverted in place, and landing opens
+the papercut as its own task. On approval the reviewer names the exit `approved`
+on the tip it read. Foreman then checks
 the shared checkout again, proves the merge, applies it, and marks the task done.
 A dirty checkout leaves the approval waiting for a later tick; a conflicting
 merge is returned to the queue. The reviewer needs neither merge nor completion

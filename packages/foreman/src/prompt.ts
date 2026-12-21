@@ -143,6 +143,7 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
           const instructions = yield* render(instructionsOf(block), {
             ...block.vars,
             task: run.task.id,
+            project: run.task.project,
             branch: labelFor(run.task.id),
             base: run.base,
             worktree: run.worktree,

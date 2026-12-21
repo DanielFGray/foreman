@@ -593,7 +593,7 @@ describe("Prompts", () => {
       const block: AgentNode = { ...blockOf("author"), instructions: "typo" };
       const pipeline = { nodes: [block] };
       expect(instructionProblems(pipeline, new Map([["typo", "Read {{ title }}."]]))).toEqual([
-        "author: typo.md uses {{ title }}, which is no placeholder: use task, branch, base, worktree",
+        "author: typo.md uses {{ title }}, which is no placeholder: use task, project, branch, base, worktree",
       ]);
       expect(instructionProblems(pipeline, new Map())).toEqual([
         "author: no readable instructions file is named typo.md",
@@ -840,7 +840,7 @@ describe("vars", () => {
     expect(instructionProblems({ nodes: [withVars] }, texts)).toEqual([]);
     const without: AgentNode = { ...withVars, vars: undefined };
     expect(instructionProblems({ nodes: [without] }, texts)).toEqual([
-      "review: focused.md uses {{ focus }}, which is no placeholder: use task, branch, base, worktree",
+      "review: focused.md uses {{ focus }}, which is no placeholder: use task, project, branch, base, worktree",
     ]);
   });
 
