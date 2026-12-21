@@ -51,9 +51,11 @@ parked tasks), open or cancel the proposals, descend the parks and set the
 queue. When foreman refuses one of those writes from your terminal, give the
 operator the command to run, in your question tool, and go on.
 
-For a prune batch, the answer decides each task. For each task it cancels, run
+For a prune batch, the answer decides each task, and these writes replace the
+log above. For each task it cancels, run only
 `foreman prune-cancel <id> --reason "<reason>"`. The command cancels the task
-through its tracker, then logs the reason on it. It refuses a task that was
+through its tracker, then logs the reason on it. A log entry of yours before it
+counts as activity, and the command then refuses the task. It also refuses a task that was
 claimed or touched since the batch was read, and writes nothing for that task:
 report each refusal to the operator. When it fails for another reason, run the
 same command once more, with the same reason text: the retry finishes what the
