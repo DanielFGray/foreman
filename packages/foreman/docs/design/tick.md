@@ -47,18 +47,27 @@ dispatcher drops its work-queue entry. An entry the tracker cannot answer for
 is kept: an unreadable grant is not a finished one. That is its only policy
 write, beside dropping a drained project's registration, and keeps no count.
 
-Foreman keeps two things in process, each in a `Ref`: how a dispatch attempt
-failed, and why a task's last landing attempt was held. A hold's reason lasts
-until the next landing attempt, or until the plan stops landing the task. Both
-are events of foreman's own doing. A dispatch failure is observed by trying, and the trying is what must stop: the
-worktree that made `open` fail will still exist next tick, so a retry learns
-nothing. Two identical failures for a task stop it being offered and surface it
-as a decision with the error on the row. The tally is in-process, not durable —
-a restart forgets it and costs two attempts to relearn — because the count is a
-property of foreman's attempts, not of the task, and the task store has no
-place for it. The tasks themselves stay safe in the queue either way.
-`nextFailure` in `src/dispatcher/fleet-state.ts` is the pure counting; `recordFailure`
-writes the one log line per failure instead of one per tick.
+Foreman keeps one thing in process, in a `Ref`: why a task's last landing
+attempt was held. A hold's reason lasts until the next landing attempt, or until
+the plan stops landing the task. A dispatch failure is observed by trying, and
+the trying is what must stop: the worktree that made `open` fail will still
+exist next tick, so a retry learns nothing. Each failure is a line in the task's
+own log, so any process derives the tally from the world, and a one-shot `retry`
+(the CLI, or the dashboard's button) clears it with no serve restart. Two
+identical failures in a row stop the task being offered and surface it as a
+decision with the error on the row; retry is the row's one action, because
+nothing else ends the run. A `retry`, or a dispatch that starts, ends the run; a
+note does not, even one saying the cause remains. A different error restarts the
+identical count but not the run: three failures of any text hold the task too.
+That cap bounds the lines a run writes, because each line is a store write that
+wakes the dispatcher, and an error whose text changes each try (a temp path, a
+pid) would otherwise write a line per try without end. On GitHub and Linear a
+reading counts from the latest comments the tracker's snapshot holds, so the
+tally costs no read per task; the cap stays under that window, so a reading sees
+it reached. Enough notes after a hold push its failure lines out of the window,
+and the task is offered again until it fails back into a hold. While serve
+runs, `foreman status` prints serve's published reading instead of taking its
+own, so it carries the dispatcher's state.
 
 The wake queue holds no state: it only ends the poll wait early. Three
 things put a wake in it: `commanded` in the dispatcher's own process, a write to

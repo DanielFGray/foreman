@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import { Linear, LinearError, type LinearRate } from "./linear.ts";
+import { failureInLog, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
+import { logText } from "./tracker.ts";
 import { checkPlace, linearTracker, type IssueNode, type WorkflowState } from "./linear-tracker.ts";
 import { TrackerError } from "./errors.ts";
 
@@ -115,13 +117,23 @@ const fakeLinear = (
       const issue = find(`${String(variables["team"])}-${String(variables["number"])}`);
       return { issues: { nodes: issue === undefined ? [] : [issue] } };
     }
-    if (document.includes("comments(first: 250)"))
+    if (document.includes("comments(last: 250)"))
       return {
         issue: {
           comments: {
             nodes: [
               { body: "second", createdAt: "2026-11-02T00:00:00Z", user: { name: "Ann" } },
               { body: "first", createdAt: "2026-11-01T00:00:00Z", user: null },
+              {
+                body: `${FAILURE_LINE}x`,
+                createdAt: "2026-11-03T00:00:00Z",
+                user: { name: "Bot" },
+              },
+              {
+                body: `${FAILURE_LINE}x`,
+                createdAt: "2026-11-04T00:00:00Z",
+                user: { name: "Bot" },
+              },
             ],
           },
         },
@@ -525,13 +537,73 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.live("logs come oldest first", () =>
+  it.live("recentLogs reads an issue's latest comments from the snapshot, with no query", () =>
+    Effect.gen(function* () {
+      const comment = (body: string, day: number, user: string | null) => ({
+        body,
+        createdAt: `2026-11-0${day}T00:00:00Z`,
+        user: user === null ? null : { name: user },
+      });
+      const linear = fakeLinear({
+        issues: [
+          node(1, {
+            comments: {
+              nodes: [
+                comment(`${FAILURE_LINE}x`, 4, "Bot"),
+                comment("first", 1, null),
+                comment(`${FAILURE_LINE}x`, 3, "Bot"),
+              ],
+            },
+          }),
+        ],
+      });
+      const logs = yield* Effect.gen(function* () {
+        const tracker = yield* linear.tracker;
+        yield* tracker.refresh("foreman");
+        const before = linear.calls.length;
+        const logs = yield* tracker.recentLogs("foreman#ENG-1");
+        // An issue outside the snapshot has no recent log, and costs no query either.
+        expect(yield* tracker.recentLogs("foreman#ENG-9")).toEqual([]);
+        expect(linear.calls.length).toBe(before);
+        return logs;
+      });
+      expect(logs.map((entry) => [entry.author, entry.message])[0]).toEqual(["ghost", "first"]);
+      expect(logText(logs[0]!)).toBe("ghost: first");
+      // The author never hides a failure record from the tally.
+      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2, tries: 2 });
+    }),
+  );
+
+  it.live("a task's last activity is its newest comment, whatever the node order", () =>
+    Effect.gen(function* () {
+      const comment = (day: number) => ({
+        body: `day ${day}`,
+        createdAt: `2026-11-0${day}T00:00:00Z`,
+        user: null,
+      });
+      const linear = fakeLinear({
+        issues: [node(1, { comments: { nodes: [comment(3), comment(9), comment(5)] } })],
+      });
+      const [item] = yield* Effect.flatMap(linear.tracker, (tracker) =>
+        tracker.list({ project: "foreman" }),
+      );
+      expect(item?.lastActivityAt).toEqual(new Date("2026-11-09T00:00:00Z"));
+    }),
+  );
+
+  it.live("logs reads the whole log with a query of its own, oldest first", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1)] });
       const logs = yield* Effect.flatMap(linear.tracker, (tracker) =>
-        tracker.logs("foreman#ENG-1"),
+        tracker.refresh("foreman").pipe(Effect.andThen(tracker.logs("foreman#ENG-1"))),
       );
-      expect(logs.map((entry) => entry.message)).toEqual(["ghost: first", "Ann: second"]);
+      expect(logs).toHaveLength(4);
+      expect(logs.map((entry) => [entry.author, entry.message]).slice(0, 2)).toEqual([
+        ["ghost", "first"],
+        ["Ann", "second"],
+      ]);
+      expect(logText(logs[1]!)).toBe("Ann: second");
+      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2, tries: 2 });
     }),
   );
 });

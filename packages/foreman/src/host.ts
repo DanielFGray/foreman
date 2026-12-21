@@ -140,8 +140,8 @@ export const uiServices = uiServicesOn(HcFleet, quotaOn(Quota.Default), store, L
  * project that takes work, with the epics they fall under.
  *
  * `queueFrom` is the tick's own split, so this and a tick cannot disagree,
- * with one exception: a task whose dispatch failed twice is held out by the
- * dispatcher's in-process tally, which this read does not see.
+ * with one exception: a task whose dispatches keep failing is held out by the
+ * tally in its log, which this read does not take.
  */
 export const queueOf = (project: Option.Option<string>) =>
   Effect.gen(function* () {

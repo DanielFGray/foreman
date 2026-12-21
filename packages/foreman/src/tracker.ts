@@ -21,6 +21,13 @@ import { TrackerError } from "./errors.ts";
 export const TaskAddStatus = S.Literals(["open", "proposed"]);
 export type TaskAddStatus = typeof TaskAddStatus.Type;
 
+/** A log entry whose `message` is the text as written; `author` names who wrote it, when the tracker knows. */
+export type TrackedLog = LogEntry & { readonly author?: string };
+
+/** One log entry as a person reads it: the author, when known, then the message. */
+export const logText = (entry: TrackedLog): string =>
+  entry.author === undefined ? entry.message : `${entry.author}: ${entry.message}`;
+
 /**
  * The task tracker foreman takes its work from, in tracker terms: which tasks
  * exist and in what status, their labels, their logs, and the status moves
@@ -91,7 +98,16 @@ export interface TrackerBase {
   readonly blocked: (task: string) => Effect.Effect<boolean, TrackerError>;
   /** Unblocked, unclaimed tasks, in every project or in one. */
   readonly ready: (project: string | undefined) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
-  readonly logs: (task: string) => Effect.Effect<ReadonlyArray<LogEntry>, TrackerError>;
+  /** The task's log; a tracker whose comments carry an author returns it apart from the raw message. */
+  readonly logs: (task: string) => Effect.Effect<ReadonlyArray<TrackedLog>, TrackerError>;
+  /**
+   * The latest entries of the task's log, oldest first, read with the project
+   * and costing no call per task: what a reading may read for every task it
+   * holds. A tracker that reads its store on every call answers the whole log;
+   * a remote tracker answers the comments its snapshot holds, and nothing for
+   * a task outside it.
+   */
+  readonly recentLogs: (task: string) => Effect.Effect<ReadonlyArray<TrackedLog>, TrackerError>;
   /** Creates a task and answers its id. */
   readonly add: (task: {
     readonly project: string;
@@ -262,6 +278,7 @@ export const TasksTracker: Effect.Effect<Adapter, never, Tasks> = Effect.gen(fun
     ready: (project) => tasks.ready(project).pipe(as("ready")),
     blocked: (task) => tasks.blocked(task).pipe(as(`blocked ${task}`)),
     logs: (task) => tasks.logs(task).pipe(as(`show ${task}`)),
+    recentLogs: (task) => tasks.logs(task).pipe(as(`show ${task}`)),
     add: (task) => tasks.add(task).pipe(as(`add ${task.title}`)),
     blocks: (first, second) =>
       tasks.block(first, second).pipe(Effect.asVoid, as(`blocks ${first} ${second}`)),
@@ -413,6 +430,7 @@ export const routeByProject = (
         : everywhere(adapters.tasks.ready(undefined), (tracker, each) => tracker.ready(each)),
     blocked: byId((tracker, task) => tracker.blocked(task)),
     logs: byId((tracker, task) => tracker.logs(task)),
+    recentLogs: byId((tracker, task) => tracker.recentLogs(task)),
     add: (task) => forProject(task.project).pipe(Effect.flatMap((tracker) => tracker.add(task))),
     blocks: (first, second) =>
       Effect.gen(function* () {

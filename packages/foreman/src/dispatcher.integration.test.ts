@@ -1,3 +1,4 @@
+import { FAILURE_CAP, FAILURE_CLEARED_LINE, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
 import { refusalOf } from "./run-fence.ts";
 import { protectedHoldOf } from "./protected-hold.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
@@ -27,14 +28,21 @@ import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { factoryOf } from "./factory.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
-import { subcommands } from "./commands.ts";
+import { statusReading, subcommands, taskRetry } from "./commands.ts";
+import { holdLock, lockPath } from "./serve-lock.ts";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
 import { projectRemove } from "./project-command.ts";
 import { Dispatcher, type DecisionCause } from "./dispatcher/index.ts";
-import { performCancel, performIntervene, performRequeueFresh, rowFor } from "./actions.ts";
-import { rowsForView, type ColumnRow } from "./view.ts";
-import type { FleetState } from "./dispatcher/model.ts";
+import {
+  performCancel,
+  performIntervene,
+  performRequeueFresh,
+  performRetry,
+  rowFor,
+} from "./actions.ts";
+import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
+import { EMPTY_FLEET, type FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
@@ -253,6 +261,11 @@ class World {
   readonly sessions = new Map<string, string>();
   /** Tasks whose next spawn fails, as when a harness will not start. */
   readonly spawnFails = new Set<string>();
+  /** Tasks whose workspace open fails, and how many opens each was tried. */
+  readonly openFails = new Set<string>();
+  /** Of those, the tasks whose open fails with a different error each try, as one naming a temp path. */
+  readonly openFailsVarying = new Set<string>();
+  readonly openTries: Array<string> = [];
   /** Work-queue ids whose lookup fails, as one tracker that cannot answer for an entry. */
   readonly lookupFails = new Set<string>();
   /**
@@ -431,10 +444,22 @@ class World {
       directory: string;
       onto: string | undefined;
     }) =>
-      this.write("fleet.open", () => {
-        this.ontos.push(options.onto);
-        if (options.directory === options.repository) this.checkedOut = options.branch;
-        return this.workerIn(options.task, options.repository, options.directory);
+      Effect.suspend(() => {
+        this.openTries.push(options.task);
+        return this.openFails.has(options.task)
+          ? Effect.fail(
+              new FleetError({
+                operation: "open",
+                detail: this.openFailsVarying.has(options.task)
+                  ? `worktree-setup failed in /tmp/wt-${this.openTries.length}`
+                  : "worktree-setup failed",
+              }),
+            )
+          : this.write("fleet.open", () => {
+              this.ontos.push(options.onto);
+              if (options.directory === options.repository) this.checkedOut = options.branch;
+              return this.workerIn(options.task, options.repository, options.directory);
+            });
       }),
     attach: (options: { task: string; repository: string }) =>
       this.write("fleet.attach", () =>
@@ -553,6 +578,7 @@ class World {
           .filter(([task]) => task === id)
           .map(([, message]) => ({ message, createdAt: now })),
       ),
+    recentLogs: (id) => this.tracker.logs(id),
     add: (filed) =>
       Effect.suspend(() => {
         if (this.addRefuses === 0) {
@@ -1654,40 +1680,98 @@ describe("Dispatcher tick", () => {
     }),
   );
 
-  it.live("a failed review dispatch explains how to clear the running dispatcher's tally", () =>
+  it.live(
+    "a twice-failed open is a decision row with the error, and taskRetry from a fresh dispatcher clears it",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-failed", "open", [], "test");
+        const world = new World(task);
+        world.openFails.add(task.id);
+        // Serve's dispatcher fails the open twice and must not try a third time.
+        const held = yield* Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          yield* dispatcher.tick;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }).pipe(Effect.provide(layerFor(world)));
+        expect(world.openTries.filter((id) => id === task.id)).toHaveLength(2);
+        world.openFails.clear();
+        // `foreman retry` and the dashboard's button run this verb in a fresh dispatcher.
+        yield* taskRetry({ id: task.id }).pipe(Effect.provide(layerFor(world)));
+        const after = yield* Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }).pipe(Effect.provide(layerFor(world)));
+        const decision = rowsForView("attention", held).find((row) => row.key === task.id);
+        expect(decision?.detail).toContain("worktree-setup failed");
+        expect(decision?.detail).toContain("retry the task");
+        // Retry is the one answer: release and intervene leave the run of failures standing.
+        expect(actionsFor("decisions", decision)).toEqual(["retry"]);
+
+        // `foreman status` builds a dispatcher of its own, whose tally is empty:
+        // while serve runs it must print serve's published reading instead.
+        const root = mkdtempSync(join(tmpdir(), "foreman-status-"));
+        const statePath = join(root, "state.json");
+        writeFileSync(
+          statePath,
+          JSON.stringify(publishedOf(held, Option.some({ state: "running" }))),
+        );
+        const ownReading = publishedOf(EMPTY_FLEET, Option.none());
+        const shown = yield* Effect.scoped(
+          holdLock(lockPath(statePath)).pipe(
+            Effect.andThen(statusReading(statePath, Effect.succeed(ownReading))),
+          ),
+        ).pipe(Effect.provide(BunServices.layer));
+        // Without that lock held, serve is not running: the process's own reading stands.
+        const alone = yield* statusReading(statePath, Effect.succeed(ownReading)).pipe(
+          Effect.provide(BunServices.layer),
+        );
+        rmSync(root, { recursive: true, force: true });
+        const row = shown.rows.find(
+          (candidate) =>
+            candidate.key === task.id && candidate.detail?.includes("worktree-setup failed"),
+        );
+        expect(row?.detail).toContain("worktree-setup failed");
+        expect(row?.actions).toEqual(["retry"]);
+        expect(shown.dispatcher).toEqual({ state: "running" });
+        expect(alone).toEqual(ownReading);
+
+        // Retry ends the tally in the task's log, so the task is offered again
+        // and no later dispatcher holds it.
+        expect(world.logs.map(([, text]) => text)).toContain(FAILURE_CLEARED_LINE);
+        expect(world.openTries.filter((id) => id === task.id).length).toBeGreaterThan(2);
+        expect(rowsForView("attention", after).find((row) => row.key === task.id)).toBeUndefined();
+        // The task never had an author, so the retry charged no rung and closed
+        // no run as vanished.
+        const retried = world.tasks.get(task.id)!;
+        expect(retried.charges).toEqual([]);
+        expect(
+          retried.runs.filter((run) => Option.getOrUndefined(run.ending) === "vanished"),
+        ).toEqual([]);
+      }),
+  );
+
+  it.live("an open that fails with different text each try is held at the cap", () =>
     Effect.gen(function* () {
-      const task = item("ts-failed", "in_progress", [], "test", [authorDone("cheap")]);
+      const task = item("ts-varying", "open", [], "test");
       const world = new World(task);
-      const branch = `foreman/${task.id}`;
-      world.branches.set(branch, {
-        branch,
-        tip: "c1",
-        empty: false,
-        merged: false,
-        stale: undefined,
-      });
-      world.spawnFails.add(task.id);
+      world.openFails.add(task.id);
+      world.openFailsVarying.add(task.id);
       const held = yield* Effect.gen(function* () {
         const dispatcher = yield* Dispatcher;
-        yield* dispatcher.tick;
-        yield* dispatcher.tick;
-        yield* dispatcher.tick;
+        for (let tick = 0; tick < FAILURE_CAP + 3; tick++) yield* dispatcher.tick;
         return yield* SubscriptionRef.get(dispatcher.state);
       }).pipe(Effect.provide(layerFor(world)));
-      const fresh = yield* Effect.gen(function* () {
-        const dispatcher = yield* Dispatcher;
-        yield* dispatcher.read;
-        expect(yield* dispatcher.prompt("review", task.id)).toBe("review from base");
-        return yield* SubscriptionRef.get(dispatcher.state);
-      }).pipe(Effect.provide(layerFor(world)));
-      expect(rowFor(fresh, task.id, "retry")).toBeUndefined();
+      const tries = world.openTries.filter((id) => id === task.id);
+      expect(tries).toHaveLength(FAILURE_CAP);
+      expect(
+        world.logs.filter(([id, text]) => id === task.id && text.startsWith(FAILURE_LINE)),
+      ).toHaveLength(FAILURE_CAP);
       const decision = rowsForView("attention", held).find((row) => row.key === task.id);
-      expect(decision?.detail).toContain("harness would not start");
-      expect(decision?.detail).toContain("systemctl --user restart foreman.service");
-      expect(rowFor(held, task.id, "retry")).toBeUndefined();
-      world.spawnFails.clear();
-      yield* tick(world);
-      expect(world.spawned).toEqual([[task.id, "review"]]);
+      expect(decision?.detail).toContain(`/tmp/wt-${world.openTries.length}`);
+      expect(actionsFor("decisions", decision)).toEqual(["retry"]);
     }),
   );
 
@@ -3607,6 +3691,60 @@ describe("naming an exit", () => {
           expect(world.spawned).toEqual([]);
         }),
     );
+
+    describe("an operator's intervention takes back the park, so the run it starts is acted on", () => {
+      const parkedAtAuthor = Effect.gen(function* () {
+        const task = item("ts-env", "in_progress", [], "test", [authorRun("cheap")]);
+        const world = new World(task);
+        world.workers.set(task.id, worker(task.id, "author", "settled"));
+        yield* named(world, task.id, "blocked-environment", "the push was refused", "author");
+        yield* tick(world);
+        world.workers.delete(task.id);
+        expect(world.tasks.get(task.id)?.parked).toBe(
+          "blocked (environment) at author: the push was refused",
+        );
+        return { id: task.id, world };
+      });
+      const intervening = (
+        world: World,
+        act: (dispatcher: Dispatcher["Service"]) => Effect.Effect<unknown, unknown>,
+      ) =>
+        Dispatcher.use((dispatcher) => dispatcher.tick.pipe(Effect.andThen(act(dispatcher)))).pipe(
+          Effect.provide(layerFor(world)),
+        );
+
+      it.live("continue at a rung", () =>
+        Effect.gen(function* () {
+          const { id, world } = yield* parkedAtAuthor;
+          yield* intervening(world, (dispatcher) =>
+            dispatcher.continueAt({ task: world.tasks.get(id)!, worker: undefined }, "cheap"),
+          );
+          expect(world.spawned.at(-1)).toEqual([id, "author"]);
+          expect(world.tasks.get(id)).toMatchObject({ status: "in_progress", parked: undefined });
+        }),
+      );
+
+      it.live("review the committed attempt", () =>
+        Effect.gen(function* () {
+          const { id, world } = yield* parkedAtAuthor;
+          world.branches.set(`foreman/${id}`, {
+            branch: `foreman/${id}`,
+            merged: false,
+            empty: false,
+            stale: undefined,
+            tip: "c1",
+          });
+          yield* intervening(world, (dispatcher) =>
+            dispatcher.reviewIntervention(
+              { task: world.tasks.get(id)!, worker: undefined },
+              undefined,
+            ),
+          );
+          expect(world.spawned.at(-1)).toEqual([id, "review"]);
+          expect(world.tasks.get(id)?.parked).toBeUndefined();
+        }),
+      );
+    });
 
     it.live(
       "a reviewer's blocked-decision named beside an open round parks after the round hands off, and clears with its question",

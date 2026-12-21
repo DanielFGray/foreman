@@ -6,6 +6,8 @@ import { fakeGh } from "./github-fixture.ts";
 import { checkoutRepos, githubTracker, splitBody, type IssueNode } from "./github-tracker.ts";
 
 import { TrackerError } from "./errors.ts";
+import { failureInLog, FAILURE_CLEARED_LINE, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
+import { logText } from "./tracker.ts";
 
 const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
   number,
@@ -116,6 +118,61 @@ const paginatedScheduleGithub = () => {
 
 const graphqlCalls = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((args) => args[1] === "graphql").length;
+
+describe("githubTracker logs", () => {
+  const comment = (login: string | null, body: string) => ({
+    author: login === null ? null : { login },
+    body,
+    createdAt: "2026-11-01T00:00:00Z",
+  });
+  const comments = [
+    comment("bot", `${FAILURE_LINE}open failed`),
+    comment("bot", `${FAILURE_LINE}open failed`),
+    comment("ann", "the cause is still there"),
+  ];
+
+  it.live("recentLogs reads an issue's latest comments from the snapshot, with no call", () =>
+    Effect.gen(function* () {
+      const gh = fakeGh((args) =>
+        args[1] === "graphql" ? snapshot([node(1, { comments: { nodes: comments } })]) : ok(""),
+      );
+      const logs = yield* Effect.gen(function* () {
+        const t = yield* githubTracker(() => Effect.succeed("o/r"));
+        yield* t.refresh("beta");
+        const before = gh.calls.length;
+        const logs = yield* t.recentLogs("beta#1");
+        // An issue outside the snapshot has no recent log, and costs no call either.
+        expect(yield* t.recentLogs("beta#7")).toEqual([]);
+        expect(gh.calls.length).toBe(before);
+        return logs;
+      }).pipe(Effect.provide(gh.layer));
+      expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2, tries: 2 });
+      expect(logText(logs[2]!)).toBe("ann: the cause is still there");
+      expect(failureInLog([...logs, { message: FAILURE_CLEARED_LINE }])).toBeUndefined();
+    }),
+  );
+
+  it.live("logs reads the whole log, past the comments the snapshot holds", () =>
+    Effect.gen(function* () {
+      const all = Array.from({ length: 12 }, (_, at) => comment("ann", `note ${at}`));
+      const gh = fakeGh((args) =>
+        args[0] === "issue" && args[1] === "view"
+          ? ok(JSON.stringify({ comments: all }))
+          : args[1] === "graphql"
+            ? snapshot([node(1, { comments: { nodes: all.slice(-10) } })])
+            : ok(""),
+      );
+      const logs = yield* Effect.gen(function* () {
+        const t = yield* githubTracker(() => Effect.succeed("o/r"));
+        yield* t.refresh("beta");
+        return yield* t.logs("beta#1");
+      }).pipe(Effect.provide(gh.layer));
+      expect(gh.calls.filter((args) => args[1] === "view")).toHaveLength(1);
+      expect(logs.map((entry) => entry.message)).toEqual(all.map((entry) => entry.body));
+      expect(logText(logs[0]!)).toBe("ann: note 0");
+    }),
+  );
+});
 
 describe("githubTracker blocks", () => {
   const answerIds = (args: ReadonlyArray<string>) => {

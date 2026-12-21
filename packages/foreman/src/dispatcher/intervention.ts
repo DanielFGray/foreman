@@ -4,7 +4,7 @@ import { type Rung } from "../ladder.ts";
 import { Prompts } from "../prompt.ts";
 import { type DiagnosticIntent, type Item, Records, failuresOf } from "../records.ts";
 import { Tracker } from "../tracker.ts";
-import { reviewedBy, submissionOf } from "../lap.ts";
+import { reviewedBy } from "../lap.ts";
 import { Refused } from "../errors.ts";
 import { instrumentRun, makeAgents, spawnAs } from "./agents.ts";
 import { makeDispatch } from "./dispatch.ts";
@@ -31,6 +31,14 @@ export const makeIntervention = Effect.gen(function* () {
   const { projectFor, workspaceFor, holdsIntervenableWork } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
   const { handAuthor, handReview } = yield* makeDispatch;
+
+  /**
+   * An intervention is the operator's answer to a park. A task that stays
+   * parked reads as the operator's, so the exit of the run the intervention
+   * started is never acted on and its agent keeps its fleet slot.
+   */
+  const takeBackPark = (task: Item) =>
+    task.parked === undefined ? Effect.void : records.unpark(task.id).pipe(Effect.asVoid);
 
   /** An intervention replaces this task's panes before it starts its next agent. */
   const requireSlot = (target: InterventionTarget) =>
@@ -73,6 +81,7 @@ export const makeIntervention = Effect.gen(function* () {
           `foreman: diagnostic ${intent} assigned to ${rung.name} (${agent.model ?? rung.model ?? rung.harness})`,
         );
         yield* Effect.logInfo(`${intent} intervention on ${task.id} with ${rung.name}`);
+        yield* takeBackPark(task);
       }).pipe(
         Effect.onError(() =>
           records
@@ -91,6 +100,7 @@ export const makeIntervention = Effect.gen(function* () {
       if (reviewedBy(task) !== undefined) yield* records.endReview(task.id, "released");
       if (task.status !== "in_progress") yield* tracker.claim(task.id);
       yield* handReview(yield* records.show(task.id));
+      yield* takeBackPark(task);
     });
 
   /**
@@ -129,13 +139,7 @@ export const makeIntervention = Effect.gen(function* () {
       yield* records.release(task.id);
       yield* raiseFloor(task, rung);
       const started = yield* handAuthor(yield* records.show(task.id), rung);
-      if (
-        started._tag === "Started" &&
-        submissionOf(task) !== undefined &&
-        task.parked !== undefined
-      ) {
-        yield* records.unpark(task.id);
-      }
+      if (started._tag === "Started") yield* takeBackPark(task);
     });
 
   return { dispatchDiagnostic, dispatchFormalReview, raiseFloor, dispatchContinuation };

@@ -10,7 +10,7 @@ import {
   runsCommitsCommand,
   runsOfCommand,
 } from "./runs-commits.ts";
-import { Tracker } from "./tracker.ts";
+import { Tracker, logText } from "./tracker.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
@@ -304,7 +304,7 @@ export const showCommand = Command.make("show", { id, json }, (args) =>
       for (const line of notes) yield* Console.log(line);
     }
     for (const log of task.logs)
-      yield* Console.log(`\n${log.createdAt.toISOString()}  ${log.message}`);
+      yield* Console.log(`\n${log.createdAt.toISOString()}  ${logText(log)}`);
   }),
 ).pipe(Command.withDescription("Print one task with its definition of done, its step and its log"));
 

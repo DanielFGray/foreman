@@ -7,23 +7,24 @@ import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
 import { Logins } from "../logins.ts";
 import { Settings } from "../config.ts";
-import { Records } from "../records.ts";
+import { Records, type Item } from "../records.ts";
 import { authoredBy } from "../lap.ts";
 import { Paths } from "../paths.ts";
 import { Fleet } from "../fleet.ts";
-import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
+import {
+  type DispatchFailure,
+  failedTasks,
+  failureDecisions,
+  isUnread,
+  landedColumn,
+  waiting,
+} from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { modeOf } from "../policy.ts";
 import { Refused, RegistryError } from "../errors.ts";
-import {
-  type Active,
-  type Held,
-  type Interpretation,
-  type Provider,
-  type Unreviewed,
-} from "./model.ts";
-import { DispatcherState, dispatchFailureDetail } from "./state.ts";
+import { type Held, type Interpretation, type Provider, type Unreviewed } from "./model.ts";
+import { DispatcherState, makeFailures } from "./state.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
@@ -55,12 +56,20 @@ export const makeReading = Effect.gen(function* () {
   const state = dispatcherState.fleet;
   const repoAt = dispatcherState.repoAt;
   const everProbed = dispatcherState.everProbed;
-  const dispatchFailures = dispatcherState.dispatchFailures;
   const landingHolds = dispatcherState.landingHolds;
   const targetRed = dispatcherState.targetRed;
   const forgeStalled = dispatcherState.forgeStalled;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
+  const { readFailures } = yield* makeFailures;
+
+  /** The tasks that can fail a dispatch, and their tally from the task logs. */
+  const failuresOf = (observation: Observation) =>
+    readFailures(
+      [...observation.queue, ...observation.claimed, ...observation.reviewing].map(
+        (task) => task.id,
+      ),
+    );
   const { eachProject, holdingUncommittedWork } = yield* makeWorkspaces;
 
   /**
@@ -109,7 +118,9 @@ export const makeReading = Effect.gen(function* () {
       const previous = yield* SubscriptionRef.get(state);
       const providers = wanted ? yield* Fiber.join(probing) : previous.providers;
 
-      const interpreted = yield* interpret(observation, providers);
+      // Read once: the tick's fill decides from this same tally.
+      const failures = yield* failuresOf(observation);
+      const interpreted = yield* interpret(observation, providers, failures);
       const held =
         reading._tag === "Usable" ? interpreted : withLadderHold(interpreted, reading.reason);
       const idle = yield* idleAfterGrace(
@@ -121,7 +132,7 @@ export const makeReading = Effect.gen(function* () {
       // The file may have changed after this reading took its copy, and then
       // this set overwrote the watcher's newer copy, so publish the file again.
       yield* publishPolicy;
-      return { current, providers };
+      return { current, providers, failures };
     });
 
   /**
@@ -270,14 +281,19 @@ export const makeReading = Effect.gen(function* () {
     });
 
   /** What fill decides from: one reading, narrowed to what a dispatch turns on. */
-  const readDispatch = (providers: ReadonlyArray<Provider>, seats: Seats) =>
+  const readDispatch = (
+    providers: ReadonlyArray<Provider>,
+    seats: Seats,
+    failures: ReadonlyMap<string, DispatchFailure>,
+  ) =>
     Effect.gen(function* () {
-      const failed = failedTasks(yield* Ref.get(dispatchFailures));
+      const observation = yield* observe(seats);
+      const failed = failedTasks(failures);
       // Read once per tick, for fill alone: which rung of a level is next
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
       return {
-        ...dispatchFrom(yield* observe(seats), providers, failed, yield* Ref.get(landingHolds)),
+        ...dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds)),
         lastStarts,
       };
     });
@@ -290,9 +306,13 @@ export const makeReading = Effect.gen(function* () {
    * worktree, and are why the tick's second reading calls `dispatchFrom`
    * directly instead of coming back through here.
    */
-  const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
+  const interpret = (
+    observation: Observation,
+    providers: ReadonlyArray<Provider>,
+    failures: ReadonlyMap<string, DispatchFailure>,
+  ) =>
     Effect.gen(function* () {
-      const failed = failedTasks(yield* Ref.get(dispatchFailures));
+      const failed = failedTasks(failures);
       const current = dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds));
       const { claimed, reviewing, queue, branches, projects } = observation;
       const { committed } = current;
@@ -375,18 +395,19 @@ export const makeReading = Effect.gen(function* () {
       // not a queue entry to keep offering. The failure rides the row so the
       // operator sees what to clear before retrying. The tally lives across
       // ticks, so the decision outlasts the tick that recorded the failure.
-      const failedDecisions = yield* Effect.forEach(failed, ([task, failure]) =>
+      const failedItems = yield* Effect.forEach(failed, ([task]) =>
         records.show(task).pipe(
-          Effect.map((item): Active => ({
-            task: item,
-            worker: undefined,
-            kind: undefined,
-            cause: { _tag: "DispatchFailed", detail: dispatchFailureDetail(failure.detail) },
-          })),
+          Effect.map((item) => [task, item] as const),
           // The task may have been closed or deleted since it failed.
           Effect.orElseSucceed(() => undefined),
         ),
-      ).pipe(Effect.map((rows) => rows.filter((row): row is Active => row !== undefined)));
+      ).pipe(
+        Effect.map(
+          (rows) =>
+            new Map(rows.filter((row): row is readonly [string, Item] => row !== undefined)),
+        ),
+      );
+      const failedDecisions = failureDecisions(failed, failedItems);
 
       // The GitHub repo of each project whose checkout is on GitHub, whatever
       // its tracker: the same read the pull-request landing makes, cached per

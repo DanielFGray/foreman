@@ -81,11 +81,14 @@ contract when it takes more than the key.
 
 A one-shot command runs `Dispatcher.read` — a tick's observation, acting on
 nothing — then finds the row its id keys. It does not talk to the dispatcher:
-the world and the operator's two files are the only channels, so what it changes the dispatcher reads on its next tick. A task-store write
-starts that tick within the debounce; a change to git alone waits for the safety
-poll. **Settle, land and tick have no command.**
+the world and the operator's two files are the only channels, so what it changes
+the dispatcher reads on its next tick. `foreman status` is the exception while
+serve runs: it prints serve's published reading, so it carries the dispatcher's
+state. A task-store write starts that tick within the debounce; a change to git
+alone waits for the safety poll. **Settle, land and tick have no command.**
 Landings and checks are serialised by the dispatcher's one fiber over one
-proving ground per project, checks after the landings; a second process landing races it.
+proving ground per project, checks after the landings; a second process landing
+races it.
 
 Agents read, log and file tasks with `foreman show <id>`, `foreman log <id> -`,
 `foreman list -p <project>` and `foreman add`, which route through
@@ -175,6 +178,9 @@ operator names. Diagnose and Review are offered only where git or a surviving
 worktree proves an attempt left work. Committed Review uses the review agent and its exits
 pipeline; uncommitted Review and Diagnose run a chosen diagnostic agent, which
 may fix trivia and logs findings before foreman resumes the original rung.
+An intervention on a parked task takes back the park once its agent starts:
+it is the operator's answer, and a task still parked reads as the operator's,
+so the run's exit would never be acted on and its agent would keep a slot.
 An intervention that adds an agent needs a free fleet slot. Replacing a task's
 live agent needs no free slot, even above capacity: the intervention stops the
 task's live panes before starting their replacement.

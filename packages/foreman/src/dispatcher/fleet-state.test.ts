@@ -1,10 +1,18 @@
 import { describe, expect, test } from "@effect/vitest";
 import { DateTime } from "effect";
+import type { DispatchFailure } from "./fleet-state.ts";
 import { isBusy } from "./placement.ts";
 import {
   decisionsOf,
+  dispatchFailureDetail,
+  FAILURE_CAP,
+  FAILURE_CLEARED_LINE,
+  FAILURE_LINE,
   failedTasks,
+  failureDecisions,
+  failureInLog,
   isFleetWork,
+  isHeld,
   isUnread,
   landedColumn,
   nextFailure,
@@ -16,8 +24,9 @@ import {
   waiting,
 } from "./fleet-state.ts";
 import { authorRun, authoredOn, withRuns } from "../task-fixture.ts";
-import type { Item } from "../records.ts";
-import type { Worker, WorkerState } from "../fleet.ts";
+import { agentLog, type Item } from "../records.ts";
+import type { AgentIdentity, Worker, WorkerState } from "../fleet.ts";
+import type { Seat } from "../ladder.ts";
 import {
   active,
   approvedTask,
@@ -125,38 +134,140 @@ describe("decisions", () => {
 });
 
 describe("dispatch failures", () => {
-  test("counts the first failure as news and the second identical one as a decision", () => {
-    const first = nextFailure(new Map(), "ts-1", "open: already exists");
-    expect(first.report).toBe("first");
-    expect(first.failures.get("ts-1")).toEqual({ detail: "open: already exists", count: 1 });
+  /** The tally map a reading holds for tasks that each failed with the given details in turn. */
+  const tallies = (failures: Record<string, ReadonlyArray<string>>) =>
+    new Map(
+      Object.entries(failures).flatMap(([id, details]) => {
+        const tally = details.reduce<DispatchFailure | undefined>(
+          (prior, detail) => nextFailure(prior, detail).failure,
+          undefined,
+        );
+        return tally === undefined ? [] : [[id, tally] as const];
+      }),
+    );
 
-    const second = nextFailure(first.failures, "ts-1", "open: already exists");
-    expect(second.report).toBe("repeat");
-    expect(second.failures.get("ts-1")).toEqual({ detail: "open: already exists", count: 2 });
+  test("counts the first failure as news and the second identical one as a decision", () => {
+    const first = nextFailure(undefined, "open: already exists");
+    expect(first.report).toBe("first");
+    expect(first.failure).toEqual({ detail: "open: already exists", count: 1, tries: 1 });
+
+    const second = nextFailure(first.failure, "open: already exists");
+    expect(second.report).toBe("held");
+    expect(second.failure).toEqual({ detail: "open: already exists", count: 2, tries: 2 });
 
     // Past the decision nothing changes to report.
-    const third = nextFailure(second.failures, "ts-1", "open: already exists");
+    const third = nextFailure(second.failure, "open: already exists");
     expect(third.report).toBe("quiet");
-    expect(third.failures.get("ts-1")?.count).toBe(3);
+    expect(third.failure.count).toBe(3);
   });
 
-  test("resets the tally when the error changes", () => {
-    const first = nextFailure(new Map(), "ts-1", "open: already exists");
-    const changed = nextFailure(first.failures, "ts-1", "spawn: already runs an author");
+  test("a changed error restarts the identical count but not the run's tries", () => {
+    const first = nextFailure(undefined, "open: already exists");
+    const changed = nextFailure(first.failure, "spawn: already runs an author");
 
     expect(changed.report).toBe("first");
-    expect(changed.failures.get("ts-1")).toEqual({
+    expect(changed.failure).toEqual({
       detail: "spawn: already runs an author",
       count: 1,
+      tries: 2,
     });
   });
 
-  test("failedTasks names only tasks that failed twice with the same error", () => {
-    const once = nextFailure(new Map(), "ts-1", "open");
-    const twice = nextFailure(once.failures, "ts-1", "open");
-    const otherOnce = nextFailure(twice.failures, "ts-2", "spawn");
+  test("failures whose text differs every try are held at the cap", () => {
+    const run = Array.from({ length: FAILURE_CAP }, (_, at) => `open: /tmp/wt-${at} exists`).reduce<
+      ReadonlyArray<ReturnType<typeof nextFailure>>
+    >((reports, detail) => [...reports, nextFailure(reports.at(-1)?.failure, detail)], []);
 
-    expect(failedTasks(otherOnce.failures).map(([task]) => task)).toEqual(["ts-1"]);
+    expect(run.map(({ report }) => report)).toEqual([
+      ...Array.from({ length: FAILURE_CAP - 1 }, () => "first"),
+      "held",
+    ]);
+    expect(run.slice(0, -1).some(({ failure }) => isHeld(failure))).toBe(false);
+    expect(run.at(-1)?.failure).toMatchObject({
+      detail: `open: /tmp/wt-${FAILURE_CAP - 1} exists`,
+    });
+    expect(isHeld(run.at(-1)!.failure)).toBe(true);
+  });
+
+  test("failedTasks names only the tasks whose run of failures holds them", () => {
+    const failures = tallies({
+      "ts-1": ["open", "open"],
+      "ts-2": ["spawn"],
+      "ts-3": ["a", "b", "c"],
+      "ts-4": ["a", "b"],
+    });
+
+    expect(failedTasks(failures).map(([task]) => task)).toEqual(["ts-1", "ts-3"]);
+  });
+
+  test("two failed opens of one task give it a decision row that carries the error", () => {
+    const rows = failureDecisions(
+      failedTasks(tallies({ "ts-1": ["open: already exists", "open: already exists"] })),
+      new Map([["ts-1", task("ts-1", [], "open")]]),
+    );
+
+    expect(rows.map((row) => row.task.id)).toEqual(["ts-1"]);
+    expect(rows[0]?.cause).toEqual({
+      _tag: "DispatchFailed",
+      detail: dispatchFailureDetail("open: already exists"),
+    });
+  });
+
+  test("a failed task the store no longer answers for has no decision row", () => {
+    expect(failureDecisions(failedTasks(tallies({ "ts-1": ["open", "open"] })), new Map())).toEqual(
+      [],
+    );
+  });
+});
+
+describe("the failure tally in a task log", () => {
+  const failed = (detail: string) => ({ message: FAILURE_LINE + detail });
+
+  test("counts the identical failures at the end of the log", () => {
+    expect(failureInLog([{ message: "filed" }, failed("open"), failed("open")])).toEqual({
+      detail: "open",
+      count: 2,
+      tries: 2,
+    });
+  });
+
+  test("a retry or a started dispatch ends the run; a different error restarts it", () => {
+    expect(failureInLog([failed("open"), failed("open"), { message: FAILURE_CLEARED_LINE }])).toBe(
+      undefined,
+    );
+    expect(
+      failureInLog([
+        failed("open"),
+        failed("open"),
+        {
+          message: agentLog(
+            "author",
+            { name: "cheap", harness: "h" } as Seat,
+            { model: "haiku" } as AgentIdentity,
+          ),
+        },
+        failed("open"),
+      ]),
+    ).toEqual({ detail: "open", count: 1, tries: 1 });
+    expect(failureInLog([failed("open"), failed("spawn")])).toEqual({
+      detail: "spawn",
+      count: 1,
+      tries: 2,
+    });
+  });
+
+  test("ordinary notes neither end nor extend the run", () => {
+    const note = { message: "the cause is still there" };
+    expect(failureInLog([failed("open"), note, failed("open")])).toEqual({
+      detail: "open",
+      count: 2,
+      tries: 2,
+    });
+    expect(failureInLog([failed("open"), failed("open"), note])).toEqual({
+      detail: "open",
+      count: 2,
+      tries: 2,
+    });
   });
 });
 
