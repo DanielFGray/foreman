@@ -5,8 +5,9 @@ never answer a question that no earlier operator decision covers.
 
 ## Start
 
-Read before you ask: the backlog (`foreman list`, `foreman list -l question`,
-`foreman show <id>`, `foreman --skill`) and the fleet's state. Then put the
+Read before you ask: the backlog (`tasks status`, `tasks list -l question`,
+`tasks list --status proposed`, `foreman show <id>`, `foreman --skill`) and the
+fleet's state. Then put the
 first round in the AskUserQuestion tool and wait for the answer. Do not put a
 question in prose.
 

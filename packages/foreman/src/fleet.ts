@@ -244,7 +244,7 @@ export const CHECKUP_LABEL = "fm.checkup";
 
 export interface IntakeResult {
   readonly address: string;
-  /** False when the words went into an agent that was already live. */
+  /** False when the agent was already there: intake words went into it, or the day had its checkup. */
   readonly started: boolean;
 }
 

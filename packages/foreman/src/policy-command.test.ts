@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { policyCommand } from "./policy-command.ts";
+import { FleetError } from "./errors.ts";
 import type { CheckupOptions } from "./fleet.ts";
 import { callerFleet } from "./fleet-fixture.ts";
 import { Prompts } from "./prompt.ts";
@@ -20,6 +21,7 @@ afterAll(() => rmSync(folder, { recursive: true, force: true }));
 beforeEach(() => {
   rmSync(path, { force: true });
   checkups.length = 0;
+  refuseCheckup = false;
 });
 
 const run = (...args: ReadonlyArray<string>) =>
@@ -28,6 +30,9 @@ const run = (...args: ReadonlyArray<string>) =>
 /** The checkups the fleet was asked to start. */
 const checkups: Array<CheckupOptions> = [];
 
+/** Set to make the next checkup fail as a fleet would. */
+let refuseCheckup = false;
+
 const commandLayer = Prompts.Default.pipe(
   Layer.provideMerge(Records.layer),
   Layer.provideMerge(ScratchStore.connected),
@@ -35,9 +40,12 @@ const commandLayer = Prompts.Default.pipe(
   Layer.provideMerge(
     callerFleet(false, {
       checkup: (options) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
+          if (refuseCheckup) {
+            return Effect.fail(new FleetError({ operation: "checkup", detail: "no hc" }));
+          }
           checkups.push(options);
-          return { address: "t9", started: true };
+          return Effect.succeed({ address: "t9", started: true });
         }),
     }),
   ),
@@ -84,6 +92,16 @@ layer(commandLayer, { excludeTestServices: true })("foreman policy --project", (
         expect.stringContaining("30 minutes"),
         expect.stringContaining("30 minutes"),
       ]);
+    }),
+  );
+
+  it.effect("a checkup that cannot start fails the resume and leaves the fleet running", () =>
+    Effect.gen(function* () {
+      yield* run("drain");
+      refuseCheckup = true;
+      const failed = yield* Effect.flip(run("resume"));
+      expect(failed).toMatchObject({ detail: expect.stringContaining("no hc") });
+      expect(written().mode).toBe("running");
     }),
   );
 

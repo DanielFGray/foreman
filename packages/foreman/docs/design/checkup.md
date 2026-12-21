@@ -8,14 +8,15 @@ answer.
 
 ## When it starts
 
-`foreman policy resume`, without `--project`, on a drained or paused fleet
-writes the mode and then starts the checkup. A morning timer that runs that
-command therefore needs no second unit. A resume of a running fleet and the UI
-server's resume start none: the first changes nothing, and the second is an
-operator already at the screen.
+A resume of a drained or paused fleet, without `--project`, writes the mode and
+then starts the checkup, whoever resumes: `foreman policy resume` from a timer
+or a shell, the Foreman pane, or the UI server. A morning timer that runs that
+command therefore needs no second unit. A resume of a running fleet changes
+nothing and starts none.
 
-The write comes first. A checkup that cannot start fails the command, so the
-timer's unit shows the failure, and the fleet is running all the same.
+The write comes first. A checkup that cannot start fails the resume with the
+reason, so a timer's unit shows the failure, and the fleet is running all the
+same. Nothing tries again that day: the fleet is no longer held.
 
 ## One a day
 

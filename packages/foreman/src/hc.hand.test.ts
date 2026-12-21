@@ -401,4 +401,17 @@ describe("the morning checkup", () => {
       expect(roster).toEqual([]);
     }),
   );
+
+  it.live("opens in the space of a terminal already in the checkout", () =>
+    Effect.gen(function* () {
+      const open = { ...liveHand, cwd: "/work/foreman", labels: { "herdr.space": "s1" } };
+      const labels = yield* withFakeHc([open], (fleet, calls) =>
+        Effect.gen(function* () {
+          yield* fleet.checkup(options);
+          return calls.requests.find((r) => r.method === "terminal.run")!.params.labels;
+        }),
+      );
+      expect(labels).toMatchObject({ "herdr.space": "s1", "herdr.tab": "fm-checkup" });
+    }),
+  );
 });

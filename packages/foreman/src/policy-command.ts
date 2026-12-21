@@ -18,7 +18,7 @@ import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
 import { startCheckup } from "./checkup.ts";
 import { Linear } from "./linear.ts";
 import { checkPlace } from "./linear-tracker.ts";
-import { TrackerError } from "./errors.ts";
+import { PolicyError, TrackerError } from "./errors.ts";
 
 /**
  * `foreman policy`: read and change the fleet's slots, fallback and project
@@ -39,14 +39,34 @@ export const policyPause = (input: { readonly project: Option.Option<string> }) 
     }),
   );
 
-/** Undo pause or drain; with `project`, resume that project only. */
+/**
+ * Undo pause or drain; with `project`, resume that project only.
+ *
+ * A fleet-wide resume of a held fleet also starts the day's checkup, after the
+ * write: a checkup that cannot start fails the call and leaves the fleet
+ * running.
+ */
 export const policyResume = (input: { readonly project: Option.Option<string> }) =>
-  updatePolicy(policyPath(), (policy) =>
-    Option.match(input.project, {
-      onNone: () => setMode(policy, "running"),
-      onSome: (project) => pauseProject(policy, project, false),
-    }),
-  );
+  Effect.gen(function* () {
+    const before = yield* readPolicy(policyPath());
+    const policy = yield* updatePolicy(policyPath(), (policy) =>
+      Option.match(input.project, {
+        onNone: () => setMode(policy, "running"),
+        onSome: (project) => pauseProject(policy, project, false),
+      }),
+    );
+    if (Option.isNone(input.project) && modeOf(before.policy) !== "running") {
+      yield* startCheckup.pipe(
+        Effect.mapError(
+          (error) =>
+            new PolicyError({
+              detail: `the fleet is running, but the checkup did not start: ${error.detail}`,
+            }),
+        ),
+      );
+    }
+    return policy;
+  });
 
 /** Finish the work under way and start nothing new from the queue or fallback. */
 export const policyDrain = () =>
@@ -86,17 +106,8 @@ const pause = Command.make("pause", { project: projectFlag }, ({ project }) =>
   Command.withDescription("Stop the fleet until resumed; with --project, stop that project only"),
 );
 
-/**
- * A fleet-wide resume of a held fleet starts the day's checkup, after the
- * write: a checkup that cannot start fails the command and leaves the fleet
- * running.
- */
 const resume = Command.make("resume", { project: projectFlag }, ({ project }) =>
-  Effect.gen(function* () {
-    const before = yield* readPolicy(policyPath());
-    yield* policyResume({ project }).pipe(Effect.flatMap(print));
-    if (Option.isNone(project) && modeOf(before.policy) !== "running") yield* startCheckup;
-  }),
+  policyResume({ project }).pipe(Effect.flatMap(print)),
 ).pipe(
   Command.withDescription(
     "Return the fleet to running from paused or draining, and start the day's checkup; with --project, resume that project only",
