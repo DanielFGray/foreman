@@ -211,8 +211,8 @@ running agent to end.
 
 Each agent is launched for one run: the store id of the run foreman opened
 for it. The id reaches the agent twice: as the terminal's `fm.run` label, and
-as `FOREMAN_RUN` in its environment, which `foreman exit`, `foreman wall`,
-`foreman usage` and `foreman log` read.
+as `FOREMAN_RUN` in its environment. Foreman reads it to identify the caller
+when an agent or its hooks write to the run.
 
 Foreman ends an agent's terminal when its run closes, and a correction round
 is a run of its own in a new terminal. So an agent at work always holds an open

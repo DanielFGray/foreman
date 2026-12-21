@@ -482,8 +482,6 @@ export const makeSettle = Effect.gen(function* () {
         }
         const pipeline = pipelineOf(task);
         const placement = pipeline && place(pipeline, factsOf(task, pipeline));
-        const atWork = roleAtWork(task);
-        const rung = runSeatOf(task, atWork);
         return (
           pipeline !== undefined &&
           // A task whose last exit the drawing lost, or that waits before an
