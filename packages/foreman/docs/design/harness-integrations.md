@@ -212,6 +212,8 @@ idle pane, and the harness has already said the run cannot go on.
 
 Every harness above writes its own status to the terminal as an OSC 7501
 record, and hc keeps the last one per terminal (`status` in `terminal.list`).
+A harness reports `blocked` only for the waits it names: Codex reports
+`working` while it waits on a question (see "Question tools").
 `AgentStatus` in `src/hc.ts` decodes every field the record has: `state`
 (idle, working, done, blocked or error), `app`, `kind` (permission, question
 or auth, only while blocked), `title`, `msg` and `progress`. Each pane of a
@@ -224,3 +226,35 @@ gets the row, with "waiting for input".
 
 This needs no plugin, so it is the base the plugins build on: a plugin adds
 only a fact the status cannot carry.
+
+## Question tools
+
+A harness asks a person a question through its own tool. The table names
+that tool and what hc reports while the question waits, from a live probe of
+each harness. A plain `hc send` is refused while the agent is blocked; `--force`
+types the text anyway. Foreman answers by keys: `down` once per option above
+the one picked, then `enter`.
+
+|                           | opencode               | Claude Code                      | Codex (plan mode)                              | Antigravity (`agy`, plan mode)                 |
+| ------------------------- | ---------------------- | -------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| Question tool             | `question`             | `AskUserQuestion`                | `request_user_input_async`                     | `ask_question`                                 |
+| hc `state` while it waits | `blocked`              | `blocked`                        | `working`                                      | `blocked`                                      |
+| hc `kind` while it waits  | `question`             | `question`                       | none                                           | `question`                                     |
+| hc `msg`                  | `Input needs response` | `answer: <question> (<options>)` | none                                           | `<question>`                                   |
+| Options in the hc report  | no                     | yes                              | no                                             | no                                             |
+| Answer by keys            | picks the option       | picks the option                 | `shift+left` opens the question, then picks it | picks the option                               |
+| Typed answer (`--force`)  | the text is the answer | the text is the answer           | the text is sent as a follow-up and answers    | the first option is taken, the text is ignored |
+
+opencode and Antigravity also report a `title`. It stays `Choose a color` or
+`Color Choice Question Setup` on later questions, so it does not name the
+question that waits.
+
+Codex reports `working` for the whole wait, so hc shows no question row for
+it, and foreman's answer card cannot show a Codex question. A Codex agent
+outside plan mode was not probed; it parks as today until its question tool
+is known.
+
+The card's keys are sent only to Claude Code: `asksQuestions` in
+`packages/foreman-herdr/factory/question.js` gates the floor's question card to
+`claude-code`. `askOf` parses a `question` report from any harness, so the
+report reaches the card's text and options but not its answer buttons.
