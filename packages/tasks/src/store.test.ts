@@ -174,6 +174,26 @@ layer(SeededStore)("the seeded store", (it) => {
       }),
     );
 
+    it.effect("closedAt is set by a move into done or canceled and cleared on reopen", () =>
+      Effect.gen(function* () {
+        const tasks = yield* Tasks;
+        const add = (status: "open" | "done") =>
+          tasks.add({ title: `closure ${status}`, project: "closures", status });
+        const closedAt = (id: string) =>
+          tasks.require(id).pipe(Effect.map((item) => item.closedAt));
+        const done = yield* add("open");
+        const canceled = yield* add("open");
+        expect(yield* closedAt(done)).toEqual(Option.none());
+        yield* tasks.send(done, "done");
+        yield* tasks.send(canceled, "cancel");
+        expect(Option.isSome(yield* closedAt(done))).toBe(true);
+        expect(Option.isSome(yield* closedAt(canceled))).toBe(true);
+        yield* tasks.send(done, "open");
+        expect(yield* closedAt(done)).toEqual(Option.none());
+        expect(Option.isSome(yield* closedAt(yield* add("done")))).toBe(true);
+      }),
+    );
+
     it.effect("label and unlabel create the label in the item's project", () =>
       Effect.gen(function* () {
         const tasks = yield* Tasks;

@@ -408,7 +408,6 @@ const CLOSED_AT_TRIGGERS = [
   `CREATE TRIGGER IF NOT EXISTS items_added_closed AFTER INSERT ON items
     WHEN NEW.status IN ('done', 'canceled')
     BEGIN UPDATE items SET closed_at = datetime('now') WHERE id = NEW.id; END`,
-  // A move between the two closed statuses keeps the first time.
   `CREATE TRIGGER IF NOT EXISTS items_status_closed AFTER UPDATE OF status ON items
     WHEN (OLD.status IN ('done', 'canceled')) <> (NEW.status IN ('done', 'canceled'))
     BEGIN UPDATE items
