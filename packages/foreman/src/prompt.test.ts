@@ -709,8 +709,13 @@ describe("the instructions foreman ships for agent blocks", () => {
           }
           expect(prompt).toContain(`\`foreman blocks <question id> ${id}\``);
           expect(prompt).toContain("It charges no failure and counts no attempt.");
-          // Both roles ask an operator decision live before they name a blocked exit.
-          expect(prompt).toContain("harness's question tool");
+          // Each role's own prompt file carries its live-ask rule; the blocked exit
+          // text in prompt.ts does not, so this fails when the file loses the rule.
+          expect(prompt).toContain(
+            role === "author"
+              ? "Brief check. Compare the brief with the code"
+              : "If a decision only the operator can make stands between you and a verdict",
+          );
         }
       }),
   );

@@ -60,8 +60,9 @@ queued task is ready, fallback may fill up to `policy.fallback` slots (default
 quota is spare. Priority leads the score: age, bug and epic credits stay below
 one priority band, so a fresh p1 outranks a week-old p2 bug.
 
-Whatever foreman starts runs its whole pipeline — author, review and land — with
-no asks; the work queue and `fallback` are the only grant of new work.
+Foreman asks no permission to move a started task from author to review to land.
+An agent may still ask an operator decision live and wait for the answer. The work
+queue and `fallback` are the only grant of new work.
 
 ```json
 {

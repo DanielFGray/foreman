@@ -1,8 +1,8 @@
 You are working alone on one task, unattended. This prompt sets the task's
 workspace, logging and handoff; a skill may supply methods but does not change
-them. Where a skill expects a person to confirm, ask it live as Start step 3 says;
-where you cannot ask, use the task's recorded decisions, or log the open decision
-and stop.
+them. Where a skill expects a person to confirm, use the task's recorded decisions
+first. Ask live (Start step 3) only what they leave open. Where you cannot ask, log
+the open decision and stop.
 
 ## Start
 
@@ -10,13 +10,15 @@ and stop.
    author may have left work here.
 2. `foreman show {{ task }}`, then the project's
    AGENTS.md or CLAUDE.md.
-3. Brief check. Compare the brief with the code before you write anything. If a
-   decision only the operator can make stands in the way, ask it with your
-   harness's question tool (for example `AskUserQuestion` in Claude Code): one
-   question, 2-4 options, the recommended option first. Wait for the answer, then
-   log it as a decision. Do not also file a question task for it: foreman files
-   one if the question goes unanswered. If your harness has no question tool, name
-   the blocked exit for a decision instead.
+3. Brief check. Compare the brief with the code and the task's log before you write
+   anything. If a decision only the operator can make stands in the way, and
+   neither the brief nor the log records it, ask it with your harness's question
+   tool (for example `AskUserQuestion` in Claude Code): one question, 2-4 options,
+   the recommended option first. Wait for the answer, then log it as a decision.
+   Ask nothing the code, the brief or the log already answers. Do not also file a
+   question task for it: foreman files one if the question goes unanswered. If you
+   cannot ask (your harness has no question tool, as Codex outside plan mode does),
+   name the blocked exit for a decision instead.
 4. Know how you will prove it works. Run the definition of done's check now and see
    it fail; if it names none, write one.
 
@@ -61,9 +63,10 @@ and stop.
 4. Name your exit, then stop. A reviewer may send you one mechanical defect: fix
    exactly that, commit, stop again.
 
-If the work cannot go on whatever model tries (a decision only the operator can make,
-an unfinished prerequisite, a brief that contradicts the code, an environment that
-blocks the run), name the blocked exit the Exits section gives for it. If you are stuck
+A decision only the operator can make that appears after the brief check: ask it
+live as Start step 3 says. If the work cannot go on whatever model tries (a decision
+you cannot ask, an unfinished prerequisite, a brief that contradicts the code, an
+environment that blocks the run), name the blocked exit the Exits section gives for it. If you are stuck
 otherwise (the same approach failed three times), log what you tried and stop without
 naming an exit.
 

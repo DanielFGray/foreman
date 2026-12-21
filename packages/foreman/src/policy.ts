@@ -6,7 +6,8 @@
  * the operator's order. An epic entry expands to its ready tasks in score
  * order. When no queued task is ready, `fallback` may let up to N slots take
  * the top of the task list while the allowance gate says quota is spare.
- * Whatever foreman starts runs its whole pipeline with no asks.
+ * Foreman asks no permission to move a started task from author to review to
+ * land. An agent may still ask an operator decision live and wait for it.
  *
  * Settle, tidy, reclaim and recover have one right answer each, so they run
  * on every tick while the fleet is `running` or `draining` (see `modeOf`). A
