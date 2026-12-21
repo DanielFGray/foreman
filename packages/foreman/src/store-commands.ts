@@ -11,6 +11,8 @@ import {
   runsOfCommand,
 } from "./runs-commits.ts";
 import { Tracker, logText } from "./tracker.ts";
+import { projectList } from "./project-command.ts";
+import { cancelPruneCandidate, idleDaysOf, readPruneBatch } from "./prune-candidates.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
@@ -391,6 +393,48 @@ export const listCommand = Command.make("list", { project: inProject, json }, (a
     }
   }),
 ).pipe(Command.withDescription("Print every task of a project from its tracker"));
+
+/**
+ * Prints the next prune batch (`readPruneBatch`). A read only: it writes
+ * nothing, and the checkup decides what to do with each task.
+ */
+export const pruneCandidatesCommand = Command.make("prune-candidates", { json }, ({ json }) =>
+  Effect.gen(function* () {
+    const tracker = yield* Tracker;
+    const registered = (yield* projectList).map((project) => project.name);
+    const now = new Date(yield* Clock.currentTimeMillis);
+    const batch = yield* readPruneBatch((filter) => tracker.list(filter), registered, now);
+    if (json) return yield* Console.log(JSON.stringify(batch.map(plainOptions)));
+    if (batch.length === 0) return yield* Console.log("no prune candidates");
+    for (const item of batch) {
+      yield* Console.log(
+        `${item.id} [${item.project}] idle ${idleDaysOf(item, now)}d p${item.priority} ${item.title}`,
+      );
+    }
+  }),
+).pipe(Command.withDescription("Print the next prune batch of idle, unclaimed tasks"));
+
+const pruneReason = Flag.String("reason").pipe(
+  Flag.withDescription("Why the task is canceled; logged on the task"),
+);
+
+/** Cancels one task of a prune batch and logs the reason on it (`cancelPruneCandidate`). */
+export const pruneCancelCommand = Command.make(
+  "prune-cancel",
+  { id, reason: pruneReason },
+  (args) =>
+    Effect.gen(function* () {
+      const reason = yield* prose(args.reason);
+      const registered = (yield* projectList).map((project) => project.name);
+      const now = new Date(yield* Clock.currentTimeMillis);
+      yield* cancelPruneCandidate(yield* Tracker, registered, args.id, reason, now);
+      yield* Console.log(`canceled ${args.id}`);
+    }),
+).pipe(
+  Command.withDescription(
+    "Cancel one prune-batch task and log the reason on it; after a failure, run it again",
+  ),
+);
 
 /**
  * A closed run as `foreman runs --json` prints it: the record, with its role

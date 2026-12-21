@@ -38,6 +38,8 @@ import {
   blocksCommand,
   listCommand,
   logCommand,
+  pruneCancelCommand,
+  pruneCandidatesCommand,
   queueCommand,
   runsCommand,
   showCommand,
@@ -195,6 +197,8 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(logCommand, storeServices),
     Command.provide(blocksCommand, storeServices),
     Command.provide(listCommand, storeServices),
+    Command.provide(pruneCandidatesCommand, storeServices),
+    Command.provide(pruneCancelCommand, storeServices),
     Command.provide(runsCommand, Layer.merge(storeServices, Repository.Default)),
     Command.provide(
       policyCommand,
