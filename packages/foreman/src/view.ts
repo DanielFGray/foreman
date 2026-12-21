@@ -429,7 +429,12 @@ const yoursRow = (task: Item, state: FleetState): ColumnRow => {
     ...queueRow(task),
     column: "yours",
     label: `${task.project}  ${state.resumable.has(task.id) ? "resume  " : ""}${task.title}`,
-    detail: hold === undefined ? undefined : protectedDetails(hold),
+    detail:
+      hold !== undefined
+        ? protectedDetails(hold)
+        : task.parked === undefined
+          ? undefined
+          : parkOf(task.parked),
     hasWork: state.resumable.has(task.id),
     committed: state.committed.has(task.id),
   };
@@ -545,9 +550,20 @@ const decisionWhy = (
 /** Why a task at a landing did not land, in one line, when its last attempt said. */
 const holdOf = (task: Item, state: FleetState): string | undefined => {
   const why = state.landingHolds.get(task.id);
-  if (why === undefined) return undefined;
-  const line = why.trim().replace(/\s+/g, " ");
-  return `landing held: ${line.length > 240 ? `${line.slice(0, 239)}…` : line}`;
+  return why === undefined ? undefined : `landing held: ${oneLine(why)}`;
+};
+
+/**
+ * Why a task is parked for the operator, in one line. A park reason leads with
+ * the blocked exit and its summary, then the agent's notes after a blank line,
+ * so the first paragraph is the why.
+ */
+const parkOf = (reason: string): string => oneLine(reason.trim().split(/\n\s*\n/)[0] ?? reason);
+
+/** Text on one line, cut to fit a row's second line. */
+const oneLine = (text: string): string => {
+  const line = text.trim().replace(/\s+/g, " ");
+  return line.length > 240 ? `${line.slice(0, 239)}…` : line;
 };
 
 const idleOf = (task: Item, state: FleetState): string | undefined =>

@@ -285,6 +285,26 @@ describe("a task whose landing is held", () => {
   });
 });
 
+describe("a task parked for the operator", () => {
+  test("says why on its row: the first paragraph of the park, on one line", () => {
+    const reading = (parked: string): FleetState => ({
+      ...state,
+      yours: [{ ...ready("ts-p1"), parked }],
+    });
+    const detail = (parked: string) =>
+      rowsForView("attention", reading(parked)).find((row) => row.key === "ts-p1")?.detail;
+
+    expect(
+      detail(
+        "blocked (decision) at review: Parked on the export question.\nIt unblocks when it closes.\n\nBlocking finding\n1. The start is a cross-site GET.",
+      ),
+    ).toBe(
+      "blocked (decision) at review: Parked on the export question. It unblocks when it closes.",
+    );
+    expect(detail("x".repeat(500))?.length).toBeLessThan(300);
+  });
+});
+
 describe("a project whose landing target is red on its own", () => {
   test("has its own attention row, with the failure on it and no action", () => {
     const reading: FleetState = {
