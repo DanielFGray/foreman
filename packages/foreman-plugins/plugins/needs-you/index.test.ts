@@ -43,6 +43,15 @@ describe("needs you", () => {
     ]);
   });
 
+  test("a checkup that waits for an answer is the first row, ahead of alerts and older waits", () => {
+    const view = { ...reading([]), alerts: [alert({})] };
+    const checkup: Waiting = { ...waiting("t3", 9, "checkup"), checkup: true };
+    const texts = needsYou(view, [waiting("t1", 1), checkup]).map((row) => row.text);
+    expect(texts).toEqual(["blocked · checkup", "dispatcher stopped", "blocked · t1"]);
+    const finished = needsYou(view, [{ ...checkup, urgency: "done" }]).map((row) => row.text);
+    expect(finished).toEqual(["dispatcher stopped", "finished · checkup"]);
+  });
+
   test("one list: foreman's alerts in its order, then waiting terminals oldest first; a task whose agent waits is that card's row", () => {
     const view = {
       ...reading([boxOf("demo", [token({ key: "ts-1", terminal: "t1" }), token({ key: "ts-2" })])]),

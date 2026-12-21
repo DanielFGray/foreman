@@ -143,6 +143,7 @@ const fakeFleet = Layer.succeed(
     screen: () => Effect.succeedNone,
     preview: () => Effect.succeed("preview"),
     intake: () => Effect.succeed({ address: "intake", started: true }),
+    checkup: () => Effect.succeed({ address: "checkup", started: true }),
     focus: () => Effect.void,
     stop: () => Effect.void,
     close: () => Effect.void,

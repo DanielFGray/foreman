@@ -22,6 +22,7 @@ export const idleFleet = Layer.succeed(Fleet, {
   screen: () => Effect.succeedNone,
   preview: () => idle("preview"),
   intake: () => idle("intake"),
+  checkup: () => idle("checkup"),
   focus: () => idle("focus"),
   stop: () => idle("stop"),
   close: () => idle("close"),

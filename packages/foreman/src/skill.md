@@ -119,7 +119,8 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
 - When an attempt is stuck, use `intervene`. Do not open the worktree and
   edit it yourself.
 - `foreman policy` sets what the dispatcher does without you: `drain` (finish
-  the work under way, start nothing new), `pause`, `resume` (back to running),
+  the work under way, start nothing new), `pause`, `resume` (back to running;
+  from paused or draining it also starts the day's checkup agent),
   `slots <n>`, `fallback <n>` (default 0, off: how many slots may
   take the top of the task list only while no queued task is ready and quota is
   spare), `tracker`, `pull-request` and `heavy-slots`. `pause`, `resume` and
