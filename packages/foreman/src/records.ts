@@ -797,9 +797,8 @@ export const RESEARCH = "research";
 
 /**
  * The labels a drive-by papercut carries: the task whose branch holds its fix
- * (`fixed-in:<task>`) and that fix commit (`fix:<sha>`). The papercut waits
- * `proposed` so it is not dispatched before the work it rides on lands;
- * landing settles it then (docs/design/landing.md, "Papercuts").
+ * (`fixed-in:<task>`) and that fix commit (`fix:<sha>`). Landing settles it
+ * (docs/design/landing.md, "Papercuts").
  */
 export const FIXED_IN = "fixed-in";
 export const fixedInLabel = (task: string): string => `${FIXED_IN}:${task}`;

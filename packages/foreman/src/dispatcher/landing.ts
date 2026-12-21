@@ -249,15 +249,9 @@ export const makeLanding = Effect.gen(function* () {
 
   /**
    * Settles the papercuts an author filed against this task, once its work is
-   * in the target. A papercut names the task whose branch holds its fix
-   * (`fixed-in:<task>`) and the fix commit (`fix:<sha>`), and waits `proposed`
-   * so it is not dispatched before that work lands.
-   *
-   * A fix is in the landed range when its commit is an ancestor of `approved`
-   * and no commit after it reverses its patch. A kept fix completes the
-   * papercut; one the reviewer reverted opens it, with a line saying why, so
-   * the work goes back to the queue as its own task. A papercut never holds
-   * the landing: a read or write that fails is logged and the landing stands.
+   * in the target (docs/design/landing.md, "Papercuts"). A papercut never
+   * holds the landing: a read or write that fails is logged and the landing
+   * stands.
    */
   const settlePapercuts = (task: Item, project: Project, approved: string) =>
     Effect.gen(function* () {

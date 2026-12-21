@@ -2420,7 +2420,13 @@ describe("Dispatcher tick", () => {
         "fixed-in:ts-papercut",
         "fix:fix2",
       ]);
-      const world = new World(task, kept, reverted);
+      const unnamed = item("ts-papercut-unnamed", "proposed", ["papercut", "fixed-in:ts-papercut"]);
+      const absent = item("ts-papercut-absent", "proposed", [
+        "papercut",
+        "fixed-in:ts-papercut",
+        "fix:fix3",
+      ]);
+      const world = new World(task, kept, reverted, unnamed, absent);
       world.branches.set(`foreman/${task.id}`, {
         branch: `foreman/${task.id}`,
         merged: false,
@@ -2442,8 +2448,11 @@ describe("Dispatcher tick", () => {
       expect(world.tasks.get(reverted.id)?.status).toBe("open");
       expect(world.logs).toContainEqual([
         reverted.id,
-        expect.stringContaining("the reviewer reverted it"),
+        expect.stringContaining("the reviewer reverted its fix fix2"),
       ]);
+      // A papercut whose fix landing cannot find in the work is open too.
+      expect(world.tasks.get(unnamed.id)?.status).toBe("open");
+      expect(world.tasks.get(absent.id)?.status).toBe("open");
     }),
   );
 
