@@ -79,7 +79,10 @@ describe("spaceMenu", () => {
   });
   test("the home space has no colour to pick", () => {
     const home = [{ id: "h", name: "~", terminals: 1 }];
-    expect(spaceMenu({ project: null, folder: null, spaces: home }).map((item) => item.id)).not.toContain("colour:h");
+    const items = spaceMenu({ project: null, folder: null, spaces: [...home, ...one] });
+    const ids = items.map((item) => item.id);
+    expect(ids).toContain("colour:s1");
+    expect(ids).not.toContain("colour:h");
   });
   test("new starts a space in the line's folder", () => {
     const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "new");

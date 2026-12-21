@@ -1,8 +1,6 @@
 // The popup that a right-click on the floor or a pane header opens (`menu.js` and `pane.js` make its items).
-// It is another copy of this mod (`part: "menu"`), so it holds its own state:
-// the item armed to confirm, the text input of a rename, and the colour picker's
-// space. A mod's text input
-// must be made in `init` or a handler, never in `render`.
+// Each popup is a separate mod instance. Its text input must be created in
+// init or a handler because render can run more than once.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props, run, setShared, shared } from "herdr";
@@ -75,8 +73,6 @@ export const menuView = (t, view) => {
     );
 };
 
-// A click on an item: one that needs a confirm arms first, a rename opens its
-// input, the rest run and close the popup.
 const pick = (view, item, cx) => {
   if (item.confirm !== undefined && view.armed !== item.id) {
     view.armed = item.id;

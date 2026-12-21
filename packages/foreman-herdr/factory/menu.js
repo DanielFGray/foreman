@@ -135,8 +135,6 @@ export const doneText = (tag, result) =>
       ? `${result.name} drains: no new work, and it drops when none is left`
       : `${result.name} is no longer handled`;
 
-// The picker's rows for one space: a row per theme colour. Picking one sets
-// the space's colour in the shared store (`menu-view.js`).
 export const colourItems = (space) =>
   PROJECT_COLORS.map((colour) => ({
     id: `colour:${colour}`,

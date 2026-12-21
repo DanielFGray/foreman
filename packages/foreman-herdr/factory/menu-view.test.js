@@ -1,8 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { gpuiBase, gpuiKit, herdr, renderElements } from "../foreman/gpui-stub.js";
 
-// Drives a space menu's colour picker through its rendered rows: opens the
-// menu with openMenu, clicks the colour action, then a colour row.
 let overlay = null;
 let closed = null;
 let props = {};
