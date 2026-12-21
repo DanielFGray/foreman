@@ -253,9 +253,11 @@ git reads (`scripts/first-reading.ts` measures the wait).
   open spaces yet), so a slow remote machine cannot hold the menu. For any
   space or project inside a git repository, the menu adds `new worktree` and
   `open worktree`; for a linked worktree space, it also adds `remove worktree`.
-  Each worktree item opens the factory's `part: "worktree"` dialog
-  (`worktree.js` holds the rules, `worktree-view.js` draws it), which creates,
-  opens, or removes linked worktrees.
+  Each worktree item opens herdr-app's shipped `worktree` dialog
+  (`mod: "worktree"`, props `{ space, action }`, or `{ folder, action }` for a
+  project with no open space), which creates, opens or removes linked
+  worktrees. The factory keeps no copy of its rules (root, folder layout,
+  branch slug, remove checks), so herdr-app stays their one owner.
   The menu also edits the project registry through the UI contract (the popup
   holds its own connection, as the accept card does). A tile in no project,
   whose folder is a git checkout's root (`git rev-parse --show-toplevel`),

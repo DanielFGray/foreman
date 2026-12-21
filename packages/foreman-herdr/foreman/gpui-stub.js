@@ -53,7 +53,6 @@ export const gpuiBase = () => ({
   SliderIndicator: chainable,
   SliderThumb: chainable,
   Editor: class {},
-  Scrollbar: chainable,
 });
 
 // `herdr` with every export a tested module imports, each inert; a test passes
@@ -65,7 +64,6 @@ export const herdr = (overrides = {}) => () => ({
   theme: () => ({}),
   props: () => ({}),
   home: () => "/home",
-  appHome: () => "/home/.config/herdr-app",
   spaces: () => [],
   agents: () => [],
   terminals: () => [],

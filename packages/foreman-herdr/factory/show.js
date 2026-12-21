@@ -4,7 +4,7 @@ import { agents, exec, layoutOptions, openOverlay, panes, run, setShared, shared
 import { chipMenu, menuSize, spaceMenu, spaceRows } from "./menu.js";
 import { asksQuestions } from "./question.js";
 import { readAsk } from "./question-send.js";
-import { probeCheckoutKind, probeRepo, spaceFolder } from "./worktree.js";
+import { probeCheckout, spaceFolder } from "./checkout.js";
 import {
   placementOf,
   routeOf,
@@ -129,15 +129,15 @@ export const openSpaceMenu = async ({
     baseRows.map(async (row) => {
       const space = spaceById.get(row.id);
       const cwd = spaceFolder(space, allPanes);
-      const git = await probeCheckoutKind(exec, cwd, space?.machine ?? null, SPACE_PROBE_TIMEOUT_MS);
-      return { ...row, git };
+      const repo = await probeCheckout(exec, cwd, space?.machine ?? null, SPACE_PROBE_TIMEOUT_MS);
+      return { ...row, git: repo?.kind ?? null };
     }),
   );
 
   let checkout = null;
   let folderGit = null;
   if (folder !== null && (project === null || probedRows.length === 0)) {
-    const repo = await probeRepo(exec, folder, null, SPACE_PROBE_TIMEOUT_MS).catch(() => null);
+    const repo = await probeCheckout(exec, folder, null, SPACE_PROBE_TIMEOUT_MS);
     folderGit = repo?.kind ?? null;
     if (project === null && repo !== null && repo.top === folder) checkout = folder;
   }

@@ -434,7 +434,7 @@ describe("worktree and space entry points", () => {
     expect(overlays[0].props.title).toBe("app");
   });
 
-  test("menuView pick with act.do === 'worktree' opens the worktree dialog without do", () => {
+  test("menuView pick with act.do === 'worktree' opens herdr-app's worktree dialog without do", () => {
     currentProps = {
       overlay: "ov-menu",
       title: "app",
@@ -448,11 +448,11 @@ describe("worktree and space entry points", () => {
     expect(closedOverlays).toEqual(["ov-menu"]);
     expect(overlays).toEqual([
       {
-        mod: "factory",
+        mod: "worktree",
         kind: "dialog",
         width: 560,
         height: 480,
-        props: { part: "worktree", space: "s1", action: "open" },
+        props: { space: "s1", action: "open" },
       },
     ]);
     expect("do" in overlays[0].props).toBe(false);

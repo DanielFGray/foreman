@@ -11,7 +11,6 @@ import { reasonOf } from "./reason.js";
 import { UiClient } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
-import { worktreeOverlaySpec } from "./worktree.js";
 
 export const initMenu = (view, cx) => {
   view.armed = null;
@@ -144,6 +143,15 @@ const openMovePane = (act) =>
     props: { part: "move-pane", terminal: act.terminal, pane: act.pane },
   });
 
-const openWorktree = ({ do: _do, ...worktreeProps }) => openOverlay(worktreeOverlaySpec(worktreeProps));
+// herdr-app's shipped worktree dialog, which owns the worktree rules (root,
+// folder layout, branch slug, remove checks): `{ space, action }`, or
+// `{ folder, action }` for a project with no open space.
+const openWorktree = ({ do: _do, ...worktree }) =>
+  openOverlay({
+    mod: "worktree",
+    kind: "dialog",
+    ...(worktree.action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
+    props: worktree,
+  });
 
 const close = () => closeOverlay(props().overlay);
