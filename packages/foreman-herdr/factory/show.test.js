@@ -219,6 +219,7 @@ describe("openTerminalMenu and openMenu", () => {
     expect(overlays).toHaveLength(1);
     expect(overlays[0].props.items.map((item) => item.id)).toEqual([
       "rename:s1",
+      "colour:s1",
       "worktree:new",
       "worktree:open",
       "worktree:remove:s1",
@@ -235,7 +236,7 @@ describe("openTerminalMenu and openMenu", () => {
     await openSpaceMenu({ title: "remote", ids: ["s1"] });
     expect(execCalls.every(([, , opts]) => opts.timeout === SPACE_PROBE_TIMEOUT_MS)).toBe(true);
     expect(overlays).toHaveLength(1);
-    expect(overlays[0].props.items.map((item) => item.id)).toEqual(["select:s1", "rename:s1", "close:s1"]);
+    expect(overlays[0].props.items.map((item) => item.id)).toEqual(["select:s1", "rename:s1", "colour:s1", "close:s1"]);
   });
 
   test("openSpaceMenu offers worktree items for a project with no open spaces from its folder", async () => {
@@ -382,6 +383,7 @@ describe("rendered agent rail attention", () => {
     expect(overlays[0].props.items.map((item) => item.id)).toEqual([
       "select:s1",
       "rename:s1",
+      "colour:s1",
       "worktree:new",
       "worktree:open",
       "close:s1",
@@ -422,6 +424,7 @@ describe("worktree and space entry points", () => {
     expect(overlays[0].props.title).toBe("app");
     expect(overlays[0].props.items.map((item) => item.id)).toEqual([
       "rename:s1",
+      "colour:s1",
       "worktree:new",
       "worktree:open",
       "close:s1",
@@ -442,7 +445,7 @@ describe("worktree and space entry points", () => {
         { id: "worktree:open", label: "open worktree", act: { do: "worktree", space: "s1", action: "open" } },
       ],
     };
-    const view = { armed: null, renaming: null, after: null, calling: false };
+    const view = { armed: null, renaming: null, colouring: null, after: null, calling: false };
     const tree = renderElements(() => menuView(theme, view));
     at(tree, "menu-worktree:open").attributes.on_click({}, cx);
     expect(closedOverlays).toEqual(["ov-menu"]);

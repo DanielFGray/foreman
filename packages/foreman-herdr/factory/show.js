@@ -2,6 +2,7 @@
 // (`menu-view.js`) are separate copies of the mod, so both call these.
 import { agents, exec, layoutOptions, openOverlay, panes, run, setShared, shared, spaces } from "herdr";
 import { chipMenu, menuSize, spaceMenu, spaceRows } from "./menu.js";
+import { PROJECT_COLORS } from "./move-pane.js";
 import { asksQuestions } from "./question.js";
 import { readAsk } from "./question-send.js";
 import { probeCheckout, spaceFolder } from "./checkout.js";
@@ -75,11 +76,15 @@ export const windowTerminal = (chip) => {
 export const openMenu = (title, items, url) => {
   menusAsked += 1;
   const calls = items.some((item) => item.act.do === "project");
+  // A colour item swaps the menu's rows for the picker's, one per colour
+  // (`menu-view.js`), so the popup is sized for the longer list.
+  const picks = items.some((item) => item.act.do === "colours");
+  const rows = picks ? Math.max(items.length, PROJECT_COLORS.length) : items.length;
   openOverlay({
     mod: "factory",
     kind: "popup",
     props: { part: "menu", title, items, url: calls ? url : undefined },
-    ...menuSize(items.length, calls),
+    ...menuSize(rows, calls),
   });
 };
 
