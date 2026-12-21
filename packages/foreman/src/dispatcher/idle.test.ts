@@ -93,8 +93,9 @@ describe("when an account frees", () => {
             ...account,
             allowances: [{ window: "5h", usedPercent: 100, resetsAt: wall }],
             onBreak: undefined,
+            holds: [],
           },
-          { ...account, allowances: [], onBreak: { until: rest, windows: [] } },
+          { ...account, allowances: [], onBreak: { until: rest, windows: [] }, holds: [] },
         ],
         seats,
         [],
@@ -103,7 +104,7 @@ describe("when an account frees", () => {
   });
   test("is nothing when no account is held", () => {
     expect(
-      quotaFreesAt([{ ...account, allowances: [], onBreak: undefined }], seats, []),
+      quotaFreesAt([{ ...account, allowances: [], onBreak: undefined, holds: [] }], seats, []),
     ).toBeUndefined();
   });
 });

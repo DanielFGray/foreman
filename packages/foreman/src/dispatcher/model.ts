@@ -14,6 +14,7 @@ import type { EpicProgress, Item } from "../records.ts";
 import type { ProjectHoldReason, Stale } from "../repository.ts";
 import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
 import type { Break, Usage } from "../quota.ts";
+import type { WallHold } from "../wall-hold.ts";
 import type { Power } from "../power-view.ts";
 import type { Idleness } from "./idle.ts";
 
@@ -250,6 +251,11 @@ export interface Provider extends Usage {
   readonly unreadable: string | undefined;
   /** Set when the account's spend is ahead of its clock (`breakOf`), judged at the reading: until when, and why. */
   readonly onBreak: Break | undefined;
+  /**
+   * The usage walls holding seats of this account, which has no readable quota
+   * to show them (`wallHoldsOf`). Each stops its own seats until its end.
+   */
+  readonly holds: ReadonlyArray<WallHold>;
 }
 
 /**
@@ -311,15 +317,21 @@ export const breakEndFor = (
   providers: ReadonlyArray<Provider>,
   model: string,
 ): Date | undefined => {
-  const ends = providers.flatMap((provider) =>
-    provider.onBreak !== undefined &&
-    (model === "ladder" ||
+  const ends = providers.flatMap((provider) => {
+    const stops = (rungs: ReadonlyArray<string>, reviewers: ReadonlyArray<string>) =>
+      model === "ladder" ||
       model === "reviewers" ||
-      provider.rungs.includes(model) ||
-      provider.reviewers.includes(model))
-      ? [provider.onBreak.until.getTime()]
-      : [],
-  );
+      rungs.includes(model) ||
+      reviewers.includes(model);
+    return [
+      ...(provider.onBreak !== undefined && stops(provider.rungs, provider.reviewers)
+        ? [provider.onBreak.until.getTime()]
+        : []),
+      ...provider.holds.flatMap((hold) =>
+        stops(hold.rungs, hold.reviewers) ? [hold.until.getTime()] : [],
+      ),
+    ];
+  });
   return ends.length === 0 ? undefined : new Date(Math.min(...ends));
 };
 

@@ -9,10 +9,10 @@ import { Runs, store } from "tasks";
 import { settingsLayer, Settings } from "./config.ts";
 import { Paths } from "./paths.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
-import { breakLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
+import { breakLabel, holdLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
 import { Records } from "./records.ts";
-import { readWallHolds, wallBreakOf } from "./wall-hold.ts";
-import { accountsOf, rungsOn, usageWallLabel } from "./ladder.ts";
+import { accountsWithHolds, holdsOn, readWallHolds } from "./wall-hold.ts";
+import { accountsOf, rungsOn } from "./ladder.ts";
 import { spendsName } from "./account.ts";
 import { Logins } from "./logins.ts";
 import { breakOf, exhausted, freeAt, Quota } from "./quota.ts";
@@ -80,7 +80,7 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     );
 
     const readings = yield* Effect.forEach(
-      accountsOf(ladder, reviewers),
+      accountsWithHolds(accountsOf(ladder, reviewers), holds),
       (spends) =>
         quota.usage(spends).pipe(
           Effect.map((usage) => ({ _tag: "usage", spends, usage }) as const),
@@ -121,14 +121,12 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
         // unless a usage wall holds it (`readWallHolds`), and this must say the
         // same thing rather than read as a wall.
         const account = spendsName(reading.spends);
-        const held = holds.filter((hold) => hold.account === account);
+        const held = holdsOn(holds, account);
         if (held.length === 0) {
           yield* Console.log(`${account}  unreadable: ${reading.detail}`);
         }
         for (const hold of held) {
-          yield* Console.log(
-            `${account} ${usageWallLabel(hold.scope)}  ${breakLabel(wallBreakOf(hold))}`,
-          );
+          yield* Console.log(`${account}  ${holdLabel(hold)}`);
         }
       }
     }

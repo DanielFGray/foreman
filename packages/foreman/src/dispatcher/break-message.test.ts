@@ -11,6 +11,7 @@ const account = (provider: string, rungs: string[], until?: Date): Provider => (
   reviewers: [],
   unreadable: undefined,
   onBreak: until === undefined ? undefined : { until, windows: [] },
+  holds: [],
 });
 
 describe("why a block has no seat", () => {

@@ -15,7 +15,7 @@ import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";
 import { idleText } from "./dispatcher/idle.ts";
-import { breakLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
+import { breakLabel, holdLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
 import { askOf, type Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
 
@@ -303,7 +303,10 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
     // needs a person down the column.
     Match.when("quota", () =>
       state.providers
-        .filter((provider) => exhausted(provider) || provider.onBreak !== undefined)
+        .filter(
+          (provider) =>
+            exhausted(provider) || provider.onBreak !== undefined || provider.holds.length > 0,
+        )
         .map(quotaRow),
     ),
     Match.exhaustive,
@@ -689,13 +692,15 @@ const heldRow = (held: Held): ColumnRow => ({
 const quotaRow = (provider: Provider): ColumnRow => {
   const name = `${provider.account}${provider.plan === undefined ? "" : ` [${provider.plan}]`}`;
   const news =
-    provider.unreadable !== undefined
-      ? "unreadable"
-      : exhausted(provider)
-        ? "out of quota"
-        : provider.onBreak !== undefined
-          ? "on break"
-          : "";
+    provider.holds.length > 0
+      ? "on hold"
+      : provider.unreadable !== undefined
+        ? "unreadable"
+        : exhausted(provider)
+          ? "out of quota"
+          : provider.onBreak !== undefined
+            ? "on break"
+            : "";
   // A reviewer may share a rung's name, so it is named as one.
   const seats = [...provider.rungs, ...provider.reviewers.map((name) => `reviewer ${name}`)];
   const stopped = exhausted(provider) && seats.length > 0 ? `  ·  stops: ${seats.join(", ")}` : "";
@@ -704,10 +709,12 @@ const quotaRow = (provider: Provider): ColumnRow => {
     key: provider.account,
     label: news.length > 0 ? `${news}  ${name}` : name,
     detail:
-      provider.unreadable ??
-      `${provider.allowances.map(windowLabel).join("  ·  ")}${stopped}${
-        provider.onBreak === undefined ? "" : `  ·  ${breakLabel(provider.onBreak)}`
-      }`,
+      provider.holds.length > 0
+        ? provider.holds.map((hold) => holdLabel(hold)).join("  ·  ")
+        : (provider.unreadable ??
+          `${provider.allowances.map(windowLabel).join("  ·  ")}${stopped}${
+            provider.onBreak === undefined ? "" : `  ·  ${breakLabel(provider.onBreak)}`
+          }`),
     task: undefined,
     ready: undefined,
     worker: undefined,

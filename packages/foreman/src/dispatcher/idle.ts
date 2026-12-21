@@ -89,14 +89,18 @@ export const startableIn = (
  * make a reviewer available before a break ends, and a failed rung still cannot run.
  */
 export const quotaFreesAt = (
-  providers: ReadonlyArray<Pick<Provider, "allowances" | "onBreak" | "rungs" | "reviewers">>,
+  providers: ReadonlyArray<
+    Pick<Provider, "allowances" | "onBreak" | "rungs" | "reviewers" | "holds">
+  >,
   seats: Seats,
   holds: Plan["quotaHolds"],
 ): Date | undefined => {
   const accounts = providers.map((provider) => ({ provider, reset: freeAt(provider) }));
   const changes = new Set(
     accounts.flatMap(({ provider, reset }) =>
-      [reset, provider.onBreak?.until].flatMap((at) => (at === undefined ? [] : [at.getTime()])),
+      [reset, provider.onBreak?.until, ...provider.holds.map((hold) => hold.until)].flatMap((at) =>
+        at === undefined ? [] : [at.getTime()],
+      ),
     ),
   );
   for (const time of [...changes].sort((a, b) => a - b)) {
@@ -105,6 +109,7 @@ export const quotaFreesAt = (
       ...provider,
       allowances: reset !== undefined && reset <= at ? [] : provider.allowances,
       onBreak: activeBreak(provider.onBreak, at),
+      holds: provider.holds.filter((hold) => hold.until > at),
     }));
     const spare = quotaSpare(projected);
     if (holds.length === 0 && spare) return at;

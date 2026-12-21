@@ -2,11 +2,11 @@ import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import type { RunRecord } from "tasks";
 import { spendsName } from "./account.ts";
-import { breakLabel } from "./format.ts";
+import { holdLabel } from "./format.ts";
 import { authorFor, type Ladder } from "./ladder.ts";
 import { pacedSeats, walledSeats } from "./quota.ts";
 import { spendsUnder } from "./scratch-store.ts";
-import { wallHoldsOf, withWallHolds } from "./wall-hold.ts";
+import { accountsWithHolds, holdsOn, wallHoldsOf } from "./wall-hold.ts";
 
 const WALLED_AT = new Date("2026-12-20T10:00:00Z");
 const HOLD_HOURS = 24;
@@ -55,24 +55,39 @@ const wallRun = (fields: Partial<RunRecord>): RunRecord =>
 
 const hourAfter = (hours: number) => new Date(WALLED_AT.getTime() + hours * 3_600_000);
 
+/** The account's one row, as the tick builds it: holds sit on it. */
+const rowOf = (ladder: Ladder, holds: ReturnType<typeof wallHoldsOf>) =>
+  accountsWithHolds([], holds).map((spends) => ({
+    allowances: [],
+    rungs: [] as string[],
+    reviewers: [] as string[],
+    holds: holdsOn(holds, spendsName(spends)),
+    ladder,
+  }));
+
 describe("a usage wall on an account with no readable quota", () => {
-  test("holds that account, the next author skips its rungs, and the break says why", () => {
+  test("holds that account, the next author skips its rungs, and the hold says why", () => {
     const holds = wallHoldsOf([wallRun({})], seats, hourAfter(1), HOLD_HOURS);
     expect(holds.map((hold) => hold.account)).toEqual([spendsName(zen.spends)]);
     expect(holds[0]?.until).toEqual(hourAfter(HOLD_HOURS));
 
-    const providers = withWallHolds([], holds, seats);
-    expect(pacedSeats(providers).author.has(zen.name)).toBe(false);
+    const providers = rowOf(seats.ladder, holds);
+    expect(pacedSeats(providers.map((row) => ({ ...row, onBreak: undefined }))).author.size).toBe(
+      0,
+    );
     const walled = walledSeats(providers);
     expect(walled.author.has(zen.name)).toBe(true);
     expect(authorFor(seats.ladder, [], 1, walled.author)).toEqual({
       _tag: "Dispatch",
       rung: haiku,
     });
+    expect(holdLabel(holds[0]!, hourAfter(1))).toContain(WALL_TEXT);
+  });
 
-    const onBreak = providers[0]?.onBreak;
-    expect(onBreak).toBeDefined();
-    expect(breakLabel(onBreak!, hourAfter(1))).toContain(WALL_TEXT);
+  test("an account whose seats are all unmetered still gets a row for its hold", () => {
+    const holds = wallHoldsOf([wallRun({})], seats, hourAfter(1), HOLD_HOURS);
+    expect(accountsWithHolds([], holds).map(spendsName)).toEqual([spendsName(zen.spends)]);
+    expect(accountsWithHolds([zen.spends], holds)).toHaveLength(1);
   });
 
   test("the hold ends at its window", () => {
@@ -84,7 +99,7 @@ describe("a usage wall on an account with no readable quota", () => {
     expect(spendsName(paid.spends)).toBe(spendsName(zen.spends));
     const withPaid = { ladder: [zen, paid, haiku], reviewers: [] };
     const holds = wallHoldsOf([wallRun({})], withPaid, hourAfter(1), HOLD_HOURS);
-    const walled = walledSeats(withWallHolds([], holds, withPaid));
+    const walled = walledSeats(rowOf(withPaid.ladder, holds));
     expect(walled.author.has(zen.name)).toBe(true);
     expect(walled.author.has(paid.name)).toBe(false);
   });
@@ -99,6 +114,7 @@ describe("a usage wall on an account with no readable quota", () => {
       HOLD_HOURS,
     );
     expect(holds.map((hold) => hold.scope._tag).sort()).toEqual(["Account", "Workspace"]);
+    expect(holdsOn(holds, spendsName(zen.spends))).toHaveLength(2);
   });
 
   test("a wall on an account with a readable quota holds nothing", () => {

@@ -25,7 +25,8 @@ import { type Pipeline, QUEUE, isUnderReview, place } from "../pipeline.ts";
 import { phaseOf } from "../task-phase.ts";
 import { factsOf } from "../pipeline-facts.ts";
 import { Repository } from "../repository.ts";
-import { pacedSeats, usageSourceOf, walledSeats } from "../quota.ts";
+import { pacedSeats, walledSeats } from "../quota.ts";
+import { readWallHolds } from "../wall-hold.ts";
 import {
   reviewedBy,
   authoredBy,
@@ -161,17 +162,18 @@ export const makeSettle = Effect.gen(function* () {
               ? `${next.onBreak.join(", ")} is on break until ${clockLabel(breakEnd)}, so the task waits in the queue`
               : `no rung off ${usageWallLabel(wall.scope)} has room, so the task waits in the queue`
             : `every rung off ${usageWallLabel(wall.scope)} has already failed it, so it is the operator's`;
-      // An account with no readable quota is held for the configured window
-      // (`wallHoldsOf`), so the log says when it comes off hold.
-      const holdUntil = new Date(
-        DateTime.toEpochMillis(yield* DateTime.now) + settings.wallHold * 3_600_000,
-      );
-      const unreadable = seatsOnWall(seats.ladder, wall.scope).some(
-        (seat) => usageSourceOf(seat.spends)._tag === "None",
-      );
-      const holdEnd = unreadable
-        ? ` ${usageWallLabel(wall.scope)} is on break until ${clockLabel(holdUntil)}, a usage wall with no readable quota.`
-        : "";
+      // The run just closed may have put a hold on an account with no readable
+      // quota; the log says when it ends, from the same reading the tick takes.
+      const hold = (yield* readWallHolds(
+        records.closedSince,
+        settings.wallHold,
+        seats,
+        DateTime.toDate(yield* DateTime.now),
+      )).find((one) => usageWallLabel(one.scope) === usageWallLabel(wall.scope));
+      const holdEnd =
+        hold === undefined
+          ? ""
+          : ` ${usageWallLabel(hold.scope)} is on break until ${clockLabel(hold.until)}, a usage wall with no readable quota.`;
       yield* tracker.log(
         task.id,
         `foreman: the author stopped on ${usageWallLabel(wall.scope)}'s usage wall ("${wall.text}"), which is not a failure of its rung. ${committed ? `Its uncommitted work is committed on ${labelFor(task.id)}.` : "It held no uncommitted work."} ${task.id} will not dispatch onto ${usageWallLabel(wall.scope)} again: ${takeover}.${holdEnd}`,
@@ -642,15 +644,21 @@ export const makeSettle = Effect.gen(function* () {
                     ),
                   ),
                 onSome: (hit) =>
-                  record(task, { _tag: "Walled", role: "review" }, pipelineOf(task)).pipe(
-                    Effect.andThen(stopAgents(worker)),
-                    Effect.andThen(
-                      tracker.log(
-                        task.id,
-                        `foreman: reviewer ${reviewer} stopped on ${usageWallLabel(hit.scope)}'s usage wall ("${hit.text}"), which is not a failure of its rung. ${task.id} stays in review and will not be read on ${usageWallLabel(hit.scope)} again.`,
+                  // The text stays on the run, so a hold the wall starts can say why.
+                  records
+                    .recordWall(task.id, "review", hit.text)
+                    .pipe(
+                      Effect.andThen(
+                        record(task, { _tag: "Walled", role: "review" }, pipelineOf(task)),
+                      ),
+                      Effect.andThen(stopAgents(worker)),
+                      Effect.andThen(
+                        tracker.log(
+                          task.id,
+                          `foreman: reviewer ${reviewer} stopped on ${usageWallLabel(hit.scope)}'s usage wall ("${hit.text}"), which is not a failure of its rung. ${task.id} stays in review and will not be read on ${usageWallLabel(hit.scope)} again.`,
+                        ),
                       ),
                     ),
-                  ),
               }),
             ),
             Match.when("Residue", () =>

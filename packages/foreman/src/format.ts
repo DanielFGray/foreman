@@ -1,6 +1,7 @@
 import { DateTime, Duration } from "effect";
 import { type Break, breakOf, exhausted, freeAt, type Pace, type Usage } from "./quota.ts";
 import { accountView, type Spends } from "./account.ts";
+import { usageWallLabel } from "./ladder.ts";
 import type { WallHold } from "./wall-hold.ts";
 
 /**
@@ -31,16 +32,19 @@ export const clockLabel = (at: Date, now: Date = new Date()): string => {
 
 /** Why no author starts on an account: when the break ends and the windows that put it there. */
 export const breakLabel = (onBreak: Break, now: Date = new Date()): string =>
-  `on break until ${clockLabel(onBreak.until, now)}: ${
-    onBreak.wall !== undefined
-      ? `a usage wall said "${onBreak.wall}"`
-      : onBreak.windows
-          .map(
-            (over) =>
-              `${over.window} ${usedLabel(over.usedPercent)} used, ${usedLabel(over.elapsedPercent)} elapsed`,
-          )
-          .join(", ")
-  }`;
+  `on break until ${clockLabel(onBreak.until, now)}: ${onBreak.windows
+    .map(
+      (over) =>
+        `${over.window} ${usedLabel(over.usedPercent)} used, ${usedLabel(over.elapsedPercent)} elapsed`,
+    )
+    .join(", ")}`;
+
+/** Why a usage wall holds seats of an account with no readable quota: when it ends and what the wall said. */
+export const holdLabel = (
+  hold: Pick<WallHold, "scope" | "until" | "wall">,
+  now: Date = new Date(),
+): string =>
+  `${usageWallLabel(hold.scope)} on break until ${clockLabel(hold.until, now)}: a usage wall said "${hold.wall}"`;
 
 /**
  * How long something has been still, coarsely: "40m", "5h", "4d".

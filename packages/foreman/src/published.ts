@@ -12,6 +12,7 @@
  */
 import { protectedHoldOf } from "./protected-hold.ts";
 import { accountView } from "./account.ts";
+import { holdLabel } from "./format.ts";
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
 import { EMPTY_FLEET, isLive, type FleetState } from "./dispatcher/index.ts";
 import type { Step } from "./dispatcher/steps.ts";
@@ -86,12 +87,18 @@ export const publishedOf = (
           ? null
           : {
               until: account.onBreak.until.toISOString(),
-              wall: account.onBreak.wall ?? null,
               windows: account.onBreak.windows.map((over) => ({
                 ...over,
                 until: over.until.toISOString(),
               })),
             },
+      holds: account.holds.map((hold) => ({
+        label: holdLabel(hold),
+        until: hold.until.toISOString(),
+        wall: hold.wall,
+        rungs: hold.rungs,
+        reviewers: hold.reviewers,
+      })),
       rungs: account.rungs,
       reviewers: account.reviewers,
     })),

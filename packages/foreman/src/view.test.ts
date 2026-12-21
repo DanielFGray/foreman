@@ -107,6 +107,7 @@ const provider = (
   reviewers,
   unreadable,
   onBreak: undefined,
+  holds: [],
 });
 
 const GO = spendsAccount({ vendor: "opencode", login: "go" });
@@ -642,6 +643,28 @@ describe("quota view and accounts", () => {
         (each) => each.column === "quota",
       ),
     ).toBe(false);
+  });
+
+  test("an unreadable account held by a usage wall is one row that shows the wall and its end", () => {
+    const zen = spendsAccount({ vendor: "opencode", login: "zen" });
+    const held = {
+      ...provider(zen, { plan: undefined, allowances: [] }, [], "no usage source"),
+      holds: [
+        {
+          account: "opencode zen",
+          scope: { _tag: "Account", account: "opencode zen" },
+          spends: zen,
+          until: new Date(Date.now() + 3_600_000),
+          wall: "Free usage limit reached.",
+          rungs: ["free"],
+          reviewers: [],
+        } satisfies Provider["holds"][number],
+      ],
+    };
+    const rows = rowsForView("quota", { ...state, providers: [held] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.label).toContain("on hold");
+    expect(rows[0]?.detail).toContain("Free usage limit reached.");
   });
 
   test("takes no key, because nothing on this row is the fix", () => {

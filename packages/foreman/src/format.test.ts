@@ -122,9 +122,10 @@ describe("quotaJson", () => {
       account: "anthropic subscription",
       scope: { _tag: "Account", account: "anthropic subscription" },
       spends: readings[0]!.spends,
-      detail: "oauth token expired",
       until: new Date("2026-09-08T04:30:00.000Z"),
       wall: "usage limit reached",
+      rungs: [],
+      reviewers: [],
     };
     const report = JSON.parse(
       quotaJson(

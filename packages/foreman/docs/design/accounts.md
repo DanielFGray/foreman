@@ -231,15 +231,20 @@ the ordinary rung is chosen again once the account resets.
   no source) starts no further work there for `wallHoldHours` (config, 24 by
   default) from the wall. No usage endpoint says when such an account has room,
   so the window is a default, not a reading. `wallHoldsOf` derives each hold from
-  the runs the wall ended, so a restart keeps it. `withWallHolds` applies it to
-  the readings. A hold has the scope of its wall: a metered wall holds the
-  account's metered seats, a wall on the free workspace pool holds its unmetered
-  seats, and each scope is a separate hold. The row carries only the seats in
-  its scope, and the row is on break with the wall's text.
+  the runs the wall ended, so a restart keeps it. Each account has one reading
+  row, and its holds are a field of that row (`Provider.holds`), so no reader
+  sees the account twice. An account whose seats are all unmetered still gets a
+  row for its hold (`accountsWithHolds`). A hold has the scope of its wall: a
+  metered wall holds the account's metered seats, a wall on the free workspace
+  pool holds its unmetered seats, and each scope is a separate hold that names
+  the seats it stops. The account's pace break (`onBreak`) is separate: a hold
+  never sets it.
   A held seat counts as spent (`walledSeats`), so the author search steps round
   it as it does round an exhausted allowance. It is not a pace break
   (`pacedSeats`), which holds a task instead of letting it climb. The hold is
-  published on the account and `foreman quota` prints it. Settling the wall
+  published on the account; `foreman quota`, `foreman queue`'s break line and
+  model advice read the same holds. Intake by hand reads only the account's
+  quota, so a hold does not stop it. Settling the wall
   stores its text on the run (`handOffWall`), since a screen-read wall has no
   text otherwise.
 - **A rung the allowance does not describe is marked `unmetered`.** A model on

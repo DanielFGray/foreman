@@ -1,10 +1,9 @@
 import { DateTime, Effect, Option } from "effect";
 import { roleOf, type RunRecord } from "tasks";
-import type { Spends } from "./account.ts";
+import { spendsName, type Spends } from "./account.ts";
 import { accountOf, seatsOnWall, usageWallScopeOf, type UsageWallScope } from "./ladder.ts";
 import type { Seats } from "./reviewers.ts";
-import type { Provider } from "./dispatcher/model.ts";
-import { type Break, usageSourceOf } from "./quota.ts";
+import { usageSourceOf } from "./quota.ts";
 
 /**
  * A stop on a usage wall that holds the seats it stopped for `wallHoldHours`.
@@ -16,9 +15,11 @@ export interface WallHold {
   /** The seats the wall stopped: a metered account, or an unmetered workspace pool. */
   readonly scope: UsageWallScope;
   readonly spends: Spends;
-  readonly detail: string;
   readonly until: Date;
   readonly wall: string;
+  /** The rungs and reviewers the wall stopped, by name. */
+  readonly rungs: ReadonlyArray<string>;
+  readonly reviewers: ReadonlyArray<string>;
 }
 
 /** The seat a walled run ran on: its reviewer for a review, its rung otherwise. */
@@ -56,9 +57,10 @@ export const wallHoldsOf = (
       account: accountOf(seat),
       scope,
       spends: seat.spends,
-      detail: source.detail,
       until,
       wall: Option.getOrElse(run.wall, () => "a usage wall with no text"),
+      rungs: seatsOnWall(seats.ladder, scope).map((one) => one.name),
+      reviewers: seatsOnWall(seats.reviewers, scope).map((one) => one.name),
     });
   }
   return [...holds.values()];
@@ -81,35 +83,26 @@ export const readWallHolds = <E>(
     Effect.map((walls) => wallHoldsOf(walls, seats, now, holdHours)),
   );
 
-/** The break a hold shows: its end and the wall's text, with no windows to show. */
-export const wallBreakOf = (hold: WallHold): Break => ({
-  until: hold.until,
-  windows: [],
-  wall: hold.wall,
-});
-
 /**
- * The readings with one row added per hold. A hold's row carries only the
- * seats its scope stops, so a rung outside the scope stays available: a free
- * workspace wall leaves the account's metered rungs dispatchable. The row is
- * spent (`walledSeats`) and on break with the wall's text. A hold's account may
- * have no reading row, since its seats may all be unmetered, so the row also
- * stands alone. Pure, so the tick, `foreman quota` and model advice agree.
+ * The accounts to read: those the seats meter, plus any account a hold names.
+ * An account whose seats are all unmetered (a free workspace pool) is not
+ * metered, yet its hold needs a row to sit on, so every account has one row
+ * and every hold has its account's row.
  */
-export const withWallHolds = (
-  providers: ReadonlyArray<Provider>,
+export const accountsWithHolds = (
+  metered: ReadonlyArray<Spends>,
   holds: ReadonlyArray<WallHold>,
-  seats: Seats,
-): ReadonlyArray<Provider> => [
-  ...providers,
-  ...holds.map((hold): Provider => ({
-    account: hold.account,
-    spends: hold.spends,
-    plan: undefined,
-    allowances: [],
-    rungs: seatsOnWall(seats.ladder, hold.scope).map((seat) => seat.name),
-    reviewers: seatsOnWall(seats.reviewers, hold.scope).map((seat) => seat.name),
-    unreadable: hold.detail,
-    onBreak: wallBreakOf(hold),
-  })),
+): ReadonlyArray<Spends> => [
+  ...metered,
+  ...holds
+    .map((hold) => hold.spends)
+    .filter(
+      (spends, at, all) =>
+        !metered.some((one) => spendsName(one) === spendsName(spends)) &&
+        all.findIndex((one) => spendsName(one) === spendsName(spends)) === at,
+    ),
 ];
+
+/** The holds that sit on `account`'s row. */
+export const holdsOn = (holds: ReadonlyArray<WallHold>, account: string): ReadonlyArray<WallHold> =>
+  holds.filter((hold) => hold.account === account);

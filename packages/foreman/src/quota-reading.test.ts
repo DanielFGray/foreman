@@ -49,6 +49,7 @@ describe("one-shot quota reading", () => {
             unreadable: null,
             windows: [{ window: "seven_day", usedPercent: 15, resetsAt: null }],
             onBreak: null,
+            holds: [],
             rungs: [],
             reviewers: [],
           },

@@ -65,7 +65,7 @@ import { store, RED_TARGET_LABEL, type Run } from "tasks";
 import { type AgentRun, Prompts } from "./prompt.ts";
 import { Machine } from "./machine.ts";
 import type { Power } from "./power-view.ts";
-import { DEFAULT_PACE, Quota, QuotaError } from "./quota.ts";
+import { DEFAULT_PACE, Quota, QuotaError, walledSeats } from "./quota.ts";
 import {
   Repository,
   type Branch,
@@ -5517,19 +5517,24 @@ describe("a spent account and the reviewers", () => {
     });
 
     describe("foreman queue's line", () => {
-      const notes = (quota: Layer.Layer<Quota>) =>
+      const notes = (
+        quota: Layer.Layer<Quota>,
+        world = new World(),
+        registry = registryOf(
+          [
+            testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
+            testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
+          ],
+          [],
+        ),
+      ) =>
         breakNotes.pipe(
           Effect.provide(
             Layer.mergeAll(
               quota,
+              Layer.succeed(Records, world.records),
               Layer.succeed(Settings, testSettings()),
-              registryOf(
-                [
-                  testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
-                  testRung("dear", { level: 1, harness: "opencode", model: "anthropic/claude" }),
-                ],
-                [],
-              ),
+              registry,
             ),
           ),
         );
@@ -5543,6 +5548,49 @@ describe("a spent account and the reviewers", () => {
           expect(lines).toHaveLength(1);
           expect(lines[0]).toContain("no author starts: openai subscription on break until");
           expect(lines[0]).toContain("seven_day 12% used, 5% elapsed");
+        }),
+      );
+
+      it.live("names a usage wall's hold on an account with no readable quota", () =>
+        Effect.gen(function* () {
+          const world = new World();
+          // Both rungs walled: the author has nowhere to climb, so it waits.
+          for (const [id, rung] of [
+            [1, "cheap"],
+            [2, "dear"],
+          ] as const) {
+            world.closedRuns.push({
+              ...landedRun(id, "ts-walled", new Date(Date.now() - 60 * 60_000)),
+              rung: Option.some(rung),
+              ending: Option.some("walled"),
+              outcome: Option.none(),
+              wall: Option.some("Free usage limit reached."),
+            });
+          }
+          const unreadable = Layer.succeed(Quota, {
+            usage: (spends: Spends) =>
+              Effect.fail(
+                new QuotaError({
+                  account: spendsName(spends),
+                  detail: "no usage source",
+                  permanent: true,
+                }),
+              ),
+          });
+          const lines = yield* notes(
+            unreadable,
+            world,
+            registryOf(
+              [
+                testRung("cheap", { harness: "opencode", model: "opencode/free-a" }),
+                testRung("dear", { level: 1, harness: "opencode", model: "opencode/free-b" }),
+              ],
+              [],
+            ),
+          );
+
+          expect(lines.length).toBeGreaterThan(0);
+          expect(lines.join("\n")).toContain("Free usage limit reached.");
         }),
       );
 
@@ -5923,8 +5971,71 @@ describe("a usage wall", () => {
       expect(world.spawned).toContainEqual(["ts-next", "author"]);
       expect(authoredBy(world.tasks.get("ts-next")!)).toBe("dear");
       // The published account shows why it is on break: the wall's text.
-      const held = state.providers.find((provider) => provider.onBreak?.wall !== undefined);
-      expect(held?.onBreak?.wall).toBe("Free usage limit reached.");
+      const held = state.providers.find((provider) => provider.holds.length > 0);
+      expect(held?.holds[0]?.wall).toBe("Free usage limit reached.");
+    }),
+  );
+
+  it.live("a free-pool hold stays on the pool across ticks, and the account shows one row", () =>
+    Effect.gen(function* () {
+      usePolicy({ ...ALLOWED, slots: 1 });
+      const pooled: Ladder = [
+        { ...ladder[0]!, unmetered: true },
+        {
+          ...ladder[0]!,
+          name: "paid",
+          model: "opencode/paid-model",
+          spends: spendsUnder("opencode", "opencode/paid-model"),
+          level: 2,
+        },
+      ];
+      const world = new World(item("ts-next", "open", ["size:1"]));
+      world.closedRuns.push({
+        ...landedRun(1, "ts-walled", new Date(Date.now() - 60 * 60_000)),
+        rung: Option.some("free"),
+        ending: Option.some("walled"),
+        outcome: Option.none(),
+        wall: Option.some("Free usage limit reached."),
+      });
+      // Every read fails for good, as zen's does: there is no usage endpoint.
+      const unreadable = Layer.succeed(Quota, {
+        usage: (spends: Spends) =>
+          Effect.fail(
+            new QuotaError({
+              account: spendsName(spends),
+              detail: "no usage source",
+              permanent: true,
+            }),
+          ),
+      });
+      const layer = Layer.provideMerge(
+        Dispatcher.Default,
+        Layer.mergeAll(
+          seatsLayer(pooled, []),
+          Layer.succeed(Fleet, world.fleet),
+          Layer.succeed(Records, world.records),
+          Layer.succeed(Tracker, world.tracker),
+          Layer.succeed(Repository, world.repository),
+          world.github,
+          unreadable,
+          fakeMachine,
+          prompts,
+          BunServices.layer,
+        ),
+      );
+      const state = yield* Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(dispatcher.tick),
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+        ),
+      ).pipe(Effect.provide(layer));
+
+      // One row for the account, with the hold on it, and only the pool's seat is spent.
+      expect(state.providers.map((provider) => provider.account)).toEqual(["opencode zen"]);
+      expect(walledSeats(state.providers).author).toEqual(new Set(["free"]));
+      expect(state.providers[0]?.onBreak).toBeUndefined();
+      const [row] = rowsForView("quota", state);
+      expect(row?.detail).toContain("Free usage limit reached.");
     }),
   );
 
