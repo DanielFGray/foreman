@@ -2,7 +2,7 @@ import { DateTime, Effect, Option, SubscriptionRef } from "effect";
 import type { CommitRangeInput } from "tasks";
 import { directBase, landedCommit, landingOf } from "../lap.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
-import { Paths, worktreeIn } from "../paths.ts";
+import { legacyWorktreeFolder, Paths, worktreeIn } from "../paths.ts";
 import { type AgentNode, type Pipeline, targetsOf } from "../pipeline.ts";
 import { Prompts } from "../prompt.ts";
 import { type Project, projectSet } from "../projects.ts";
@@ -198,7 +198,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     Effect.gen(function* () {
       // The task's route chooses where a new workspace goes. One that
       // exists is adopted wherever git has the branch out.
-      const directory = newWorkspace(paths.checkouts, yield* routeOf(task), project, task.id);
+      const directory = newWorkspace(paths.worktrees, yield* routeOf(task), project, task.id);
       return directory === undefined
         ? yield* fleet.attach({ task: task.id, repository: project.directory })
         : yield* fleet.open({
@@ -206,6 +206,7 @@ export const makeWorkspaces = Effect.gen(function* () {
             repository: project.directory,
             branch: labelFor(task.id),
             directory,
+            earlier: `${legacyWorktreeFolder(paths.checkouts, project.name)}/${task.id}`,
             onto: yield* targetOfTask(task),
           });
     });
@@ -337,16 +338,16 @@ export const makeWorkspaces = Effect.gen(function* () {
   const worktreeForTask = (
     worktrees: ReadonlyArray<Worktree>,
     task: Item,
-    project: Pick<Project, "name">,
+    project: Pick<Project, "name" | "directory">,
   ): Worktree | undefined => {
     const branch = labelFor(task.id);
+    const atForemansPaths = [
+      worktreeIn(paths.worktrees, project.directory, task.id),
+      `${legacyWorktreeFolder(paths.checkouts, project.name)}/${task.id}`,
+    ];
     return (
       worktrees.find((worktree) => worktree.branch === branch && !worktree.prunable) ??
-      worktrees.find(
-        (worktree) =>
-          worktree.path === worktreeIn(paths.checkouts, project.name, task.id) &&
-          !worktree.prunable,
-      )
+      worktrees.find((worktree) => atForemansPaths.includes(worktree.path) && !worktree.prunable)
     );
   };
 
@@ -379,7 +380,7 @@ export const makeWorkspaces = Effect.gen(function* () {
   const holdsWorkIn = (
     worktrees: ReadonlyArray<Worktree>,
     task: Item,
-    project: Pick<Project, "name">,
+    project: Pick<Project, "name" | "directory">,
   ) => {
     const holding = worktreeForTask(worktrees, task, project);
     return holding === undefined

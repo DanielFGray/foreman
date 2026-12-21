@@ -265,6 +265,31 @@ describe("resolveOpen", () => {
     });
   });
 
+  test("puts a detached worktree at the earlier path back on its branch", () => {
+    const earlier = { ...options, earlier: "/old/proj/ts-1" };
+    expect(resolveOpen([worktree("/old/proj/ts-1", undefined)], earlier)).toEqual({
+      kind: "restore",
+      path: "/old/proj/ts-1",
+    });
+  });
+
+  test("adopts the branch's worktree at neither of foreman's paths", () => {
+    const earlier = { ...options, earlier: "/old/proj/ts-1" };
+    expect(
+      resolveOpen(
+        [worktree("/old/proj/ts-1", undefined), worktree("/anywhere", "foreman/ts-1")],
+        earlier,
+      ),
+    ).toEqual({ kind: "adopt", path: "/anywhere" });
+  });
+
+  test("leaves another branch's worktree at the shared path alone", () => {
+    expect(resolveOpen([worktree("/state/proj/ts-1", "foreman-ts-1")], options)).toEqual({
+      kind: "occupied",
+      path: "/state/proj/ts-1",
+    });
+  });
+
   test("creates only where git has nothing live registered", () => {
     expect(resolveOpen([worktree("/state/proj/ts-1", "foreman/ts-1", true)], options)).toEqual({
       kind: "create",

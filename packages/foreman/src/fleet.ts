@@ -233,6 +233,12 @@ export interface OpenOptions {
   readonly directory: string;
 
   /**
+   * Where an earlier foreman put this task's worktree, which stays there; a
+   * detached worktree at either path is the task's, to put back on its branch.
+   */
+  readonly earlier?: string | undefined;
+
+  /**
    * The branch the task's route lands on, which a new branch is cut from and
    * records as its upstream; absent when it lands on the branch the checkout has
    * out, which the new branch then records.
@@ -475,6 +481,27 @@ export const labelFor = (task: string): string => `foreman/${task}`;
 /** The task a workspace belongs to, or undefined if it is not foreman's. */
 export const taskOf = (label: string): string | undefined =>
   label.startsWith("foreman/") ? label.slice("foreman/".length) : undefined;
+
+/** Keep folder names compatible with herdr-app's worktree mod. */
+export const branchSlug = (branch: string): string =>
+  branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+
+const SLUG_PREFIX = `${branchSlug(labelFor(""))}-`;
+
+/**
+ * The task ids that could own a worktree folder name, best guess last; none
+ * when the name is not foreman's (herdr-app's own worktrees share the folder).
+ * The slug cannot be undone: an issue id `<project>#<n>` slugs to
+ * `foreman-<project>-<n>`, so a name starting with the project's name offers
+ * that issue id after the plain one.
+ */
+export const worktreeTaskIds = (name: string, project: string): ReadonlyArray<string> => {
+  if (!name.startsWith(SLUG_PREFIX) || name.length === SLUG_PREFIX.length) return [];
+  const plain = name.slice(SLUG_PREFIX.length);
+  return plain.startsWith(`${project}-`)
+    ? [plain, `${project}#${plain.slice(project.length + 1)}`]
+    : [plain];
+};
 
 /** What a wait on a task's agents does next: wait on a turn, wait for the store, or return. */
 export type WaitStep = "turn" | "idle" | "done";

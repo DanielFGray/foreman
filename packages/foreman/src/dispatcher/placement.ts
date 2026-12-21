@@ -322,13 +322,13 @@ export const readyToLand = (pipeline: Pipeline, task: Item, worker: Worker | und
  * works on the operator's own branch, which attaches to the checkout as it is.
  */
 export const newWorkspace = (
-  checkouts: string,
+  worktrees: string,
   workspace: Workspace | undefined,
-  project: Pick<Project, "name" | "directory">,
+  project: Pick<Project, "directory">,
   task: string,
 ): string | undefined =>
   workspace === "none"
     ? undefined
     : workspace === "branch"
       ? project.directory
-      : worktreeIn(checkouts, project.name, task);
+      : worktreeIn(worktrees, project.directory, task);

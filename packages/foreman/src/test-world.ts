@@ -51,6 +51,7 @@ export const worldEnvironment = (world: World): Environment => ({
   TASKS_DB: join(world.scratch, "tasks.db"),
   XDG_CONFIG_HOME: join(world.scratch, "config"),
   XDG_DATA_HOME: join(world.scratch, "data"),
+  FOREMAN_WORKTREES: join(world.scratch, "worktrees"),
   XDG_STATE_HOME: join(world.scratch, "state"),
   GIT_CONFIG_GLOBAL: gitConfigOf(world.scratch),
   GIT_CONFIG_NOSYSTEM: "1",

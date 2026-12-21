@@ -27,6 +27,7 @@ describe("worldEnvironment", () => {
     expect(env.TMPDIR).toBe("/s/tmp");
     expect(env.XDG_CONFIG_HOME).toBe("/s/config");
     expect(env.XDG_DATA_HOME).toBe("/s/data");
+    expect(env.FOREMAN_WORKTREES).toBe("/s/worktrees");
     expect(env.XDG_STATE_HOME).toBe("/s/state");
   });
 

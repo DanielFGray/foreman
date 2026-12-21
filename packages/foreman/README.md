@@ -178,7 +178,7 @@ queue never starts one on its own.
 
 Where else an agent works is the project's pipeline: in your checkout on the
 task's branch, in a worktree of its own under
-`$XDG_DATA_HOME/foreman/worktrees/`, or directly on your branch, as its
+`~/.herdr/worktrees/`, or directly on your branch, as its
 workspace blocks say. A task branch starts at the tip of the branch it lands on. In a
 worktree, the author prompt forbids touching the main checkout or switching
 branches.
@@ -670,9 +670,17 @@ appended to the task's own task history with its role and agent kind, and with
 the model when the agent integration reports one — the record travels with the
 task, which is what makes attempts comparable once it lands.
 
-Worktrees live under `$XDG_DATA_HOME/foreman/worktrees/<project>/<task>`, out of
-the repository — an in-tree worktree would mean editing `.gitignore` in every
-project foreman touches.
+Worktrees live under `~/.herdr/worktrees/<repo>/foreman-<task>` (set
+`FOREMAN_WORKTREES` to move the root), out of the repository — an in-tree
+worktree would mean editing `.gitignore` in every project foreman touches. That
+is where herdr-app's worktree mod puts its own, so both tools, editors and file
+pickers find the same checkouts. `<repo>` is the folder name of the project's
+checkout, which can differ from the project's name; the second part is the
+branch `foreman/<task>` with each run of characters outside `[A-Za-z0-9._-]`
+replaced by `-`. A worktree made before this layout stays at
+`$XDG_DATA_HOME/foreman/worktrees/<project>/<task>` until its task closes;
+foreman finds a task's worktree by its branch, so it keeps working. The proving
+checkout stays at `$XDG_DATA_HOME/foreman/verify/<project>`.
 
 ## Running it
 

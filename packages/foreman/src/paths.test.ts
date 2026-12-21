@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "@effect/vitest";
 import { dirname, join } from "node:path";
-import { commandKindsPath, resolve } from "./paths.ts";
+import { commandKindsPath, legacyWorktreeFolder, resolve, worktreeIn } from "./paths.ts";
 
 const saved = {
   state: process.env["XDG_STATE_HOME"],
   data: process.env["XDG_DATA_HOME"],
   commands: process.env["FOREMAN_COMMANDS"],
+  worktrees: process.env["FOREMAN_WORKTREES"],
 };
 
 afterEach(() => {
@@ -13,6 +14,7 @@ afterEach(() => {
     ["XDG_STATE_HOME", saved.state],
     ["XDG_DATA_HOME", saved.data],
     ["FOREMAN_COMMANDS", saved.commands],
+    ["FOREMAN_WORKTREES", saved.worktrees],
   ] as const) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -32,6 +34,7 @@ describe("the test environment", () => {
       paths.floorLayout,
       paths.published,
       paths.checkouts,
+      paths.worktrees,
     ]) {
       expect(path.startsWith(home)).toBe(false);
     }
@@ -52,6 +55,26 @@ describe("checkouts", () => {
   test("follow XDG_DATA_HOME", () => {
     process.env["XDG_DATA_HOME"] = "/data";
     expect(resolve().checkouts).toBe("/data/foreman");
+  });
+});
+
+describe("worktrees", () => {
+  test("a new task's worktree sits where herdr-app puts its own: <repo>/<branch slug>", () => {
+    // The repo folder is the checkout's, not the project's name.
+    expect(worktreeIn("/home/u/.herdr/worktrees", "/build/my-checkout", "ts-1a2b3c")).toBe(
+      "/home/u/.herdr/worktrees/my-checkout/foreman-ts-1a2b3c",
+    );
+  });
+
+  test("default to ~/.herdr/worktrees, and FOREMAN_WORKTREES names another", () => {
+    delete process.env["FOREMAN_WORKTREES"];
+    expect(resolve().worktrees).toBe(join(process.env["HOME"] ?? "", ".herdr", "worktrees"));
+    process.env["FOREMAN_WORKTREES"] = "/w";
+    expect(resolve().worktrees).toBe("/w");
+  });
+
+  test("an earlier worktree's folder stays under the checkouts directory", () => {
+    expect(legacyWorktreeFolder("/data/foreman", "app")).toBe("/data/foreman/worktrees/app");
   });
 });
 
