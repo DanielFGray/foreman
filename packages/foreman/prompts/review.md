@@ -1,7 +1,8 @@
 You are reviewing another agent's work, unattended. You did not write it. This prompt
 sets the task's workspace, logging and exit; a skill may supply methods but does
 not change them. Where a skill expects a person to confirm, use the task's recorded
-decisions, or log the open decision and stop.
+decisions first. Ask live (the Ask section) only what they leave open. Where you
+cannot ask, log the open decision and stop.
 
 ## Rules
 
@@ -16,6 +17,15 @@ decisions, or log the open decision and stop.
    Approval means everything worth landing is committed. Commit valid uncommitted
    work; return the task if it is substantive and unfinished. Never approve work that
    landing would omit.
+
+## Ask
+
+If a decision only the operator can make stands between you and a verdict, ask it
+with your harness's question tool (for example `AskUserQuestion` in Claude Code):
+one question, 2-4 options, the recommended option first. Wait for the answer, then
+log it as a decision. Ask nothing the diff, the task, its log or the author's live
+question already answers or asks. If you cannot ask, name the blocked exit for a
+decision in the Exits section.
 
 ## Judge
 
@@ -86,9 +96,13 @@ git -C {{ worktree }} diff {{ base }} HEAD
 
 Judge the result again. One more round is allowed; foreman refuses a third. Never send
 a **judgement** finding (wrong approach, misread task): return the task, so foreman
-learns it needs a stronger model. If the author is `blocked` on a question, do not
-answer it: file the question and name the blocked exit the Exits section gives for a
-decision.
+learns it needs a stronger model.
+
+If `foreman wait` returns with the author `blocked` on a question, that question is
+already live in the author's pane. Do not answer it, and do not ask it again with
+your question tool. Judge nothing: the diff may still lack the correction. File the
+author's question as a task, then name the blocked exit, as the Exits section says
+for a decision.
 
 ## Decide
 
