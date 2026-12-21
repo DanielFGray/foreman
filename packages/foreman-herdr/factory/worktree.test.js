@@ -25,37 +25,37 @@ import {
   worktreeRemoveArgs,
 } from "./worktree.js";
 
-describe("worktree path agreement with foreman (ts-12fb21)", () => {
+describe("worktree path agreement with foreman", () => {
   test("default root and branch slug match foreman's worktreeIn", () => {
-    const home = "/home/dan";
+    const home = "/home/u";
     const root = resolveWorktreeRoot(null, home);
-    expect(root).toBe("/home/dan/.herdr/worktrees");
+    expect(root).toBe("/home/u/.herdr/worktrees");
     expect(DEFAULT_WORKTREES_DIR).toBe("~/.herdr/worktrees");
 
-    const repo = repoFromRevParse("/home/dan/build/foreman-checkout", "/home/dan/build/foreman-checkout/.git");
+    const repo = repoFromRevParse("/home/u/build/foreman-checkout", "/home/u/build/foreman-checkout/.git");
     expect(repo).toEqual({
-      top: "/home/dan/build/foreman-checkout",
-      main: "/home/dan/build/foreman-checkout",
+      top: "/home/u/build/foreman-checkout",
+      main: "/home/u/build/foreman-checkout",
       name: "foreman-checkout",
       linked: false,
       kind: "main",
     });
 
     const fromMod = worktreePath(root, repo.name, "foreman/ts-13932a");
-    const fromForeman = worktreeIn(root, "/home/dan/build/foreman-checkout", "ts-13932a");
+    const fromForeman = worktreeIn(root, "/home/u/build/foreman-checkout", "ts-13932a");
     expect(fromMod).toBe(fromForeman);
-    expect(fromMod).toBe("/home/dan/.herdr/worktrees/foreman-checkout/foreman-ts-13932a");
+    expect(fromMod).toBe("/home/u/.herdr/worktrees/foreman-checkout/foreman-ts-13932a");
   });
 
   test("honors custom worktrees.directory in settings.json and rejects relative paths", () => {
-    expect(resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "~/wt/" } }), "/home/dan")).toBe(
-      "/home/dan/wt",
+    expect(resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "~/wt/" } }), "/home/u")).toBe(
+      "/home/u/wt",
     );
-    expect(resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "/srv/wt/" } }), "/home/dan")).toBe(
+    expect(resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "/srv/wt/" } }), "/home/u")).toBe(
       "/srv/wt",
     );
-    expect(() => resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "relative/wt" } }), "/home/dan")).toThrow();
-    expect(() => resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "   " } }), "/home/dan")).toThrow();
+    expect(() => resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "relative/wt" } }), "/home/u")).toThrow();
+    expect(() => resolveWorktreeRoot(JSON.stringify({ worktrees: { directory: "   " } }), "/home/u")).toThrow();
   });
 
   test("branchSlug handles slashes, unicode, and symbol-only names", () => {
@@ -68,10 +68,10 @@ describe("worktree path agreement with foreman (ts-12fb21)", () => {
 describe("repoFromRevParse", () => {
   test("detects linked worktrees and hidden .bare repos", () => {
     expect(
-      repoFromRevParse("/home/dan/.herdr/worktrees/app/feat-x", "/home/dan/build/app/.git"),
+      repoFromRevParse("/home/u/.herdr/worktrees/app/feat-x", "/home/u/build/app/.git"),
     ).toEqual({
-      top: "/home/dan/.herdr/worktrees/app/feat-x",
-      main: "/home/dan/build/app",
+      top: "/home/u/.herdr/worktrees/app/feat-x",
+      main: "/home/u/build/app",
       name: "app",
       linked: true,
       kind: "linked",
@@ -160,9 +160,9 @@ describe("filtering, formatting, git args, and overlay spec", () => {
   });
 
   test("tildePath shortens home prefix", () => {
-    expect(tildePath("/home/dan/.herdr/worktrees/app", "/home/dan")).toBe("~/.herdr/worktrees/app");
-    expect(tildePath("/home/dan", "/home/dan")).toBe("~");
-    expect(tildePath("/home/daniel/app", "/home/dan")).toBe("/home/daniel/app");
+    expect(tildePath("/home/u/.herdr/worktrees/app", "/home/u")).toBe("~/.herdr/worktrees/app");
+    expect(tildePath("/home/u", "/home/u")).toBe("~");
+    expect(tildePath("/home/uiel/app", "/home/u")).toBe("/home/uiel/app");
   });
 
   test("formatAgo formats minutes, hours, days, months", () => {

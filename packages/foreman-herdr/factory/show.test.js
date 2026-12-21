@@ -188,12 +188,12 @@ describe("openTerminalMenu and openMenu", () => {
 
   test("openSpaceMenu probes git checkout state and adds worktree actions for linked worktrees", async () => {
     spaceList = [
-      { id: "s1", name: "feat", folder: "/home/dan/.herdr/worktrees/app/feat", machine: "box", tabs: [{ id: "tab1" }] },
+      { id: "s1", name: "feat", folder: "/home/u/.herdr/worktrees/app/feat", machine: "box", tabs: [{ id: "tab1" }] },
     ];
-    paneList = [{ pane: "p1", tab: "tab1", terminal: "t1", cwd: "/home/dan/.herdr/worktrees/app/feat" }];
+    paneList = [{ pane: "p1", tab: "tab1", terminal: "t1", cwd: "/home/u/.herdr/worktrees/app/feat" }];
     execReply = async (_cmd, args) => {
-      if (args.includes("--show-toplevel")) return { code: 0, stdout: "/home/dan/.herdr/worktrees/app/feat\n", stderr: "" };
-      if (args.includes("--git-common-dir")) return { code: 0, stdout: "/home/dan/build/app/.git\n", stderr: "" };
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: "/home/u/.herdr/worktrees/app/feat\n", stderr: "" };
+      if (args.includes("--git-common-dir")) return { code: 0, stdout: "/home/u/build/app/.git\n", stderr: "" };
       return { code: 1, stdout: "", stderr: "" };
     };
     await openSpaceMenu({ title: "feat", ids: ["s1"], omitSelect: true });
