@@ -11,6 +11,8 @@ import {
   runsOfCommand,
 } from "./runs-commits.ts";
 import { Tracker, logText } from "./tracker.ts";
+import { projectList } from "./project-command.ts";
+import { idleDaysOf, pruneCandidates } from "./prune-candidates.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
@@ -391,6 +393,34 @@ export const listCommand = Command.make("list", { project: inProject, json }, (a
     }
   }),
 ).pipe(Command.withDescription("Print every task of a project from its tracker"));
+
+/**
+ * The next prune batch: open tasks across every registered project that no
+ * update or log has touched for 30 days, oldest first, at most 20. A read only:
+ * it writes nothing, and the caller decides what to do with each task.
+ */
+export const pruneCandidatesCommand = Command.make("prune-candidates", { json }, ({ json }) =>
+  Effect.gen(function* () {
+    const tracker = yield* Tracker;
+    const projects = yield* projectList;
+    const items = (yield* Effect.forEach(projects, (project) =>
+      tracker.list({ project: project.name }),
+    )).flat();
+    const now = new Date(yield* Clock.currentTimeMillis);
+    const batch = pruneCandidates(items, now);
+    if (json) return yield* Console.log(JSON.stringify(batch.map(plainOptions)));
+    if (batch.length === 0) return yield* Console.log("no prune candidates");
+    for (const item of batch) {
+      yield* Console.log(
+        `${item.id} [${item.project}] idle ${idleDaysOf(item, now)}d p${item.priority} ${item.title}`,
+      );
+    }
+  }),
+).pipe(
+  Command.withDescription(
+    "Print the next prune batch: open tasks idle 30+ days in registered projects, oldest first",
+  ),
+);
 
 /**
  * A closed run as `foreman runs --json` prints it: the record, with its role
