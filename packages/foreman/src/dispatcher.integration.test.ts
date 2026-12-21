@@ -987,8 +987,12 @@ class World {
         { path: "/build/test", branch: this.checkedOut ?? "main", prunable: false },
         ...[...this.linkedWorktrees].map(([path, branch]) => ({ path, branch, prunable: false })),
       ]),
-    detachedWorktrees: (_directory: string, folder: string) =>
-      Effect.succeed([...this.detached].filter((path) => path.startsWith(`${folder}/`))),
+    detachedWorktrees: (_directory: string, folders: ReadonlyArray<string>) =>
+      Effect.succeed(
+        [...this.detached].filter((path) =>
+          folders.some((folder) => path.startsWith(`${folder}/`)),
+        ),
+      ),
     removeIfSpent: (_directory: string, path: string) =>
       this.write("repository.removeIfSpent", () => {
         this.removedDetached.push(path);
@@ -1280,6 +1284,7 @@ const layerFor = (
   // The change signals `run` listens to. Silent, only its poll and wakes tick.
   signals: Layer.Layer<Signals> = Signals.silent,
   quota = quotaSpending([]),
+  prompts: Layer.Layer<Prompts> = promptText,
 ) =>
   Layer.provideMerge(
     Dispatcher.Default,
@@ -1292,7 +1297,7 @@ const layerFor = (
       world.github,
       quota,
       fakeMachine,
-      Layer.merge(promptText, paths),
+      Layer.merge(prompts, paths),
       signals,
       BunServices.layer,
     ),
@@ -2012,15 +2017,21 @@ describe("Dispatcher tick", () => {
         item("ts-closed", "done", []),
         item("ts-live", "in_progress", [], "test", [authorDone("cheap")]),
       );
+      const earlier = legacyWorktreeFolder(resolve().checkouts, "test");
       world.detached.push(
         `${folder}/foreman-ts-closed`,
         `${folder}/foreman-ts-live`,
         `${folder}/herdr-own`,
+        `${earlier}/ts-closed`,
+        `${earlier}/ts-live`,
       );
 
       yield* tick(world);
 
-      expect(world.removedDetached).toEqual([`${folder}/foreman-ts-closed`]);
+      expect(world.removedDetached).toEqual([
+        `${folder}/foreman-ts-closed`,
+        `${earlier}/ts-closed`,
+      ]);
     }),
   );
 
@@ -3891,21 +3902,6 @@ describe("naming an exit", () => {
       }),
     );
   });
-
-  it.live("reads the worktrees directory from the Paths service it is given", () =>
-    Effect.gen(function* () {
-      const base = resolve();
-      const paths = Layer.succeed(Paths, { ...base, worktrees: "/scratch/worktrees" });
-      const task = item("ts-paths", "open", []);
-      const world = new World(task);
-
-      yield* Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
-        Effect.provide(layerFor(world, undefined, paths)),
-      );
-
-      expect(world.opened[0]).toBe("/scratch/worktrees/test/foreman-ts-paths");
-    }),
-  );
 
   it.live("an author's done sends the task to review", () =>
     Effect.gen(function* () {
@@ -8048,19 +8044,55 @@ describe("a route's workspace blocks", () => {
     }),
   );
 
-  it.live("worktree: a worktree on its branch at the earlier folder is still found", () =>
-    Effect.gen(function* () {
-      draw(EXAMPLE_PIPELINES.worktree.nodes);
-      const task = item("ts-old-folder", "in_progress", [], "test", [authorRun("cheap")]);
-      const world = new World(task);
-      const worktree = `${legacyWorktreeFolder(resolve().checkouts, "test")}/${task.id}`;
-      world.linkedWorktrees.set(worktree, `foreman/${task.id}`);
-      world.dirty.add(worktree);
+  it.live(
+    "a new worktree and the printed prompt both use the worktrees root and the checkout's folder",
+    () =>
+      Effect.gen(function* () {
+        draw(EXAMPLE_PIPELINES.worktree.nodes);
+        // The checkout's folder differs from the project's name, and the two roots differ.
+        usePolicy({ ...ALLOWED, projects: { test: { checkout: "/build/checkout-folder" } } });
+        const base = resolve();
+        const paths = Layer.succeed(Paths, {
+          ...base,
+          worktrees: "/scratch/worktrees",
+          checkouts: "/scratch/checkouts",
+        });
+        const printed = Layer.succeed(Prompts, {
+          ...Effect.runSync(Effect.service(Prompts).pipe(Effect.provide(promptText))),
+          agent: (_block: AgentNode, run: AgentRun) => Effect.succeed(run.worktree),
+        });
+        const expected = "/scratch/worktrees/checkout-folder/foreman-ts-paths";
+        const task = item("ts-paths", "open", []);
+        const world = new World(task);
+        const layer = layerFor(world, undefined, paths, undefined, undefined, printed);
 
-      yield* diagnose(world, task.id);
-      expect(world.spawned).toEqual([[task.id, "author"]]);
-    }),
+        // One dispatcher, so the prompt reads the state the tick built.
+        const text = yield* Dispatcher.use((dispatcher) =>
+          dispatcher.tick.pipe(Effect.flatMap(() => dispatcher.prompt("author", task.id))),
+        ).pipe(Effect.provide(layer));
+        expect(world.opened[0]).toBe(expected);
+        expect(text).toBe(expected);
+      }),
   );
+
+  for (const [where, branchOf] of [
+    ["on its branch", (task: string) => `foreman/${task}`],
+    ["left off its branch", () => undefined],
+  ] as const) {
+    it.live(`worktree: a worktree ${where} at the earlier folder is opened where it is`, () =>
+      Effect.gen(function* () {
+        draw(EXAMPLE_PIPELINES.worktree.nodes);
+        const task = item("ts-old-folder", "open", []);
+        const world = new World(task);
+        const old = `${legacyWorktreeFolder(resolve().checkouts, "test")}/${task.id}`;
+        world.linkedWorktrees.set(old, branchOf(task.id));
+
+        yield* tick(world);
+
+        expect(world.opened[0]).toBe(old);
+      }),
+    );
+  }
 
   it.live("direct: queued tasks whose author runs recorded no base hold nothing", () =>
     Effect.gen(function* () {

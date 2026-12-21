@@ -150,9 +150,8 @@ export const worktreeFolderIn = (worktrees: string, repository: string): string 
 
 /**
  * Where a task's new worktree goes: `<worktrees>/<repo>/<branch slug>`, as
- * herdr-app's worktree mod places its own. The slug is the task's branch
- * (`foreman/<task>`) with each run of characters outside `[A-Za-z0-9._-]`
- * replaced by `-` and the ends trimmed, so `foreman/ts-1` is `foreman-ts-1`.
+ * herdr-app's worktree mod places its own, with the task's branch as the slug
+ * (`branchSlug`).
  *
  * Outside the repository: an in-tree worktree would mean editing .gitignore in
  * every project foreman touches. A task's existing worktree is found by its

@@ -144,7 +144,7 @@ export const makeCommands = Effect.gen(function* () {
         const { pipelines } = yield* SubscriptionRef.get(state);
         const workspace = workspaceOf(pipelines, task);
         const worktree =
-          newWorkspace(paths.checkouts, workspace, project, task.id) ?? project.directory;
+          newWorkspace(paths.worktrees, workspace, project, task.id) ?? project.directory;
         const base =
           role === "author" ? yield* authorBaseOf(task, project) : yield* baseOf(task, project);
         if (!base) return undefined;

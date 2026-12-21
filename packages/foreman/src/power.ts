@@ -5,7 +5,7 @@
  * reads `/proc` and hands the text here.
  */
 import { Option, Schema as S } from "effect";
-import { taskOfWorktreeName } from "./fleet.ts";
+import { worktreeTaskIds } from "./fleet.ts";
 import { folderName } from "./projects.ts";
 import type {
   PowerKill,
@@ -249,8 +249,11 @@ export const attributePath = (cwd: string, places: Places): Attribution | null =
   const shared = trimmed(places.worktrees);
   if (path.startsWith(`${shared}/`)) {
     const [repo, name] = path.slice(shared.length + 1).split("/");
-    const task = name === undefined ? undefined : taskOfWorktreeName(name);
     const owner = places.projects.find(({ directory }) => folderName(directory) === repo);
+    const task =
+      owner === undefined || name === undefined
+        ? undefined
+        : worktreeTaskIds(name, owner.name).at(-1);
     if (owner !== undefined && task !== undefined) return { project: owner.name, task };
   }
   const checkouts = trimmed(places.checkouts);

@@ -2773,7 +2773,8 @@ layer(services, { excludeTestServices: true })("detached worktrees", (it) => {
     writeFileSync(join(repo, "a.txt"), "a\n");
     yield* git(repo, "add", "a.txt");
     yield* git(repo, "commit", "-qm", "initial");
-    const stray = () => Repository.use((repository) => repository.detachedWorktrees(repo, folder));
+    const stray = () =>
+      Repository.use((repository) => repository.detachedWorktrees(repo, [folder]));
     const removeIfSpent = (path: string) =>
       Repository.use((repository) => repository.removeIfSpent(repo, path));
     return { repo, folder, stray, removeIfSpent };

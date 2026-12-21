@@ -178,6 +178,13 @@ describe("attributePath", () => {
     });
   });
 
+  test("a worktree of an issue task names the issue id, not its slug", () => {
+    expect(attributePath("/home/.herdr/worktrees/app/foreman-app-7", where)).toEqual({
+      project: "app",
+      task: "app#7",
+    });
+  });
+
   test("a verify checkout names its project and no task", () => {
     expect(attributePath("/data/foreman/verify/app", where)).toEqual({
       project: "app",

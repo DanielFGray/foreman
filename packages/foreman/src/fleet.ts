@@ -479,6 +479,7 @@ export const taskOf = (label: string): string | undefined =>
 /**
  * A branch as a folder name, as herdr-app's worktree mod makes it: each run of
  * characters outside `[A-Za-z0-9._-]` becomes `-`, and the ends are trimmed.
+ * `foreman/ts-1` is `foreman-ts-1`.
  */
 export const branchSlug = (branch: string): string =>
   branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -486,11 +487,20 @@ export const branchSlug = (branch: string): string =>
 /** What every task worktree's folder name starts with: `foreman-`. */
 const SLUG_PREFIX = `${branchSlug(labelFor(""))}-`;
 
-/** The task a worktree folder name belongs to, or none: herdr-app's own worktrees share the folder. */
-export const taskOfWorktreeName = (name: string): string | undefined =>
-  name.startsWith(SLUG_PREFIX) && name.length > SLUG_PREFIX.length
-    ? name.slice(SLUG_PREFIX.length)
-    : undefined;
+/**
+ * The task ids that could own a worktree folder name, best guess last; none
+ * when the name is not foreman's (herdr-app's own worktrees share the folder).
+ * The slug cannot be undone: an issue id `<project>#<n>` slugs to
+ * `foreman-<project>-<n>`, so a name starting with the project's name offers
+ * that issue id after the plain one.
+ */
+export const worktreeTaskIds = (name: string, project: string): ReadonlyArray<string> => {
+  if (!name.startsWith(SLUG_PREFIX) || name.length === SLUG_PREFIX.length) return [];
+  const plain = name.slice(SLUG_PREFIX.length);
+  return plain.startsWith(`${project}-`)
+    ? [plain, `${project}#${plain.slice(project.length + 1)}`]
+    : [plain];
+};
 
 /** What a wait on a task's agents does next: wait on a turn, wait for the store, or return. */
 export type WaitStep = "turn" | "idle" | "done";
