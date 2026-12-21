@@ -105,8 +105,9 @@ git reads (`scripts/first-reading.ts` measures the wait).
   agent the plan starts this tick; every free slot shares one reason, no power
   when an agent step waits for power, else no input. The web floor draws every
   stage and every slot (`stallText` in `src/floor-view.ts`); the herdr card
-  says every stage in the same words (`packages/foreman-herdr/factory/stalls.js`)
-  and colours the ones that hold work back, and the herdr floor's top bar says
+  says, in the same words (`packages/foreman-herdr/factory/stalls.js`), each
+  stage that has work or a reason, leaves out a stage with no input and nothing
+  held, and colours the ones that hold work back; the herdr floor's top bar says
   how many slots are free and why, or that all work, and each slot's task or
   reason in its tooltip.
 - **Alerts** are what needs the operator: a failed dispatcher, a policy file

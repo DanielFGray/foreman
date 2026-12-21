@@ -24,7 +24,7 @@ describe("stallText", () => {
 });
 
 describe("stallLines", () => {
-  test("says every stage in order, and marks the ones that hold work back", () => {
+  test("says each stage with work or a reason, in order, and marks the ones that hold work back", () => {
     const lines = stallLines({
       queue: { _tag: "output-full", waitsOn: "author" },
       author: { _tag: "no-power", accounts: ["acct-a"], freeAt: null },
@@ -36,9 +36,13 @@ describe("stallLines", () => {
       ["queue: output full: waits on author", true],
       ["author: no power: acct-a, return unknown", true],
       ["review: working", false],
-      ["proof: no input", false],
       ["landing: no input: 1 held, the checkout is held", false],
     ]);
+  });
+
+  test("gives a project with no work and nothing held no lines", () => {
+    const idle = { _tag: "no-input", waiting: 0, why: null };
+    expect(stallLines({ queue: idle, author: idle, review: idle })).toEqual([]);
   });
 });
 

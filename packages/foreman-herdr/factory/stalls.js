@@ -5,13 +5,18 @@
 
 // Each stage's stall (`stageStalls` in foreman's `src/stalls.ts`), in stage
 // order, as `{ stage, text, stopped }`: `stopped` when the stage holds work
-// back (no power, or its output full).
+// back (no power, or its output full). A stage with no work and nothing held
+// gets no line: a card says only what is moving or why it is not.
 export const stallLines = (stalls) =>
-  Object.entries(stalls).map(([stage, stall]) => ({
-    stage,
-    text: `${stage}: ${stallText(stall)}`,
-    stopped: stall._tag === "no-power" || stall._tag === "output-full",
-  }));
+  Object.entries(stalls)
+    .filter(([, stall]) => !isIdle(stall))
+    .map(([stage, stall]) => ({
+      stage,
+      text: `${stage}: ${stallText(stall)}`,
+      stopped: stall._tag === "no-power" || stall._tag === "output-full",
+    }));
+
+const isIdle = (stall) => stall._tag === "no-input" && stall.why === null;
 
 // A stall in one line.
 export const stallText = (stall) => {
