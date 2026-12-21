@@ -61,12 +61,13 @@ note does not, even one saying the cause remains. A different error restarts the
 identical count but not the run: three failures of any text hold the task too.
 That cap bounds the lines a run writes, because each line is a store write that
 wakes the dispatcher, and an error whose text changes each try (a temp path, a
-pid) would otherwise write a line per try without end. A reading takes each
-issue's latest comments from the tracker's snapshot (`recentLogs`), so the tally
-costs no read per task; the cap stays under the comments a snapshot holds, so a
-reading sees it reached. While serve runs, `foreman status` prints serve's
-published reading instead of taking its own, so it carries the dispatcher's
-state.
+pid) would otherwise write a line per try without end. On GitHub and Linear a
+reading counts from the latest comments the tracker's snapshot holds, so the
+tally costs no read per task; the cap stays under that window, so a reading sees
+it reached. Enough notes after a hold push its failure lines out of the window,
+and the task is offered again until it fails back into a hold. While serve
+runs, `foreman status` prints serve's published reading instead of taking its
+own, so it carries the dispatcher's state.
 
 The wake queue holds no state: it only ends the poll wait early. Three
 things put a wake in it: `commanded` in the dispatcher's own process, a write to
