@@ -1680,17 +1680,17 @@ export class Repository extends Context.Service<Repository>()("Repository", {
         }),
 
       /**
-       * Whether a commit in `base..tip` reverses `commit`: a `git revert` of
-       * it. Read from the patch, not the message, and with no diff context:
+       * Whether a commit after `commit`, up to `tip`, reverses it: a `git
+       * revert` of it. Read from the patch, not the message, and with no diff context:
        * a revert restores the lines `commit` added and removed, but an
        * intervening commit may have changed a line near the hunk, so the
        * revert's context need not match the reverse of `commit`'s diff.
        */
-      reverses: (directory: string, commit: string, base: string, tip: string) =>
+      reverses: (directory: string, commit: string, tip: string) =>
         Effect.gen(function* () {
           const reverse = yield* reversePatchId(directory, commit);
           if (reverse === undefined) return false;
-          const ids = yield* patchIds(directory, "-U0", `${base}..${tip}`);
+          const ids = yield* patchIds(directory, "-U0", `${commit}..${tip}`);
           return [...ids.values()].includes(reverse);
         }),
 

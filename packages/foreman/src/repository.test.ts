@@ -2894,7 +2894,7 @@ layer(services, { excludeTestServices: true })("Repository commit tracing", (it)
       yield* git(root, "revert", "--no-edit", fix);
       const tip = yield* git(root, "rev-parse", "HEAD");
       const reverses = (candidate: string) =>
-        Repository.use((repository) => repository.reverses(root, candidate, candidate, tip));
+        Repository.use((repository) => repository.reverses(root, candidate, tip));
       expect(yield* reverses(fix)).toBe(true);
       expect(yield* reverses(kept)).toBe(false);
     }),
@@ -2920,7 +2920,7 @@ layer(services, { excludeTestServices: true })("Repository commit tracing", (it)
         yield* git(root, "revert", "--no-edit", fix);
         const tip = yield* git(root, "rev-parse", "HEAD");
         const reverses = (candidate: string) =>
-          Repository.use((repository) => repository.reverses(root, candidate, candidate, tip));
+          Repository.use((repository) => repository.reverses(root, candidate, tip));
         expect(yield* reverses(fix)).toBe(true);
         expect(yield* reverses(kept)).toBe(false);
       }),

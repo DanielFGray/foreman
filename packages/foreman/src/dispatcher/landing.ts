@@ -272,7 +272,7 @@ export const makeLanding = Effect.gen(function* () {
             fix !== undefined && (yield* repository.descends(project.directory, fix, approved));
           const reverted =
             inRange && fix !== undefined
-              ? yield* repository.reverses(project.directory, fix, fix, approved)
+              ? yield* repository.reverses(project.directory, fix, approved)
               : false;
           const kept = inRange && !reverted;
           // A papercut already open was opened by an earlier settlement of this
@@ -291,7 +291,7 @@ export const makeLanding = Effect.gen(function* () {
             fix === undefined
               ? "no fix:<sha> label names its fix commit"
               : reverted
-                ? `its fix ${fix.slice(0, 8)} was reverted (the reviewer reverted it)`
+                ? `the reviewer reverted its fix ${fix.slice(0, 8)}`
                 : `its fix ${fix.slice(0, 8)} is not in the landed work`;
           yield* tracker.log(
             papercut.id,
