@@ -19,6 +19,9 @@ take the top of the task list while quota is spare. See `docs/design/queue.md`.
 - `slots`: how many agents may work at once.
 - `heavy.slots`: how many heavy commands run at once.
 - `fallback`: how many slots fallback may fill.
+- `questionWaitMinutes`: how long a live agent may stay blocked on a question
+  before foreman parks its task as a decision, counted from when the agent
+  became blocked (default 60; see `docs/agent-exits.md`, "Blocked").
 - `queue`: task and epic ids the operator granted, in order.
 - `projects.<name>`: `checkout` (the registration), `removing` (drain),
   `paused` (the project-level stop), `tracker`, `linear`,
@@ -39,6 +42,9 @@ before.
   returned task at its author, a claimed task waiting at its block. The queue
   and fallback start nothing, so the fleet empties and then idles. Settle,
   tidy, reclaim, recover and the account probes run as in `running`.
+  Settle also parks every agent blocked on a question at once, rather than
+  after `questionWaitMinutes`, so a draining fleet does not sit on a question
+  nobody will answer.
 - `paused`: a tick reads and publishes only (`docs/design/tick.md`).
 
 `foreman policy drain` sets `draining`; `foreman policy pause` sets `paused`;

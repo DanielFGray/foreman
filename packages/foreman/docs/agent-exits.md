@@ -119,13 +119,32 @@ The blocked endings are fixed in code, not drawn:
   prerequisite while no unfinished task blocks the task, because the park would
   clear at once. The agent records the blocker first: a question task for a
   decision, an edge from the prerequisite. A correction round cannot name a
-  blocked ending: its reviewer decides.
+  blocked ending with `foreman exit`: its reviewer decides.
 - **The task parks.** When the agent's pane is idle its run closes, the task is
   released and parked with the reason and the notes, and the pane is ended.
   The park wins over a branch that no longer merges: the blocker is what the
   next agent would meet first. No rung is charged and no attempt is counted,
   because no model failed. The task keeps its branch, and the operator's
   column shows it while it waits.
+- **Foreman parks a waiting question.** An agent that waits on a question no
+  one answers cannot file its own blocker. The wait is measured from the time
+  the agent became blocked (hc's `status_ms`). It is not restarted when the
+  question or its options change while the pane stays blocked. After
+  `questionWaitMinutes` (policy, default 60), or at once while the fleet is
+  draining, foreman does what the agent would: it files the question as a
+  `question` task that blocks the task, names the run `blocked-decision` with
+  the question as its notes, and ends the pane. The park follows at the next
+  tick, as above.
+  - A permission or auth block is never parked this way.
+  - A canceled task is never parked this way.
+  - A correction round is parked only when no reviewer's run is open. While a
+    reviewer's run is open, the reviewer decides, and `foreman wait` returns to
+    the reviewer, who files the question.
+  - An agent whose run already names `blocked-decision` only has its pane
+    ended. A run that names any other ending keeps that ending.
+  - An unresolved question task with the same text and the task's marker line
+    is used again, so a step that fails and runs again on a later tick does
+    not file a second one. A question with new text gets its own task.
 - **The park clears with its blocker.** Once the task store would list the task
   as ready, the tick clears a decision or prerequisite park that still reads as
   its run wrote it. The store owns that rule, so the dispatcher never judges a

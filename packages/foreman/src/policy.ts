@@ -226,6 +226,13 @@ export const Policy = S.Struct({
    */
   fallback: S.Int.check(S.isGreaterThanOrEqualTo(0)).pipe(S.withDecodingDefault(Effect.succeed(0))),
   /**
+   * How long a live agent may wait on a question before foreman files it as a
+   * decision and parks its task. A draining fleet parks it at once.
+   */
+  questionWaitMinutes: S.Int.check(S.isGreaterThanOrEqualTo(1)).pipe(
+    S.withDecodingDefault(Effect.succeed(60)),
+  ),
+  /**
    * The work queue: task or epic ids the operator granted, in the operator's
    * order. An epic entry expands to its ready tasks in score order. A closed
    * entry is dropped by the dispatcher.

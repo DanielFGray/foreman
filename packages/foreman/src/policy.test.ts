@@ -220,6 +220,12 @@ describe("the policy file", () => {
   test("a negative fallback refuses to decode", () => {
     expect(() => S.decodeSync(Policy)({ fallback: -1 })).toThrow();
   });
+
+  test("the question wait defaults to an hour, and refuses less than a minute", () => {
+    expect(S.decodeSync(Policy)({}).questionWaitMinutes).toBe(60);
+    expect(S.decodeSync(Policy)({ questionWaitMinutes: 5 }).questionWaitMinutes).toBe(5);
+    expect(() => S.decodeSync(Policy)({ questionWaitMinutes: 0 })).toThrow();
+  });
 });
 
 describe("per-project settings", () => {
