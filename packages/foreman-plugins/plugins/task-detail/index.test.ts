@@ -313,7 +313,9 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
         // A GitHub or Linear comment keeps its author, shown as the show command does.
         log.push({ message: "tests green", createdAt: new Date(1), author: "ann" });
         yield* until(() =>
-          panel.texts().some((line) => line === "picked up\nann: tests green" || line === "ann: tests green"),
+          panel
+            .texts()
+            .some((line) => line === "picked up\nann: tests green" || line === "ann: tests green"),
         );
 
         // A change the fleet's graph reports is read again; the first sighting reads nothing.
