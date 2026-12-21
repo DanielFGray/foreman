@@ -603,8 +603,8 @@ const buildCandidate = (
  * the ladder, passing over the rungs a spent account stops, read from the same
  * account readings dispatch takes (`walledSeats`), with the wall holds dispatch
  * adds to them (`holds`), and holding back the rungs of an account on break
- * at `now` (`pacedSeats`). An account with no reading walls nothing and has no pace,
- * as in dispatch.
+ * at `now` (`pacedSeats`). An account with no reading contributes no allowance
+ * wall or pace break.
  *
  * `size` is the task size the answer is for. The advisory passes 1: its answer is the
  * failure floor, and a size-1 task starts at the bottom, so the floor alone decides.
@@ -635,7 +635,6 @@ export const ladderChoice = (
       unreadable: undefined,
       rungs: rungsOn(ladder, account),
       reviewers: [],
-      // An account with no reading walls nothing and has no pace.
       onBreak: Option.match(usage, {
         onNone: () => undefined,
         onSome: (one) => breakOf(one, now, paceOf(account)),

@@ -181,7 +181,7 @@ export const queueOf = (project: Option.Option<string>) =>
  * read has no break, but a usage wall holds it (`readWallHolds`).
  *
  * The same reading and the same `authorFor` as a tick, so the line and the
- * tick agree. It reads the ladder alone, as `foreman queue` has no fleet.
+ * tick agree. It reads the registry and run history without a fleet.
  */
 export const breakNotes = Effect.gen(function* () {
   const ladder = yield* readLadder;
