@@ -5,11 +5,14 @@ never answer a question that no earlier operator decision covers.
 
 ## Start
 
-Read before you ask: the backlog (`tasks status`, `tasks list -l question`,
-`tasks list --status proposed`, `foreman show <id>`, `foreman --skill`) and the
-fleet's state. Then put the
-first round in the AskUserQuestion tool and wait for the answer. Do not put a
-question in prose.
+Read before you ask: the registered projects (`foreman project list`), each
+project's backlog (`foreman list -p <project> --json`: open questions carry the
+label `question`, proposals the status `proposed`), one task (`foreman show <id>`),
+the fleet's state (`foreman status`), the work queue (`foreman queue`) and the
+usage of the CLI (`foreman --skill`).
+
+Then put the first round in the AskUserQuestion tool and wait for the answer. Do
+not put a question in prose.
 
 ## The round rules
 

@@ -127,10 +127,11 @@ export function hcFleetOver() {
         );
 
       /**
-       * Foreman's own terminals, finished ones included (the checkup's too, which
-       * has no task and so is dropped by every reader that groups by task): an agent that exited
+       * Foreman's own terminals, finished ones included: an agent that exited
        * is a role that is `gone`, which is a question for the operator, and only
-       * `stop` and `close` remove the record. Only these are ever acted on.
+       * `stop` and `close` remove the record. Only these are ever acted on. The
+       * checkup's terminal is among them; it has no task, so every reader that
+       * groups by task drops it.
        */
       const terminals = call(TerminalList, "roster", "terminal.list", {
         all: true,
@@ -694,8 +695,8 @@ export const INTAKE = "fm.intake";
  *
  * A new agent's labels name the project's intake and where herdr-app shows it
  * (the project's space), and never the fleet or a task: the fleet label makes
- * a terminal foreman's, the task label makes it a worker's, and an intake agent is the operator's
- * conversation, which foreman reads and acts on nowhere.
+ * a terminal foreman's and the task label makes it a worker's, and an intake
+ * agent is the operator's conversation, which foreman reads and acts on nowhere.
  */
 export const intakePlan = (
   open: ReadonlyArray<{
