@@ -75,7 +75,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
       Effect.gen(function* () {
         if (yield* codeMoved) return "moved" as const;
         const reading = yield* readSeats;
-        const { current, providers } = yield* read(reading);
+        const { current, providers, failures } = yield* read(reading);
         if (modeOf(current.policy) === "paused") return "ran" as const;
         // An unusable ladder runs the passes that choose no seat: tidy, reclaim and
         // recover. It skips settle, which hands walled work to a seat and reviews
@@ -104,7 +104,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
         // cost a store read per branch and a `git status` per worktree to build.
         // Reading them again here would be work whose one consumer is the
         // discard.
-        yield* fill(yield* readDispatch(providers, reading.seats), reading.seats);
+        yield* fill(yield* readDispatch(providers, reading.seats, failures), reading.seats);
         // A work-queue entry whose task or epic is done or canceled, or gone
         // from the tracker, can do nothing more, so it is dropped: the file
         // says only what the operator still granted. This write keeps no count,

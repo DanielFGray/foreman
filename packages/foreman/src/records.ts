@@ -22,7 +22,7 @@ import { seatOf, type Seats } from "./reviewers.ts";
 import type { Row } from "./run-step.ts";
 import { EventKind, oneLine } from "./fleet-events.ts";
 import { refusalOf } from "./run-fence.ts";
-import { ProjectTracker, Tracker } from "./tracker.ts";
+import { ProjectTracker, Tracker, type TrackedLog } from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { RecordsError } from "./errors.ts";
 
@@ -582,7 +582,7 @@ export interface EpicProgress {
 
 /** One task as a reader shows it whole: the item and its log. */
 export interface TaskDetail extends Item {
-  readonly logs: ReadonlyArray<LogEntry>;
+  readonly logs: ReadonlyArray<TrackedLog>;
 }
 
 /**
@@ -595,7 +595,13 @@ export interface TaskDetail extends Item {
  * hidden behind foreman's intention.
  */
 export const agentLog = (role: AgentRole, rung: Seat, agent: AgentIdentity): string =>
-  `foreman: ${role} assigned to ${rung.name} (${agent.model ?? rung.model ?? rung.harness})`;
+  `${agentLogHead(role)}${rung.name} (${agent.model ?? rung.model ?? rung.harness})`;
+
+const agentLogHead = (role: AgentRole): string => `foreman: ${role} assigned to `;
+
+/** Whether a log line is one `agentLog` wrote: a dispatch that started. */
+export const isAgentLog = (message: string): boolean =>
+  (["author", "review"] as const).some((role) => message.startsWith(agentLogHead(role)));
 
 /**
  * Whether a task's deliverable is a report rather than code.

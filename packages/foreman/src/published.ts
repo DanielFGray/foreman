@@ -335,11 +335,15 @@ export const writePublished = (path: string, published: Published) =>
  * drives no decision, because the world is what the dispatcher reads.
  */
 export const lastPublished = (path: string) =>
+  readPublished(path).pipe(Effect.orElseSucceed(() => publishedOf(EMPTY_FLEET, Option.none())));
+
+/** The reading file at `path`, decoded; fails when it is missing or unreadable. */
+export const readPublished = (path: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(path);
     return yield* S.decodeUnknownEffect(S.fromJsonString(Published))(text);
-  }).pipe(Effect.orElseSucceed(() => publishedOf(EMPTY_FLEET, Option.none())));
+  });
 
 /** ISO start of the task's latest open run that kept a start, or null. */
 const openStart = (runs: Item["runs"]): string | null => {
