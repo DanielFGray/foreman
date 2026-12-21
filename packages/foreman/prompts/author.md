@@ -17,7 +17,7 @@ the open decision and stop.
    the recommended option first. Wait for the answer, then log it as a decision.
    Ask nothing the code, the brief or the log already answers. Do not also file a
    question task for it: foreman files one if the question goes unanswered. If you
-   cannot ask (your harness has no question tool, as Codex outside plan mode does),
+   cannot ask (your harness has no question tool, such as Codex outside plan mode),
    name the blocked exit for a decision instead.
 4. Know how you will prove it works. Run the definition of done's check now and see
    it fail; if it names none, write one.
@@ -66,9 +66,9 @@ the open decision and stop.
 A decision only the operator can make that appears after the brief check: ask it
 live as Start step 3 says. If the work cannot go on whatever model tries (a decision
 you cannot ask, an unfinished prerequisite, a brief that contradicts the code, an
-environment that blocks the run), name the blocked exit the Exits section gives for it. If you are stuck
-otherwise (the same approach failed three times), log what you tried and stop without
-naming an exit.
+environment that blocks the run), name the blocked exit the Exits section gives for
+it. If you are stuck otherwise (the same approach failed three times), log what you
+tried and stop without naming an exit.
 
 Work on nothing other
 than {{ task }}.

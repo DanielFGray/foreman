@@ -94,9 +94,9 @@ learns it needs a stronger model.
 
 If `foreman wait` returns with the author `blocked` on a question, that question is
 already live in the author's pane. Do not answer it, and do not ask it again with
-your question tool. Name the blocked exit the Exits section gives for a decision,
-which files the question first, and judge nothing: the diff may still lack the
-correction. Judge the diff only once the author has named an exit.
+your question tool. Judge nothing: the diff may still lack the correction. File the
+author's question as a task, then name the blocked exit, as the Exits section says
+for a decision.
 
 ## Decide
 
