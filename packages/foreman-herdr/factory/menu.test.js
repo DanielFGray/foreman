@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ageText, chipMenu, doneText, refusedItems, spaceMenu, spaceRows } from "./menu.js";
+import { ageText, chipMenu, colourItems, doneText, refusedItems, spaceMenu, spaceRows } from "./menu.js";
 
 const chip = { terminal: "t1", pane: "p1", name: "build", title: "zsh", status: null };
 
@@ -63,14 +63,26 @@ describe("spaceMenu", () => {
   const two = [...one, { id: "s2", name: "app-2", terminals: 0 }];
   const line = { project: "app", folder: "/w/app" };
 
-  test("a line with one space offers select, rename, new, close and unregister", () => {
+  test("a line with one space offers select, rename, colour, new, close and unregister", () => {
     expect(spaceMenu({ ...line, spaces: one }).map((item) => item.id)).toEqual([
       "select:s1",
       "rename:s1",
+      "colour:s1",
       "new",
       "close:s1",
       "unregister",
     ]);
+  });
+  test("colour opens the picker for its space", () => {
+    const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "colour:s1");
+    expect(item.act).toEqual({ do: "colours", space: "s1" });
+  });
+  test("the home space has no colour to pick", () => {
+    const home = [{ id: "h", name: "~", terminals: 1 }];
+    const items = spaceMenu({ project: null, folder: null, spaces: [...home, ...one] });
+    const ids = items.map((item) => item.id);
+    expect(ids).toContain("colour:s1");
+    expect(ids).not.toContain("colour:h");
   });
   test("new starts a space in the line's folder", () => {
     const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "new");
@@ -107,6 +119,14 @@ describe("spaceMenu", () => {
   });
   test("a line with no space offers new and unregister", () => {
     expect(spaceMenu({ ...line, spaces: [] }).map((item) => item.id)).toEqual(["new", "unregister"]);
+  });
+});
+
+describe("colourItems", () => {
+  test("offers each theme colour, and picking one sets it for the space", () => {
+    const items = colourItems("s1");
+    expect(items.map((item) => item.label)).toEqual(["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"]);
+    expect(items[1].act).toEqual({ do: "colour", space: "s1", colour: "ansi3" });
   });
 });
 

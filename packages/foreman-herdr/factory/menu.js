@@ -3,6 +3,7 @@
 // travel as overlay props, so they hold no functions. `confirm`, when present,
 // is the text the item shows after its first click; a second click runs it.
 import { formatAge } from "./power.js";
+import { PROJECT_COLORS } from "./move-pane.js";
 
 export const ITEM_HEIGHT = 26;
 const PAD = 12;
@@ -134,6 +135,13 @@ export const doneText = (tag, result) =>
       ? `${result.name} drains: no new work, and it drops when none is left`
       : `${result.name} is no longer handled`;
 
+export const colourItems = (space) =>
+  PROJECT_COLORS.map((colour) => ({
+    id: `colour:${colour}`,
+    label: colour,
+    act: { do: "colour", space, colour },
+  }));
+
 // The menu of a line header or a tile. `project` is null for a tile that is no
 // project's; only a project can start a new space, in its `folder`, and only
 // a project can be unregistered. `checkout` is the tile's folder when it is a
@@ -152,6 +160,14 @@ export const spaceMenu = ({ project, folder, checkout = null, spaces }) => {
       label: named("rename", row),
       act: { do: "rename", command: "space.rename", args: { id: row.id }, current: row.name },
     })),
+    // The home space ("~") has no colour: `colorsFor` skips it.
+    ...spaces
+      .filter((row) => row.name !== "~")
+      .map((row) => ({
+        id: `colour:${row.id}`,
+        label: named("colour", row),
+        act: { do: "colours", space: row.id },
+      })),
     ...(project !== null && folder !== null
       ? [
           {
