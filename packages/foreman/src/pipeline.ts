@@ -1125,7 +1125,7 @@ const skipping = (
  * writes everything else an agent needs into the sections it generates, so
  * the operator's text stays the same whatever the drawing or the workspace.
  */
-export const PLACEHOLDERS = ["task", "branch", "base", "worktree"] as const;
+export const PLACEHOLDERS = ["task", "project", "branch", "base", "worktree"] as const;
 
 /** Whether `name` can be a var: it must stay readable as a `{{ name }}` placeholder. */
 export const isVarName = (name: string): boolean => /^[A-Za-z][A-Za-z0-9_-]*$/.test(name);

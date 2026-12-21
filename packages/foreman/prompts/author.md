@@ -25,6 +25,21 @@ or log the open decision and stop.
   depends on. In an Effect project that means Effect's own modules: read
   `node_modules/effect/AGENTS.md` and the example it links for the topic. Write your
   own only when none fits, and say why in the commit.
+- A papercut you find in this repository — a wrong message, a stale doc path, a
+  flaky wait, a missing test — you may fix while you are here, as its own
+  `fix(<scope>): ...` commit apart from the task's commits, about 30 lines or
+  fewer, with no new behaviour and no design choice. Record it as a papercut
+  task filed `--proposed` and labelled `fixed-in:{{ task }}`, so landing closes
+  it when your fix lands and opens it as its own work if the reviewer reverts
+  it. File it after the commit, with the commit's full sha:
+
+  ```sh
+  sha=$(git rev-parse HEAD)
+  foreman add "<what was wrong>" -p {{ project }} -l papercut -l fixed-in:{{ task }} -l fix:$sha --proposed -d "<what you changed>; fixed in $sha"
+  ```
+
+  Anything bigger, or a papercut in another project, is a task filed there for
+  the operator, not fixed here.
 - No stubs, and no workaround that needs a paragraph to defend it. Never weaken, skip
   or delete a test to green the suite: log why it is wrong and leave it failing.
 - Prove the behavior through the project's real user-facing interface, and record the
@@ -60,4 +75,4 @@ otherwise (the same approach failed three times), log what you tried and stop wi
 naming an exit.
 
 Work on nothing other
-than {{ task }}.
+than {{ task }}, apart from the papercut fixes the Rules allow.

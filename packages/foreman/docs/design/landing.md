@@ -148,6 +148,28 @@ rules, and refuses public hosts or a missing remote. A push failure occurs
 after the merge: the task stays landed and attention shows the forge is behind
 until a later push succeeds. Pull-request landings are not pushed here.
 
+## Papercuts
+
+An author may fix a small papercut it finds in the task's repository: one
+`fix(<scope>): ...` commit of about 30 lines or fewer, with no new behaviour and
+no design choice. A papercut in another project is a task filed there, not a
+change here. The author records the fix as its own task, filed `proposed` so it
+is not dispatched before the work it rides on lands, carrying the labels
+`papercut`, `fixed-in:<task>` and `fix:<sha>`; the task names the work whose
+branch holds the fix and the commit that makes it.
+
+Landing settles the `fixed-in:<task>` papercuts of a task whose work has landed.
+A fix is in the landed range when its commit is an ancestor of the approved tip
+and no commit after it reverses the fix's changed lines. Reversal compares
+zero-context patches, so a commit that changed a nearby line does not hide the
+revert. A kept fix completes the papercut. A reverted fix opens the papercut,
+with a log line saying the reviewer reverted it, so the work becomes its own
+task. A papercut never holds a landing: a settlement that fails is logged and
+the landing stands.
+
+The reviewer judges a papercut like the rest of the diff. A wrong or too-large
+one is reverted in place as a review fix and does not return the main task.
+
 ## Protected paths
 
 Each project can put one glob per line in its root `protected-paths` file.

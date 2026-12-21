@@ -17,7 +17,7 @@ import { reuseGreen, reuseMessage } from "../heavy-reuse.ts";
 import { recordHeavyRun } from "../heavy-records.ts";
 import { type HeavyRequest, runtimeDir } from "../heavy-queue.ts";
 import { store, RED_TARGET_LABEL } from "tasks";
-import { fixesRedTarget, type Item, isResearch } from "../records.ts";
+import { FIX, fixedInLabel, fixesRedTarget, type Item, isResearch, valueOf } from "../records.ts";
 import type { Project } from "../projects.ts";
 import { outputTail } from "../output-tail.ts";
 import { type Landing, Repository, VERIFY_COMMAND, type Verifying } from "../repository.ts";
@@ -140,7 +140,7 @@ export const makeLanding = Effect.gen(function* () {
               : { _tag: "Moved", commit: approved, base },
           ),
         );
-        if (!(yield* landed(task, block, move))) return;
+        if (!(yield* landed(task, block, move, project, approved))) return;
         yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
         yield* teardown(task);
         // The commits are on the remote trunk, which the checkout has not
@@ -248,6 +248,62 @@ export const makeLanding = Effect.gen(function* () {
     Ref.update(dispatcherState.landingHolds, (current) => new Map(current).set(task.id, why));
 
   /**
+   * Settles the papercuts an author filed against this task, once its work is
+   * in the target (docs/design/landing.md, "Papercuts"). A papercut never
+   * holds the landing: a read or write that fails is logged and the landing
+   * stands.
+   */
+  const settlePapercuts = (task: Item, project: Project, approved: string) =>
+    Effect.gen(function* () {
+      const filed = yield* tracker.labeled(project.name, fixedInLabel(task.id));
+      for (const papercut of filed) {
+        if (papercut.status !== "proposed" && papercut.status !== "open") continue;
+        yield* Effect.gen(function* () {
+          const fix = papercut.labels
+            .map((label) => valueOf(label, FIX))
+            .find((value): value is string => value !== undefined && value !== "");
+          const inRange =
+            fix !== undefined && (yield* repository.descends(project.directory, fix, approved));
+          const reverted =
+            inRange && fix !== undefined
+              ? yield* repository.reverses(project.directory, fix, approved)
+              : false;
+          const kept = inRange && !reverted;
+          // A papercut already open was opened by an earlier settlement of this
+          // task, on a route that lands and then completes: leave its log alone.
+          if (!kept && papercut.status === "open") return;
+          if (papercut.status === "proposed") yield* tracker.reopen(papercut.id);
+          if (kept && fix !== undefined) {
+            yield* tracker.log(
+              papercut.id,
+              `foreman: its fix ${fix.slice(0, 8)} landed with ${task.id}, so the papercut is done.`,
+            );
+            yield* tracker.complete(papercut.id);
+            return;
+          }
+          const why =
+            fix === undefined
+              ? "no fix:<sha> label names its fix commit"
+              : reverted
+                ? `the reviewer reverted its fix ${fix.slice(0, 8)}`
+                : `its fix ${fix.slice(0, 8)} is not in the landed work`;
+          yield* tracker.log(
+            papercut.id,
+            `foreman: ${task.id} landed without its fix: ${why}, so the work is open as its own task.`,
+          );
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`settling papercut ${papercut.id} of ${task.id} failed: ${error}`),
+          ),
+        );
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(`reading the papercuts of ${task.id} failed: ${error}`),
+      ),
+    );
+
+  /**
    * Records that the task's work is in its target. A land whose route goes on
    * past it writes its land run, which names its `landed` exit and the
    * target's move (`move`, read only then), and the task stays claimed for
@@ -256,11 +312,18 @@ export const makeLanding = Effect.gen(function* () {
    * to check. A move the landing cannot tell holds the landing, and answers
    * false, rather than complete the task.
    */
-  const landed = (task: Item, block: LandNode, move: Effect.Effect<Move, RepositoryError>) =>
+  const landed = (
+    task: Item,
+    block: LandNode,
+    move: Effect.Effect<Move, RepositoryError>,
+    project: Project,
+    approved: string,
+  ) =>
     Effect.gen(function* () {
       const moved = exitsOf(block).length === 0 ? undefined : yield* move;
       if (moved === undefined || moved._tag === "Unmoved") {
         yield* record(task, { _tag: "Landed" }, undefined);
+        yield* settlePapercuts(task, project, approved);
         return true;
       }
       if (moved._tag === "Untold") {
@@ -279,6 +342,7 @@ export const makeLanding = Effect.gen(function* () {
         base: moved.base,
       };
       yield* record(task, { _tag: "Landed", onward }, undefined);
+      yield* settlePapercuts(task, project, approved);
       return true;
     });
 
@@ -639,6 +703,7 @@ export const makeLanding = Effect.gen(function* () {
         );
         yield* Effect.logInfo(`completed ${task.id} (${project.name}) at ${block.id}`);
         yield* record(task, { _tag: "Landed" }, undefined);
+        yield* settlePapercuts(task, project, approved);
         yield* fleet.notify("Task done", `${task.id} ${task.title}`);
         return yield* teardown(task);
       }
@@ -924,7 +989,7 @@ export const makeLanding = Effect.gen(function* () {
                     : { _tag: "Moved", ...arrival },
                 ),
               );
-      if (!(yield* landed(task, block, move))) return;
+      if (!(yield* landed(task, block, move, project, approved))) return;
       yield* fleet.notify("Task landed", `${task.id} ${task.title}`);
       yield* teardown(task);
     }).pipe(

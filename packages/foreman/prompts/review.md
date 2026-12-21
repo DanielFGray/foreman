@@ -51,6 +51,12 @@ Always a rejection, however green the suite: a stub, and a test weakened, skippe
 deleted. Read what the diff does to the tests.
 
 Fix trivia in place (typo, format, lint, stale comment) and commit it as a review fix.
+Judge a papercut the author filed as its own `fix(...)` commit like the rest of the
+diff. A wrong or too-large one is reverted in place as a review fix with
+`git revert <sha>` (do not return the main task for it); landing opens the papercut
+as its own task. Log why on the papercut (`foreman log <papercut-id> "<why>"`) when
+you revert it; find it with `foreman list -p {{ project }} --json`, whose labels
+include `fixed-in:{{ task }}`.
 
 ## Correct
 
