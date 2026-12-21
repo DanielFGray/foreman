@@ -142,19 +142,39 @@ export const colourItems = (space) =>
     act: { do: "colour", space, colour },
   }));
 
-// The menu of a line header or a tile. `project` is null for a tile that is no
-// project's; only a project can start a new space, in its `folder`, and only
-// a project can be unregistered. `checkout` is the tile's folder when it is a
-// git checkout (null otherwise): only a tile in no project registers it.
-export const spaceMenu = ({ project, folder, checkout = null, spaces }) => {
+// The menu of a line header, a tile, a space header, or the active-space chip.
+// `project` is null for a tile or space that is no project's; only a project
+// can start a new space, in its `folder`, and only a project can be
+// unregistered. `checkout` is the tile's folder when it is a git checkout
+// (null otherwise): only a tile in no project registers it.
+// Each space row may carry `git: "main" | "linked" | null`; `git` covers a
+// repo with no open spaces yet.
+export const spaceMenu = ({
+  project = null,
+  folder = null,
+  checkout = null,
+  git = null,
+  omitSelect = false,
+  spaces,
+}) => {
   const named = (verb, row) => (spaces.length > 1 ? `${verb} ${row.name}` : verb);
   const run = (command, args) => ({ do: "run", command, args });
+  const repoSpace = spaces.find((row) => row.git === "main" || row.git === "linked") ?? null;
+  const worktreeTarget =
+    repoSpace !== null
+      ? { space: repoSpace.id }
+      : (git === "main" || git === "linked") && folder !== null
+        ? { folder }
+        : null;
+  const linkedSpaces = spaces.filter((row) => row.git === "linked");
   return [
-    ...spaces.map((row) => ({
-      id: `select:${row.id}`,
-      label: named("select", row),
-      act: run("space.select", { id: row.id }),
-    })),
+    ...(omitSelect
+      ? []
+      : spaces.map((row) => ({
+          id: `select:${row.id}`,
+          label: named("select", row),
+          act: run("space.select", { id: row.id }),
+        }))),
     ...spaces.map((row) => ({
       id: `rename:${row.id}`,
       label: named("rename", row),
@@ -177,6 +197,25 @@ export const spaceMenu = ({ project, folder, checkout = null, spaces }) => {
           },
         ]
       : []),
+    ...(worktreeTarget !== null
+      ? [
+          {
+            id: "worktree:new",
+            label: "new worktree",
+            act: { do: "worktree", ...worktreeTarget, action: "new" },
+          },
+          {
+            id: "worktree:open",
+            label: "open worktree",
+            act: { do: "worktree", ...worktreeTarget, action: "open" },
+          },
+        ]
+      : []),
+    ...linkedSpaces.map((row) => ({
+      id: `worktree:remove:${row.id}`,
+      label: named("remove worktree", row),
+      act: { do: "worktree", space: row.id, action: "remove" },
+    })),
     ...spaces.map((row) => ({
       id: `close:${row.id}`,
       label: named("close", row),

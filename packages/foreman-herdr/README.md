@@ -131,6 +131,21 @@ the pane's machine. It parks the terminal, labels it into the target space's
 tab, waits until the pane shows there, then selects that space, tab and pane.
 A mod pane has no terminal, so its menu offers no move.
 
+## Worktree and space actions
+
+Right-clicking a project card or space tile on the floor, right-clicking a space
+header in the agent rail (when grouped by space), or clicking the active space's
+location/branch chip in the window bar opens that space's menu. For any space or
+project inside a git repository, the menu offers **new worktree** and **open
+worktree**; for a linked worktree space, it also offers **remove worktree**.
+
+Each action opens herdr-app's shipped `worktree` dialog, which owns the
+worktree rules: it places a new checkout at `<root>/<repo>/<branch-slug>`
+and reads `<root>` from `worktrees.directory` in herdr-app's `settings.json`.
+foreman places its task worktrees by the same layout
+(`packages/foreman/src/paths.ts`) and reads its root from `FOREMAN_WORKTREES`.
+Both default to `~/.herdr/worktrees`, so they agree unless one side is set.
+
 ## Props
 
 Both are optional:

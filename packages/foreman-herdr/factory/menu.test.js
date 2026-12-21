@@ -120,6 +120,61 @@ describe("spaceMenu", () => {
   test("a line with no space offers new and unregister", () => {
     expect(spaceMenu({ ...line, spaces: [] }).map((item) => item.id)).toEqual(["new", "unregister"]);
   });
+  test("a space in a main checkout offers new and open worktree, not remove", () => {
+    const items = spaceMenu({
+      ...line,
+      spaces: [{ id: "s1", name: "app", terminals: 1, git: "main" }],
+    });
+    expect(items.map((item) => item.id)).toEqual([
+      "select:s1",
+      "rename:s1",
+      "colour:s1",
+      "new",
+      "worktree:new",
+      "worktree:open",
+      "close:s1",
+      "unregister",
+    ]);
+    expect(items.find((item) => item.id === "worktree:new").act).toEqual({
+      do: "worktree",
+      space: "s1",
+      action: "new",
+    });
+  });
+  test("a linked worktree space also offers remove worktree", () => {
+    const items = spaceMenu({
+      project: null,
+      folder: null,
+      omitSelect: true,
+      spaces: [{ id: "s2", name: "feat", terminals: 1, git: "linked" }],
+    });
+    expect(items.map((item) => item.id)).toEqual([
+      "rename:s2",
+      "colour:s2",
+      "worktree:new",
+      "worktree:open",
+      "worktree:remove:s2",
+      "close:s2",
+    ]);
+    expect(items.find((item) => item.id === "worktree:remove:s2")).toMatchObject({
+      label: "remove worktree",
+      act: { do: "worktree", space: "s2", action: "remove" },
+    });
+  });
+  test("a project with no open spaces yet still offers worktree actions via folder", () => {
+    const items = spaceMenu({ ...line, git: "main", spaces: [] });
+    expect(items.map((item) => item.id)).toEqual([
+      "new",
+      "worktree:new",
+      "worktree:open",
+      "unregister",
+    ]);
+    expect(items.find((item) => item.id === "worktree:open").act).toEqual({
+      do: "worktree",
+      folder: "/w/app",
+      action: "open",
+    });
+  });
 });
 
 describe("colourItems", () => {

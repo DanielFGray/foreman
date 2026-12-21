@@ -47,6 +47,7 @@ import { waitingAgents } from "./floor.js";
 import { meterOf } from "./power.js";
 import { meterView } from "./power-panel.js";
 import { DEFAULT_URL, UiClient } from "./rpc.js";
+import { openSpaceMenu } from "./show.js";
 
 export const initBar = (view, cx) => {
   view.panels = { space: undefined, pending: null };
@@ -118,10 +119,19 @@ export const chromeBar = (t, view) => {
     .child(fleetGroup(t, view))
     .child(usageSegments(t))
     .child(
-      div()
-        .px(6)
-        .text_color(t.muted)
-        .child(whereText(shown)),
+      shown === undefined
+        ? div().px(6).text_color(t.muted).child(whereText(shown))
+        : barButton(
+            t,
+            "space-menu",
+            whereText(shown),
+            false,
+            `${shown.name} · space & worktree actions`,
+            () => openSpaceMenu({ title: shown.name, ids: [shown.id], omitSelect: true }),
+          ).on_mouse_down("right", (_event, cx) => {
+            cx.stop_propagation();
+            openSpaceMenu({ title: shown.name, ids: [shown.id], omitSelect: true });
+          }),
     )
     .child(div().px(6).text_color(t.muted).child(clockText(new Date())))
     .children(

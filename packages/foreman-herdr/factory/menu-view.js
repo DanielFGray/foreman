@@ -114,6 +114,7 @@ const pick = (view, item, cx) => {
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
   else if (act.do === "move") openMovePane(act);
+  else if (act.do === "worktree") openWorktree(act);
   else run(act.command, act.args);
 };
 
@@ -150,6 +151,17 @@ const openMovePane = (act) =>
     width: 420,
     height: 0.7,
     props: { part: "move-pane", terminal: act.terminal, pane: act.pane },
+  });
+
+// herdr-app's shipped worktree dialog, which owns the worktree rules (root,
+// folder layout, branch slug, remove checks): `{ space, action }`, or
+// `{ folder, action }` for a project with no open space.
+const openWorktree = ({ do: _do, ...worktree }) =>
+  openOverlay({
+    mod: "worktree",
+    kind: "dialog",
+    ...(worktree.action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
+    props: worktree,
   });
 
 const close = () => closeOverlay(props().overlay);
