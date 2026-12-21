@@ -3605,6 +3605,60 @@ describe("naming an exit", () => {
         }),
     );
 
+    describe("an operator's intervention takes back the park, so the run it starts is acted on", () => {
+      const parkedAtAuthor = Effect.gen(function* () {
+        const task = item("ts-env", "in_progress", [], "test", [authorRun("cheap")]);
+        const world = new World(task);
+        world.workers.set(task.id, worker(task.id, "author", "settled"));
+        yield* named(world, task.id, "blocked-environment", "the push was refused", "author");
+        yield* tick(world);
+        world.workers.delete(task.id);
+        expect(world.tasks.get(task.id)?.parked).toBe(
+          "blocked (environment) at author: the push was refused",
+        );
+        return { id: task.id, world };
+      });
+      const intervening = (
+        world: World,
+        act: (dispatcher: Dispatcher["Service"]) => Effect.Effect<unknown, unknown>,
+      ) =>
+        Dispatcher.use((dispatcher) => dispatcher.tick.pipe(Effect.andThen(act(dispatcher)))).pipe(
+          Effect.provide(layerFor(world)),
+        );
+
+      it.live("continue at a rung", () =>
+        Effect.gen(function* () {
+          const { id, world } = yield* parkedAtAuthor;
+          yield* intervening(world, (dispatcher) =>
+            dispatcher.continueAt({ task: world.tasks.get(id)!, worker: undefined }, "cheap"),
+          );
+          expect(world.spawned.at(-1)).toEqual([id, "author"]);
+          expect(world.tasks.get(id)).toMatchObject({ status: "in_progress", parked: undefined });
+        }),
+      );
+
+      it.live("review the committed attempt", () =>
+        Effect.gen(function* () {
+          const { id, world } = yield* parkedAtAuthor;
+          world.branches.set(`foreman/${id}`, {
+            branch: `foreman/${id}`,
+            merged: false,
+            empty: false,
+            stale: undefined,
+            tip: "c1",
+          });
+          yield* intervening(world, (dispatcher) =>
+            dispatcher.reviewIntervention(
+              { task: world.tasks.get(id)!, worker: undefined },
+              undefined,
+            ),
+          );
+          expect(world.spawned.at(-1)).toEqual([id, "review"]);
+          expect(world.tasks.get(id)?.parked).toBeUndefined();
+        }),
+      );
+    });
+
     it.live(
       "a reviewer's blocked-decision named beside an open round parks after the round hands off, and clears with its question",
       () =>

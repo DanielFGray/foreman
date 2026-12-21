@@ -175,6 +175,9 @@ operator names. Diagnose and Review are offered only where git or a surviving
 worktree proves an attempt left work. Committed Review uses the review agent and its exits
 pipeline; uncommitted Review and Diagnose run a chosen diagnostic agent, which
 may fix trivia and logs findings before foreman resumes the original rung.
+An intervention on a parked task takes back the park once its agent starts:
+it is the operator's answer, and a task still parked reads as the operator's,
+so the run's exit would never be acted on and its agent would keep a slot.
 An intervention that adds an agent needs a free fleet slot. Replacing a task's
 live agent needs no free slot, even above capacity: the intervention stops the
 task's live panes before starting their replacement.
