@@ -34,6 +34,13 @@ export type TaskAddStatus = typeof TaskAddStatus.Type;
  * `ProjectTracker` is the `Tracker` the rest of foreman sees: it sends each
  * call to the adapter of the task's project, as the policy file chooses it.
  */
+/** A log entry whose `message` is the text as written; `author` names who wrote it, when the tracker knows. */
+export type TrackedLog = LogEntry & { readonly author?: string };
+
+/** One log entry as a person reads it: the author, when known, then the message. */
+export const logText = (entry: TrackedLog): string =>
+  entry.author === undefined ? entry.message : `${entry.author}: ${entry.message}`;
+
 export class Tracker extends Context.Service<
   Tracker,
   TrackerBase &
@@ -91,7 +98,8 @@ export interface TrackerBase {
   readonly blocked: (task: string) => Effect.Effect<boolean, TrackerError>;
   /** Unblocked, unclaimed tasks, in every project or in one. */
   readonly ready: (project: string | undefined) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
-  readonly logs: (task: string) => Effect.Effect<ReadonlyArray<LogEntry>, TrackerError>;
+  /** The task's log; a tracker whose comments carry an author returns it apart from the raw message. */
+  readonly logs: (task: string) => Effect.Effect<ReadonlyArray<TrackedLog>, TrackerError>;
   /** Creates a task and answers its id. */
   readonly add: (task: {
     readonly project: string;

@@ -105,9 +105,8 @@ export const statusLines = (published: Published, notice: Option.Option<string>)
  * What `foreman status` shows: serve's own published reading while serve runs,
  * else a reading this process takes.
  *
- * Only serve holds what it learnt by trying (a dispatch failure's tally), so a
- * reading taken here would show a task serve has held out as an ordinary
- * waiting row. An unreadable file falls back to this process's reading.
+ * Serve's reading carries its own state (`dispatcher`), which a one-shot
+ * process has none of. An unreadable file falls back to this process's reading.
  */
 export const statusReading = <E, R>(
   statePath: string,

@@ -529,7 +529,8 @@ export const githubTracker = (
           ]);
           const { comments } = yield* decode(S.fromJsonString(Comments), `log of ${task}`)(out);
           return comments.map((comment) => ({
-            message: `${comment.author?.login ?? "ghost"}: ${comment.body}`,
+            message: comment.body,
+            author: comment.author?.login ?? "ghost",
             createdAt: new Date(comment.createdAt),
           }));
         }).pipe(Effect.mapError(fail(`log of ${task}`))),

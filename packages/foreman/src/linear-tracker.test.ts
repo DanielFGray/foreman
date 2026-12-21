@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import { Linear, LinearError, type LinearRate } from "./linear.ts";
+import { failureInLog, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
+import { logText } from "./tracker.ts";
 import { checkPlace, linearTracker, type IssueNode, type WorkflowState } from "./linear-tracker.ts";
 import { TrackerError } from "./errors.ts";
 
@@ -115,13 +117,23 @@ const fakeLinear = (
       const issue = find(`${String(variables["team"])}-${String(variables["number"])}`);
       return { issues: { nodes: issue === undefined ? [] : [issue] } };
     }
-    if (document.includes("comments(first: 250)"))
+    if (document.includes("comments(last: 250)"))
       return {
         issue: {
           comments: {
             nodes: [
               { body: "second", createdAt: "2026-11-02T00:00:00Z", user: { name: "Ann" } },
               { body: "first", createdAt: "2026-11-01T00:00:00Z", user: null },
+              {
+                body: `${FAILURE_LINE}x`,
+                createdAt: "2026-11-03T00:00:00Z",
+                user: { name: "Bot" },
+              },
+              {
+                body: `${FAILURE_LINE}x`,
+                createdAt: "2026-11-04T00:00:00Z",
+                user: { name: "Bot" },
+              },
             ],
           },
         },
@@ -525,13 +537,19 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.live("logs come oldest first", () =>
+  it.live("log requests the latest comments, oldest first", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1)] });
       const logs = yield* Effect.flatMap(linear.tracker, (tracker) =>
         tracker.logs("foreman#ENG-1"),
       );
-      expect(logs.map((entry) => entry.message)).toEqual(["ghost: first", "Ann: second"]);
+      expect(logs.map((entry) => [entry.author, entry.message]).slice(0, 2)).toEqual([
+        ["ghost", "first"],
+        ["Ann", "second"],
+      ]);
+      expect(logText(logs[1]!)).toBe("Ann: second");
+      // The author never hides a failure record from the tally.
+      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2 });
     }),
   );
 });

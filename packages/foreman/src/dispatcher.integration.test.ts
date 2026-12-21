@@ -28,7 +28,7 @@ import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { factoryOf } from "./factory.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
-import { statusReading, subcommands } from "./commands.ts";
+import { statusReading, subcommands, taskRetry } from "./commands.ts";
 import { holdLock, lockPath } from "./serve-lock.ts";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
@@ -260,6 +260,9 @@ class World {
   readonly sessions = new Map<string, string>();
   /** Tasks whose next spawn fails, as when a harness will not start. */
   readonly spawnFails = new Set<string>();
+  /** Tasks whose workspace open fails, and how many opens each was tried. */
+  readonly openFails = new Set<string>();
+  readonly openTries: Array<string> = [];
   /** Work-queue ids whose lookup fails, as one tracker that cannot answer for an entry. */
   readonly lookupFails = new Set<string>();
   /**
@@ -438,10 +441,15 @@ class World {
       directory: string;
       onto: string | undefined;
     }) =>
-      this.write("fleet.open", () => {
-        this.ontos.push(options.onto);
-        if (options.directory === options.repository) this.checkedOut = options.branch;
-        return this.workerIn(options.task, options.repository, options.directory);
+      Effect.suspend(() => {
+        this.openTries.push(options.task);
+        return this.openFails.has(options.task)
+          ? Effect.fail(new FleetError({ operation: "open", detail: "worktree-setup failed" }))
+          : this.write("fleet.open", () => {
+              this.ontos.push(options.onto);
+              if (options.directory === options.repository) this.checkedOut = options.branch;
+              return this.workerIn(options.task, options.repository, options.directory);
+            });
       }),
     attach: (options: { task: string; repository: string }) =>
       this.write("fleet.attach", () =>
@@ -1660,56 +1668,31 @@ describe("Dispatcher tick", () => {
   );
 
   it.live(
-    "a twice-failed dispatch is a decision row with the error, for any process, and a retry from another process clears it",
+    "a twice-failed open is a decision row with the error, and taskRetry from a fresh dispatcher clears it",
     () =>
       Effect.gen(function* () {
-        const task = item("ts-failed", "in_progress", [], "test", [authorDone("cheap")]);
+        const task = item("ts-failed", "open", [], "test");
         const world = new World(task);
-        const branch = `foreman/${task.id}`;
-        world.branches.set(branch, {
-          branch,
-          tip: "c1",
-          empty: false,
-          merged: false,
-          stale: undefined,
-        });
-        world.spawnFails.add(task.id);
-        // Serve's dispatcher fails the open twice. The tally is in the task's
-        // log, so a one-shot dispatcher (what `foreman retry` builds) sees the
-        // decision row, retries it, and a later dispatcher offers the task again.
-        const serve = Effect.gen(function* () {
+        world.openFails.add(task.id);
+        // Serve's dispatcher fails the open twice and must not try a third time.
+        const held = yield* Effect.gen(function* () {
           const dispatcher = yield* Dispatcher;
           yield* dispatcher.tick;
           yield* dispatcher.tick;
           yield* dispatcher.tick;
           return yield* SubscriptionRef.get(dispatcher.state);
         }).pipe(Effect.provide(layerFor(world)));
-        const held = yield* serve;
-        world.spawnFails.clear();
-        const oneShot = yield* Effect.gen(function* () {
-          const dispatcher = yield* Dispatcher;
-          yield* dispatcher.read;
-          return yield* SubscriptionRef.get(dispatcher.state);
-        }).pipe(Effect.provide(layerFor(world)));
-        const oneShotRow = rowFor(oneShot, task.id, "retry");
-        if (oneShotRow === undefined)
-          return yield* Effect.die("a one-shot reading offers no retry");
-        yield* Effect.gen(function* () {
-          const dispatcher = yield* Dispatcher;
-          yield* dispatcher.read;
-          yield* performRetry(dispatcher, oneShotRow)!;
-        }).pipe(Effect.provide(layerFor(world)));
-        const retried = [...world.spawned];
+        expect(world.openTries.filter((id) => id === task.id)).toHaveLength(2);
+        world.openFails.clear();
+        // `foreman retry` and the dashboard's button run this verb in a fresh dispatcher.
+        yield* taskRetry({ id: task.id }).pipe(Effect.provide(layerFor(world)));
         const after = yield* Effect.gen(function* () {
           const dispatcher = yield* Dispatcher;
           yield* dispatcher.tick;
           return yield* SubscriptionRef.get(dispatcher.state);
         }).pipe(Effect.provide(layerFor(world)));
-        expect(
-          rowsForView("attention", oneShot).find((row) => row.key === task.id)?.detail,
-        ).toContain("harness would not start");
         const decision = rowsForView("attention", held).find((row) => row.key === task.id);
-        expect(decision?.detail).toContain("harness would not start");
+        expect(decision?.detail).toContain("worktree-setup failed");
         expect(decision?.detail).toContain("retry the task");
         expect(rowFor(held, task.id, "retry")).toBeDefined();
 
@@ -1734,17 +1717,17 @@ describe("Dispatcher tick", () => {
         rmSync(root, { recursive: true, force: true });
         const row = shown.rows.find(
           (candidate) =>
-            candidate.key === task.id && candidate.detail?.includes("harness would not start"),
+            candidate.key === task.id && candidate.detail?.includes("worktree-setup failed"),
         );
-        expect(row?.detail).toContain("harness would not start");
+        expect(row?.detail).toContain("worktree-setup failed");
         expect(row?.actions).toContain("retry");
         expect(shown.dispatcher).toEqual({ state: "running" });
         expect(alone).toEqual(ownReading);
 
-        // Retry clears the tally in the task's log: the review starts, and a
-        // later dispatcher no longer holds the task as a decision.
-        expect(retried).toEqual([[task.id, "review"]]);
+        // Retry ends the tally in the task's log, so the task is offered again
+        // and no later dispatcher holds it.
         expect(world.logs.map(([, text]) => text)).toContain(FAILURE_CLEARED_LINE);
+        expect(world.openTries.filter((id) => id === task.id).length).toBeGreaterThan(2);
         expect(rowsForView("attention", after).find((row) => row.key === task.id)).toBeUndefined();
       }),
   );

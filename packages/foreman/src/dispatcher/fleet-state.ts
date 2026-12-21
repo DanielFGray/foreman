@@ -93,26 +93,30 @@ export type FailureReport = "first" | "repeat" | "quiet";
 /** The task-log line a failed dispatch writes: the tally is read back from these. */
 export const FAILURE_LINE = "foreman: dispatching failed: ";
 
-/** The task-log line a retry writes: any non-failure line ends a run of failures. */
+/** The task-log line a retry writes: it ends a run of failures. */
 export const FAILURE_CLEARED_LINE = "foreman: dispatch failures cleared by retry";
 
+/** The line a started dispatch writes (`agentLog`): the task moved on, so a failure run ends. */
+const DISPATCHED_LINE = /^foreman: (author|review) assigned to /;
+
 /**
- * The failure tally a task's log holds: the run of identical failure lines at
- * its end. Any other line after them (a retry, an agent's launch note, the
- * operator's) means the task moved on, so it ends the run.
+ * The failure tally a task's log holds: the run of identical failure lines,
+ * counted past any ordinary notes. Only a retry or a started dispatch ends the
+ * run; a note (the operator's, an agent's) neither ends nor extends it, so a
+ * note saying the cause is still there leaves the task held.
  */
 export const failureInLog = (
   logs: ReadonlyArray<{ readonly message: string }>,
 ): DispatchFailure | undefined => {
   let tally: DispatchFailure | undefined;
   for (const { message } of logs) {
-    tally = message.startsWith(FAILURE_LINE)
-      ? nextFailure(
-          tally === undefined ? new Map() : new Map([["task", tally]]),
-          "task",
-          message.slice(FAILURE_LINE.length),
-        ).failures.get("task")
-      : undefined;
+    if (message.startsWith(FAILURE_LINE))
+      tally = nextFailure(
+        tally === undefined ? new Map() : new Map([["task", tally]]),
+        "task",
+        message.slice(FAILURE_LINE.length),
+      ).failures.get("task");
+    else if (message === FAILURE_CLEARED_LINE || DISPATCHED_LINE.test(message)) tally = undefined;
   }
   return tally;
 };

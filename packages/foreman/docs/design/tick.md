@@ -53,8 +53,10 @@ the trying is what must stop: the worktree that made `open` fail will still exis
 nothing. Each failure is a line in the task's own log (`FAILURE_LINE`), so the tally is in the world and every
 process derives it from the log (`failureInLog`, read for each queued, claimed and reviewing task per reading). Two
 identical failures at the log's end stop the task being offered and surface it as a decision with the error on the
-row. Any other line after them ends the tally, as does the `retry` the row offers, from the CLI or the dashboard,
-with no serve restart. A different error starts the count again. `nextFailure` in `src/dispatcher/fleet-state.ts` is
+row. Only the `retry` the row offers (from the CLI or the dashboard, with no serve restart) or a started dispatch
+(`foreman: author|review assigned to …`) ends the tally; an ordinary note, even one saying the cause remains, leaves
+the hold. A tracker returns each comment's text as written, with the author apart (`TrackedLog`), so the tally
+reads the same records on every tracker; a reading takes the latest comments of a long history. A different error starts the count again. `nextFailure` in `src/dispatcher/fleet-state.ts` is
 the pure counting; `recordFailure` writes the log line and one warning per failure instead of one per tick. While
 serve runs, `foreman status` prints serve's published reading (`statusReading` in `src/commands.ts`) instead of
 taking its own.

@@ -6,6 +6,8 @@ import { fakeGh } from "./github-fixture.ts";
 import { checkoutRepos, githubTracker, splitBody, type IssueNode } from "./github-tracker.ts";
 
 import { TrackerError } from "./errors.ts";
+import { failureInLog, FAILURE_CLEARED_LINE, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
+import { logText } from "./tracker.ts";
 
 const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
   number,
@@ -116,6 +118,40 @@ const paginatedScheduleGithub = () => {
 
 const graphqlCalls = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((args) => args[1] === "graphql").length;
+
+describe("githubTracker logs", () => {
+  it.live(
+    "returns each comment as written, with its author apart, so the failure tally reads it",
+    () =>
+      Effect.gen(function* () {
+        const comment = (login: string | null, body: string) => ({
+          author: login === null ? null : { login },
+          body,
+          createdAt: "2026-11-01T00:00:00Z",
+        });
+        const gh = fakeGh((args) =>
+          args[0] === "issue" && args[1] === "view"
+            ? ok(
+                JSON.stringify({
+                  comments: [
+                    comment("bot", `${FAILURE_LINE}open failed`),
+                    comment("bot", `${FAILURE_LINE}open failed`),
+                    comment("ann", "the cause is still there"),
+                  ],
+                }),
+              )
+            : ok(""),
+        );
+        const logs = yield* Effect.gen(function* () {
+          const t = yield* githubTracker(() => Effect.succeed("o/r"));
+          return yield* t.logs("beta#1");
+        }).pipe(Effect.provide(gh.layer));
+        expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2 });
+        expect(logText(logs[2]!)).toBe("ann: the cause is still there");
+        expect(failureInLog([...logs, { message: FAILURE_CLEARED_LINE }])).toBeUndefined();
+      }),
+  );
+});
 
 describe("githubTracker blocks", () => {
   const answerIds = (args: ReadonlyArray<string>) => {

@@ -195,15 +195,31 @@ describe("the failure tally in a task log", () => {
     });
   });
 
-  test("a retry, a launch note or a different error ends the run", () => {
+  test("a retry or a started dispatch ends the run; a different error restarts it", () => {
     expect(failureInLog([failed("open"), failed("open"), { message: FAILURE_CLEARED_LINE }])).toBe(
       undefined,
     );
-    expect(failureInLog([failed("open"), { message: "agent launched" }, failed("open")])).toEqual({
-      detail: "open",
-      count: 1,
-    });
+    expect(
+      failureInLog([
+        failed("open"),
+        failed("open"),
+        { message: "foreman: author assigned to haiku (haiku)" },
+        failed("open"),
+      ]),
+    ).toEqual({ detail: "open", count: 1 });
     expect(failureInLog([failed("open"), failed("spawn")])).toEqual({ detail: "spawn", count: 1 });
+  });
+
+  test("ordinary notes neither end nor extend the run", () => {
+    const note = { message: "the cause is still there" };
+    expect(failureInLog([failed("open"), note, failed("open")])).toEqual({
+      detail: "open",
+      count: 2,
+    });
+    expect(failureInLog([failed("open"), failed("open"), note])).toEqual({
+      detail: "open",
+      count: 2,
+    });
   });
 });
 

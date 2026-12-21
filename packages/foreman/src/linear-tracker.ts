@@ -379,7 +379,8 @@ export const linearTracker = (
           });
           return value.issue.comments.nodes
             .map((comment) => ({
-              message: `${comment.user?.name ?? "ghost"}: ${comment.body}`,
+              message: comment.body,
+              author: comment.user?.name ?? "ghost",
               createdAt: new Date(comment.createdAt),
             }))
             .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
@@ -687,7 +688,7 @@ query($id: String!) {
 
 const commentsQuery = `
 query($id: String!) {
-  issue(id: $id) { comments(first: 250) { nodes { body createdAt user { name } } } }
+  issue(id: $id) { comments(last: 250) { nodes { body createdAt user { name } } } }
 }`;
 
 const updateMutation = `
