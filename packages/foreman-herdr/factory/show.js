@@ -103,6 +103,10 @@ export const openTerminalMenu = async (chip) => {
   if (asked === menusAsked) openMenu(chip.name, chipMenu(chip, ask));
 };
 
+// Upper bound on git probes before opening a space menu so a slow remote
+// machine cannot stall select, rename, or close.
+export const SPACE_PROBE_TIMEOUT_MS = 1500;
+
 // Opens a space menu (`spaceMenu`) after probing git checkout state for each
 // space (and for `folder` when registering an unhandled tile or acting on a
 // project with no open spaces yet). Uses `menusAsked` so a slow remote probe
@@ -125,7 +129,7 @@ export const openSpaceMenu = async ({
     baseRows.map(async (row) => {
       const space = spaceById.get(row.id);
       const cwd = spaceFolder(space, allPanes);
-      const git = await probeCheckoutKind(exec, cwd, space?.machine ?? null);
+      const git = await probeCheckoutKind(exec, cwd, space?.machine ?? null, SPACE_PROBE_TIMEOUT_MS);
       return { ...row, git };
     }),
   );
@@ -133,7 +137,7 @@ export const openSpaceMenu = async ({
   let checkout = null;
   let folderGit = null;
   if (folder !== null && (project === null || probedRows.length === 0)) {
-    const repo = await probeRepo(exec, folder, null).catch(() => null);
+    const repo = await probeRepo(exec, folder, null, SPACE_PROBE_TIMEOUT_MS).catch(() => null);
     folderGit = repo?.kind ?? null;
     if (project === null && repo !== null && repo.top === folder) checkout = folder;
   }

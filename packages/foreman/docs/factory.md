@@ -241,10 +241,21 @@ git reads (`scripts/first-reading.ts` measures the wait).
   another. A chip's menu: show (by the
   placement rule), move to a window, rename (`pane.rename`, through a text
   input in the popup) and end (`terminal.kill`, with confirm). A card's
-  and a tile's menu has, for each space of the card or tile: select
-  (`space.select`), rename (`space.rename`) and close (`space.close`, whose
-  confirm says it ends the space's terminals); and, for a project, a new space
-  in its checkout (`space.new`, without taking focus).
+  and a tile's menu (`openSpaceMenu` in `show.js`, shared with space headers in
+  the agent rail when grouped by space and with the active-space chip in the
+  window bar) has, for each space of the card or tile: select (`space.select`,
+  omitted when `omitSelect` is set for the already-active space), rename
+  (`space.rename`) and close (`space.close`, whose confirm says it ends the
+  space's terminals); and, for a project, a new space in its checkout
+  (`space.new`, without taking focus). Before opening, `openSpaceMenu` runs a
+  bounded `git rev-parse` probe on each space's live folder (and on the card's
+  or tile's folder when registering an unhandled tile or when a project has no
+  open spaces yet), so a slow remote machine cannot hold the menu. For any
+  space or project inside a git repository, the menu adds `new worktree` and
+  `open worktree`; for a linked worktree space, it also adds `remove worktree`.
+  Each worktree item opens the factory's `part: "worktree"` dialog
+  (`worktree.js` holds the rules, `worktree-view.js` draws it), which creates,
+  opens, or removes linked worktrees.
   The menu also edits the project registry through the UI contract (the popup
   holds its own connection, as the accept card does). A tile in no project,
   whose folder is a git checkout's root (`git rev-parse --show-toplevel`),
@@ -553,9 +564,10 @@ git reads (`scripts/first-reading.ts` measures the wait).
   mod's `localStorage`), the palette button and the settings button, with a dot
   while an update waits. The right group has the fleet, the plan usage
   segments (see "Plan usage"), the shown space's machine and branch
-  (`whereText`), the wall clock and, only where `window().buttons` says the
-  system draws none, minimize, maximize and close. `chrome.js` holds the pure
-  parts.
+  (`whereText`, a button that opens the active space's menu via `openSpaceMenu`
+  on click or right-click), the wall clock and, only where `window().buttons`
+  says the system draws none, minimize, maximize and close. `chrome.js` holds
+  the pure parts.
   - _The fleet_ comes from foreman's `Hud` stream (`docs/web-ui.md`), over the
     bar's own connection to the UI server, not the floor's `Factory` stream
     and not a shared value: every `setShared` re-renders every mod, too often

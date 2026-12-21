@@ -140,9 +140,10 @@ project inside a git repository, the menu offers **new worktree** and **open
 worktree**; for a linked worktree space, it also offers **remove worktree**.
 
 Each action opens the factory's `worktree` dialog (`part: "worktree"`). New
-worktrees are placed at `<root>/<repo>/<branch-slug>`, where `<root>` defaults
-to `~/.herdr/worktrees` (or `worktrees.directory` in herdr-app's `settings.json`),
-matching foreman's own shared worktree folder (`packages/foreman/src/paths.ts`).
+worktrees are placed at `<root>/<repo>/<branch-slug>`. Both tools default
+`<root>` to `~/.herdr/worktrees`, so they agree by default; foreman overrides
+its root with `FOREMAN_WORKTREES` (`packages/foreman/src/paths.ts`), while the
+dialog reads `worktrees.directory` from herdr-app's `settings.json`.
 
 ## Props
 

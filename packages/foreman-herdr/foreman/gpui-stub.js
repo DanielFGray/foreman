@@ -20,6 +20,8 @@ const element = () => {
         if (key === "child" || key === "children") target.items.push(...args.flat());
         else if (key === "when") {
           if (args[0]) args[1](builder);
+        } else if (key === "on_mouse_down" && args.length > 1) {
+          target.attributes.on_mouse_down = { ...(target.attributes.on_mouse_down ?? {}), [args[0]]: args[1] };
         } else target.attributes[key] = args[0];
         return builder;
       };
@@ -79,6 +81,10 @@ export const herdr = (overrides = {}) => () => ({
   run: () => {},
   openOverlay: () => {},
   closeOverlay: () => {},
+  nextCommand: async () => null,
+  keys: () => [],
+  updates: () => ({ app: {}, mode: "auto" }),
+  window: () => ({}),
   shared: () => undefined,
   setShared: () => {},
   ...overrides,

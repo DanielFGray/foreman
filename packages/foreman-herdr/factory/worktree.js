@@ -91,14 +91,11 @@ export const parseWorktrees = (porcelain, refsOut = "") => {
         .find((line) => line.startsWith("branch "))
         ?.slice(7)
         .replace(/^refs\/heads\//, "") ?? null;
-    const lockLine = lines.find((line) => line === "locked" || line.startsWith("locked "));
-    const locked = lockLine === undefined ? null : lockLine === "locked" ? "" : lockLine.slice(7);
     out.push({
       path,
       branch,
       main: out.length === 0,
       at: branch ? (when.get(branch) ?? 0) : 0,
-      locked,
     });
   }
   return out.sort((a, b) => Number(b.main) - Number(a.main) || b.at - a.at);
@@ -181,10 +178,10 @@ export const runGit = async (execFn, cwd, args, on, timeout) => {
 
 // The repo a folder belongs to: its main checkout and name, and whether
 // the folder is itself a linked worktree. Returns null outside git.
-export const probeRepo = async (execFn, folder, on) => {
+export const probeRepo = async (execFn, folder, on, timeout) => {
   const [top, common] = await Promise.all([
-    runGit(execFn, folder, ["rev-parse", "--show-toplevel"], on),
-    runGit(execFn, folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], on),
+    runGit(execFn, folder, ["rev-parse", "--show-toplevel"], on, timeout),
+    runGit(execFn, folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], on, timeout),
   ]);
   if (!top.ok) {
     if (/^fatal: not a git repository\b/i.test(top.err)) return null;
@@ -195,10 +192,10 @@ export const probeRepo = async (execFn, folder, on) => {
 };
 
 // Best-effort checkout kind ("main" | "linked" | null) for space menu probing.
-export const probeCheckoutKind = async (execFn, folder, on) => {
+export const probeCheckoutKind = async (execFn, folder, on, timeout) => {
   if (!folder) return null;
   try {
-    return (await probeRepo(execFn, folder, on))?.kind ?? null;
+    return (await probeRepo(execFn, folder, on, timeout))?.kind ?? null;
   } catch {
     return null;
   }

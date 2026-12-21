@@ -146,7 +146,6 @@ export const spaceMenu = ({
   folder = null,
   checkout = null,
   git = null,
-  machine = null,
   omitSelect = false,
   spaces,
 }) => {
@@ -157,7 +156,7 @@ export const spaceMenu = ({
     repoSpace !== null
       ? { space: repoSpace.id }
       : (git === "main" || git === "linked") && folder !== null
-        ? { folder, ...(machine ? { machine } : {}) }
+        ? { folder }
         : null;
   const linkedSpaces = spaces.filter((row) => row.git === "linked");
   return [

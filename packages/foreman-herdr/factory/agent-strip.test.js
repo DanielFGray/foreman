@@ -131,12 +131,12 @@ describe("agent rail model", () => {
     ], []);
     const model = agentRailModel(entries, { sort: "status" });
     // w1 bubbles into Needs you because its helper h1 is blocked.
-    expect(model.groups.map((g) => [g.id, g.label, g.members.map((m) => m.agent.terminal)])).toEqual([
-      ["pinned", "Pinned", ["p1"]],
-      ["status-blocked", "Needs you", ["w1"]],
-      ["status-done", "Done", ["d1"]],
-      ["status-working", "Working", ["w2"]],
-      ["status-idle", "Idle", ["i1"]],
+    expect(model.groups.map((g) => [g.id, g.label, g.space, g.members.map((m) => m.agent.terminal)])).toEqual([
+      ["pinned", "Pinned", null, ["p1"]],
+      ["status-blocked", "Needs you", null, ["w1"]],
+      ["status-done", "Done", null, ["d1"]],
+      ["status-working", "Working", null, ["w2"]],
+      ["status-idle", "Idle", null, ["i1"]],
     ]);
     // Stepping order includes focusable nested helper h2 and excludes pane-less h1.
     expect(model.order).toEqual(["p1", "w1", "h2", "d1", "w2", "i1"]);
@@ -163,10 +163,10 @@ describe("agent rail model", () => {
       terminal("d1", "/work/app", { parent: "a1" }),
     ], []);
     const model = agentRailModel(entries, { sort: "space" });
-    expect(model.groups.map((g) => [g.id, g.label, g.members.map((m) => m.agent.terminal)])).toEqual([
-      ["pinned", "Pinned", ["d1"]],
-      ["space-s1", "alpha", ["a1", "c1"]],
-      ["space-s2", "beta", ["b1"]],
+    expect(model.groups.map((g) => [g.id, g.label, g.space, g.members.map((m) => m.agent.terminal)])).toEqual([
+      ["pinned", "Pinned", null, ["d1"]],
+      ["space-s1", "alpha", "s1", ["a1", "c1"]],
+      ["space-s2", "beta", "s2", ["b1"]],
     ]);
     expect(model.groups[1].members[0].helpers).toEqual([]);
     expect(model.order).toEqual(["d1", "a1", "c1", "b1"]);
