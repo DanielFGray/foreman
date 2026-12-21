@@ -1,22 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeCheckout, spaceFolder } from "./checkout.js";
 
+// The operator's git config (signing, hooks, default branch) stays out of the repository.
+const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
 // herdr's exec, run here: the options carry cwd and timeout as herdr takes them.
 const exec = async (cmd, args, { cwd, timeout } = {}) => {
-  const result = spawnSync(cmd, args, {
-    cwd,
-    timeout,
-    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
-    encoding: "utf8",
-  });
+  const result = spawnSync(cmd, args, { cwd, timeout, env, encoding: "utf8" });
   return { code: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 };
 const git = (cwd, ...args) => {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = spawnSync("git", args, { cwd, env, encoding: "utf8" });
   if (result.status !== 0) throw new Error(result.stderr);
 };
 
@@ -31,7 +28,8 @@ describe("spaceFolder", () => {
 
 describe("probeCheckout against real git", () => {
   test("tells a repository's own checkout from a linked worktree and from no repository", async () => {
-    const base = mkdtempSync(join(tmpdir(), "factory-checkout-"));
+    // git reports real paths, so a temp folder behind a symlink is resolved first.
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "factory-checkout-")));
     const main = join(base, "repo");
     const linked = join(base, "worktrees", "repo", "feature");
     try {
