@@ -227,7 +227,9 @@ git reads (`scripts/first-reading.ts` measures the wait).
 - **Terminal chips** (`handsOf` in `packages/foreman-herdr/factory/floor.js`).
   Terminals in the agent strip leave the chip row. Other terminals appear in
   the action row of the project whose deepest checkout contains their live
-  folder. Terminals outside a checkout appear on their space's tile. Each
+  folder. A space whose terminal is a task's agent belongs to the task's
+  project wherever its worktree is, after the project's own spaces.
+  Other terminals outside a checkout appear on their space's tile. Each
   chip shows status, name, time in state when known, and a RAM badge. Hover
   shows the title, folder and any available preview. Click opens the
   terminal where `factory_terminals` says (`routeOf`).

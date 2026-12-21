@@ -31,8 +31,11 @@ export const floorOrder = (factory, saved = []) => {
 
 // The terminals that are not a task's agent, grouped by project. A space
 // belongs to the project whose checkout holds the space's folder (the deepest,
-// when one holds another); `byProject` maps a project name to its chips. A
-// space in no project is an `unplaced` tile with its terminals as chips.
+// when one holds another), or whose task's agent runs in it: a task's
+// worktree can sit outside the checkout (herdr-app's worktree folder), and
+// the box's tokens name their terminals. `byProject` maps a project name to
+// its chips. A space in no project is an `unplaced` tile with its terminals
+// as chips.
 // `spaceIds` maps a project name to the ids of its spaces; an unplaced tile
 // carries its space's id and folder. `skip` is the terminals the floor already shows as tokens. A chip is what the
 // floor draws for one terminal: program, status, and the title and folder for
@@ -40,8 +43,14 @@ export const floorOrder = (factory, saved = []) => {
 export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
   const skipped = new Set(skip);
   const agentAt = new Map(agents.map((agent) => [agent.address, agent]));
+  const taskHome = new Map(
+    boxes.flatMap((box) =>
+      (box.tokens ?? []).flatMap((token) => (token.terminal ? [[token.terminal, box]] : [])),
+    ),
+  );
   const byProject = new Map();
   const spaceIds = new Map();
+  const taskSpaceIds = new Map();
   const unplaced = [];
   const add = (map, key, items) => map.set(key, [...(map.get(key) ?? []), ...items]);
   for (const space of spaces) {
@@ -66,11 +75,14 @@ export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
     // entirely, so each terminal goes by its own live folder. The space's
     // folder places only a space with no terminals.
     const homes = new Set();
+    const taskHomes = new Set();
     const left = [];
     let unplacedSpace = false;
     for (const chip of chips) {
-      const home = checkoutOf(boxes, chip.folder);
-      if (home !== null) homes.add(home.project);
+      const checkout = checkoutOf(boxes, chip.folder);
+      const home = checkout ?? taskHome.get(chip.terminal) ?? null;
+      if (checkout !== null) homes.add(checkout.project);
+      else if (home !== null) taskHomes.add(home.project);
       else unplacedSpace = true;
       if (skipped.has(chip.terminal)) continue;
       if (home === null) left.push(chip);
@@ -81,9 +93,21 @@ export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
       if (home !== null) homes.add(home.project);
     }
     for (const project of homes) add(spaceIds, project, [space.id]);
-    if (unplacedSpace || (chips.length === 0 && homes.size === 0))
-      unplaced.push({ key: space.id, name: space.name, chips: left, space: space.id, folder: space.folder });
+    for (const project of taskHomes)
+      if (!homes.has(project)) add(taskSpaceIds, project, [space.id]);
+    if (unplacedSpace || (chips.length === 0 && homes.size === 0 && taskHomes.size === 0))
+      unplaced.push({
+        key: space.id,
+        name: space.name,
+        chips: left,
+        space: space.id,
+        folder: space.folder,
+      });
   }
+  // A space held only by a task's agents comes after the project's own, so a
+  // new terminal from the card opens in a space of the checkout when one is
+  // open, never in a task's tab.
+  for (const [project, ids] of taskSpaceIds) add(spaceIds, project, ids);
   return { byProject, spaceIds, unplaced };
 };
 
@@ -104,7 +128,10 @@ export const checkoutOf = (boxes, folder) => {
   for (const box of boxes) {
     const directory = box.directory;
     if (!directory || (home !== null && directory.length <= home.directory.length)) continue;
-    if (folder === directory || folder.startsWith(directory.endsWith("/") ? directory : `${directory}/`))
+    if (
+      folder === directory ||
+      folder.startsWith(directory.endsWith("/") ? directory : `${directory}/`)
+    )
       home = box;
   }
   return home;
