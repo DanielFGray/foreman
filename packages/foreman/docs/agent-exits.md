@@ -107,6 +107,12 @@ missing operator decision, an unfinished prerequisite, a brief that contradicts
 the code, an environment that cannot run the work) stops with no exit. The stop
 counts as an attempt, and the next rung meets the same wall.
 
+An operator decision is asked live first, when the harness has a question tool:
+the author asks at its brief check, and the reviewer before its verdict. The
+agent waits for the answer. The `blocked-decision` ending is the route for a
+harness without a question tool, and the one foreman files when a live question
+goes unanswered (see "Foreman parks a waiting question" below).
+
 The blocked endings are fixed in code, not drawn:
 
 - **Not a route.** A blocked run says nothing about where the task goes next,
@@ -138,8 +144,10 @@ The blocked endings are fixed in code, not drawn:
   - A permission or auth block is never parked this way.
   - A canceled task is never parked this way.
   - A correction round is parked only when no reviewer's run is open. While a
-    reviewer's run is open, the reviewer decides, and `foreman wait` returns to
-    the reviewer, who files the question.
+    reviewer's run is open, the reviewer decides. An author's question stays live
+    in the author's pane until the reviewer, whose `foreman wait` returns, files it
+    as a question task and names `blocked-decision`. The reviewer does not ask it
+    again.
   - An agent whose run already names `blocked-decision` only has its pane
     ended. A run that names any other ending keeps that ending.
   - An unresolved question task with the same text and the task's marker line

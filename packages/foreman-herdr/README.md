@@ -9,7 +9,8 @@ so it holds while no dispatcher runs. It follows the space when you switch.
 Over every view: the view switch (Pipeline / Tasks / Models), the project,
 what the dispatcher is doing, the age of its last reading, pause or resume,
 and the agent limit. There are no per-step modes or scope modes: whatever
-foreman starts runs its whole pipeline with no asks.
+foreman starts moves through its pipeline without asking permission. An agent
+may still ask an operator decision live and wait for the answer.
 
 The dispatcher's state is as the file names it: `running`, `draining`,
 `paused`, `failed` (`foreman serve` is starting it again), `stale` (no reading for two
