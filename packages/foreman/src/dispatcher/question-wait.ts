@@ -9,15 +9,10 @@ export interface OverdueQuestion {
 }
 
 /**
- * Every question a worker's agents are waiting on that foreman must park now:
- * an agent blocked on a question (the harness reports `kind: question`) for at
- * least `questionWaitMinutes`, or any such agent while the fleet is draining.
- *
- * The wait is the time since the pane became blocked (`since`, which the
- * harness reports and which survives a dispatcher restart). It does not restart
- * when the question changes while the pane stays blocked. A permission or auth
- * block is not a question and is never parked here. Only a foreman-owned
- * worker is parked: a hand terminal has no run for the dispatcher to close.
+ * The questions a worker's agents wait on past `questionWaitMinutes`, or all of
+ * them while draining. The wait runs from when the pane became blocked
+ * (`since`), so a changed question does not restart it. Permission and auth
+ * blocks are never parked.
  */
 export const overdueQuestionsOf = (
   worker: Pick<Worker, "owner" | "roles">,

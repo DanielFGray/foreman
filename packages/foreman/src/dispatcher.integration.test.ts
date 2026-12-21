@@ -3978,6 +3978,7 @@ describe("an agent waiting on a question", () => {
     role: "author" | "review",
     since: number,
     kind: string = "question",
+    message = "answer: Which database? (postgres · sqlite)",
   ): Worker => ({
     ...worker(id, role, "blocked"),
     since,
@@ -3991,7 +3992,7 @@ describe("an agent waiting on a question", () => {
             app: "claude-code",
             kind,
             title: undefined,
-            message: "answer: Which database? (postgres · sqlite)",
+            message,
             progress: undefined,
           },
         },
@@ -4084,6 +4085,55 @@ describe("an agent waiting on a question", () => {
         expect(world.edges).toEqual([{ item: task.id, dependsOn: filedQuestions(world)[0]!.id }]);
         expect(world.stopped).toContainEqual([task.id, "author"]);
       }),
+  );
+
+  it.live(
+    "a question with new text after a refused blocker is filed as its own task, and the park waits on it",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-changed-ask", "in_progress", [], "test", [authorRun("cheap")]);
+        const world = new World(task);
+        const since = Date.now() - 61 * MINUTE;
+        world.workers.set(task.id, asking(task.id, "author", since));
+        world.blocksRefuses = 1;
+        yield* tick(world);
+        expect(world.edges).toEqual([]);
+
+        world.workers.set(
+          task.id,
+          asking(task.id, "author", since, "question", "answer: Which region? (eu · us)"),
+        );
+        yield* tick(world);
+        const [database, region] = filedQuestions(world);
+        expect(filedQuestions(world)).toHaveLength(2);
+        expect(world.edges).toEqual([{ item: task.id, dependsOn: region!.id }]);
+
+        // Closing the database question does not resume a task whose region is open.
+        world.tasks.set(database!.id, { ...database!, status: "done" });
+        world.workers.delete(task.id);
+        yield* tick(world);
+        yield* tick(world);
+        expect(world.tasks.get(task.id)?.parked).toBe(
+          "blocked (decision) at author: Which region? (eu · us)",
+        );
+      }),
+  );
+
+  it.live("a question moved to in_progress is found again, not filed a second time", () =>
+    Effect.gen(function* () {
+      const task = item("ts-claimed-ask", "in_progress", [], "test", [authorRun("cheap")]);
+      const world = new World(task);
+      world.workers.set(task.id, asking(task.id, "author", Date.now() - 61 * MINUTE));
+      world.blocksRefuses = 1;
+      yield* tick(world);
+      const [first] = filedQuestions(world);
+      world.tasks.set(first!.id, { ...first!, status: "in_progress" });
+
+      yield* tick(world);
+
+      expect(filedQuestions(world)).toHaveLength(1);
+      expect(world.edges).toEqual([{ item: task.id, dependsOn: first!.id }]);
+    }),
   );
 
   it.live(

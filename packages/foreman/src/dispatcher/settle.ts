@@ -74,17 +74,20 @@ export const makeSettle = Effect.gen(function* () {
   const { stopAgents } = yield* makeAgents;
 
   /**
-   * The open question task a task's park waits on, filed the first time and
-   * found on every later tick. The tracker is the record: a question filed
-   * before a failed step is still in it, so a retry never files a second one.
-   * The marker line in its description is what ties it to the task.
+   * The unresolved question task with this task's marker and this exact text,
+   * or a new one. Matching the text matters: a different question gets its own
+   * task, and the park waits on every unresolved one. Any status but done or
+   * canceled is unresolved, as the tracker's open-decisions list counts it.
    */
   const questionFor = (task: Item, question: string) =>
     Effect.gen(function* () {
       const marker = `foreman parks ${task.id}`;
       const filed = (yield* tracker.labeled(task.project, "question")).find(
         (candidate) =>
-          candidate.status === "open" && candidate.description.split("\n").includes(marker),
+          candidate.status !== "done" &&
+          candidate.status !== "canceled" &&
+          candidate.title === question &&
+          candidate.description.split("\n").includes(marker),
       );
       if (filed !== undefined) return filed.id;
       return yield* tracker.add({
@@ -355,15 +358,9 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
-    // An agent waiting on a question past the wait, or while the fleet
-    // drains, cannot answer it from its pane. Foreman files the question as
-    // the blocker the park waits on, names the run `blocked-decision`, and
-    // stops the pane, so the run closes and the next tick parks the task
-    // (`held` in `run-step.ts`). The blocker goes in before the ending: the
-    // park would clear at once without one (`docs/agent-exits.md`, "Blocked").
-    // Every step can run again on a later tick: the question is found in the
-    // tracker rather than filed again, and a run already named
-    // `blocked-decision` only has its pane stopped.
+    // Foreman names `blocked-decision` for an agent that cannot answer its
+    // own question. The blocker is added before the ending, or the park
+    // clears at once. A run already so named only has its pane ended.
     const now = yield* Clock.currentTimeMillis;
     yield* Effect.forEach(
       current.owned.flatMap(({ task, worker }) => {
