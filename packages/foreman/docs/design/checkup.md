@@ -51,5 +51,5 @@ the next day's batch would offer the same task again.
 
 `prune-cancel` cancels first and logs the reason second. A log is activity, so a
 reason logged before a cancel that fails would leave the task too fresh to
-cancel. A tracker cannot make both writes as one, so the command is safe to
-repeat: on a canceled task that lacks the reason, it adds the reason.
+cancel. `Tracker` offers the two writes as separate calls, so the command is
+safe to repeat: on a canceled task that lacks the reason, it adds the reason.

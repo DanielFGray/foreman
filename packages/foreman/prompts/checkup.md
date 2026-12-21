@@ -56,7 +56,8 @@ For a prune batch, the answer decides each task. For each task it cancels, run
 through its tracker, then logs the reason on it. It refuses a task that was
 claimed or touched since the batch was read, and writes nothing for that task:
 report each refusal to the operator. When it fails for another reason, run the
-same command again: the retry finishes what the first run left. For each task
+same command once more, with the same reason text: the retry finishes what the
+first run left. Report a second failure to the operator. For each task
 the operator keeps, log
 `foreman log <id> "kept: <reason>"`. That log entry is what keeps the task out
 of the next batch: the read has no memory of the answer, so a kept task with no
