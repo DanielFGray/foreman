@@ -12,7 +12,7 @@ import {
 } from "./runs-commits.ts";
 import { Tracker, logText } from "./tracker.ts";
 import { projectList } from "./project-command.ts";
-import { idleDaysOf, readPruneBatch } from "./prune-candidates.ts";
+import { cancelPruneCandidate, idleDaysOf, readPruneBatch } from "./prune-candidates.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
@@ -413,6 +413,24 @@ export const pruneCandidatesCommand = Command.make("prune-candidates", { json },
     }
   }),
 ).pipe(Command.withDescription("Print the next prune batch of idle, unclaimed tasks"));
+
+const pruneReason = Flag.String("reason").pipe(
+  Flag.withDescription("Why the task is canceled; logged on the task before the cancel"),
+);
+
+/** Cancels one task of a prune batch, after logging the reason on it. */
+export const pruneCancelCommand = Command.make(
+  "prune-cancel",
+  { id, reason: pruneReason },
+  (args) =>
+    Effect.gen(function* () {
+      const text = (yield* prose(args.reason)).trim();
+      if (text === "") return yield* new Refused({ detail: "the reason is empty" });
+      const now = new Date(yield* Clock.currentTimeMillis);
+      yield* cancelPruneCandidate(yield* Tracker, args.id, text, now);
+      yield* Console.log(`canceled ${args.id}`);
+    }),
+).pipe(Command.withDescription("Cancel one prune-batch task, logging the reason on it first"));
 
 /**
  * A closed run as `foreman runs --json` prints it: the record, with its role

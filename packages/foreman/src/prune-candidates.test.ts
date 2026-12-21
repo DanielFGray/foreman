@@ -1,10 +1,11 @@
-import { describe, expect, it, test } from "@effect/vitest";
+import { describe, expect, it, layer, test } from "@effect/vitest";
 import { Effect, Option } from "effect";
-import { Item } from "tasks";
+import { Item, Tasks } from "tasks";
 import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
 import { TrackerError } from "./errors.ts";
-import { type Adapter, routeByProject } from "./tracker.ts";
-import { pruneCandidates, readPruneBatch } from "./prune-candidates.ts";
+import { ScratchStore } from "./scratch-store.ts";
+import { type Adapter, routeByProject, TasksTracker } from "./tracker.ts";
+import { cancelPruneCandidate, pruneCandidates, readPruneBatch } from "./prune-candidates.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = new Date("2026-12-21T00:00:00.000Z");
@@ -134,3 +135,46 @@ describe("readPruneBatch", () => {
       }),
   );
 });
+
+// The writes run on a real tasks store. A task added now is 40 days idle at `later`.
+layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })(
+  "cancelPruneCandidate on the tasks store",
+  (it) => {
+    const later = new Date(Date.now() + 40 * DAY);
+
+    it.effect("logs the reason and cancels an unclaimed backlog task", () =>
+      Effect.gen(function* () {
+        const tracker = yield* TasksTracker;
+        const id = yield* tracker.add({
+          project: "demo",
+          title: "old idea",
+          description: "",
+          labels: [],
+        });
+        yield* cancelPruneCandidate(tracker, id, "duplicate of ts-other", later);
+        const found = yield* tracker.lookup(id);
+        expect(Option.map(found, (task) => task.status)).toEqual(Option.some("canceled"));
+        const logs = yield* tracker.logs(id);
+        expect(logs.map((entry) => entry.message)).toEqual(["duplicate of ts-other"]);
+      }),
+    );
+
+    it.effect("refuses a task claimed since the read, and writes nothing", () =>
+      Effect.gen(function* () {
+        const tracker = yield* TasksTracker;
+        const id = yield* tracker.add({
+          project: "demo",
+          title: "claimed meanwhile",
+          description: "",
+          labels: [],
+        });
+        yield* tracker.claim(id);
+        const refused = yield* Effect.flip(cancelPruneCandidate(tracker, id, "moot", later));
+        expect(refused._tag).toBe("Refused");
+        const found = yield* tracker.lookup(id);
+        expect(Option.map(found, (task) => task.status)).toEqual(Option.some("in_progress"));
+        expect((yield* tracker.logs(id)).map((entry) => entry.message)).toEqual([]);
+      }),
+    );
+  },
+);

@@ -1,42 +1,35 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import type { Item, ListFilterInput } from "tasks";
 import type { TrackerError } from "./errors.ts";
+import { Refused } from "./errors.ts";
+import type { Tracker } from "./tracker.ts";
 
-/** A task idle this many days or more is a prune candidate. */
 export const PRUNE_IDLE_DAYS = 30;
-
-/** Candidates in one batch, so a reviewer reads one short list a day. */
 export const PRUNE_BATCH = 20;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Whole days since the item's last activity, as of `now`. */
 export const idleDaysOf = (item: Item, now: Date): number =>
   Math.floor((now.getTime() - item.lastActivityAt.getTime()) / DAY_MS);
 
 /**
- * The unclaimed tasks idle for `PRUNE_IDLE_DAYS` or more at `now`, oldest
- * activity first, at most `PRUNE_BATCH` of them.
+ * Whether `item` is an unclaimed task idle for `PRUNE_IDLE_DAYS` at `now`.
  *
- * Idle means `lastActivityAt` is that old: the later of the last update and
- * the newest log entry, so a fresh log keeps a task out. Open and blocked both
- * qualify. An adapter reports a task whose open blocker is outstanding as
- * blocked, where the local store reports it open; one rule keeps the answer the
- * same in every tracker. Proposals, drafts, claimed tasks and epics never
- * qualify. Pure: the caller reads the items and passes `now`.
+ * Open and blocked both qualify, in every tracker: an adapter reports a task
+ * whose open blocker is outstanding as blocked, where the local store reports
+ * it open.
  */
-export const pruneCandidates = (items: ReadonlyArray<Item>, now: Date): ReadonlyArray<Item> => {
-  const cutoff = now.getTime() - PRUNE_IDLE_DAYS * DAY_MS;
-  return [...items]
-    .filter(
-      (item) =>
-        item.type === "task" &&
-        (item.status === "open" || item.status === "blocked") &&
-        item.lastActivityAt.getTime() <= cutoff,
-    )
+const isPruneCandidate = (item: Item, now: Date): boolean =>
+  item.type === "task" &&
+  (item.status === "open" || item.status === "blocked") &&
+  item.lastActivityAt.getTime() <= now.getTime() - PRUNE_IDLE_DAYS * DAY_MS;
+
+/** The next batch of `items`: candidates, oldest activity first, at most `PRUNE_BATCH`. */
+export const pruneCandidates = (items: ReadonlyArray<Item>, now: Date): ReadonlyArray<Item> =>
+  [...items]
+    .filter((item) => isPruneCandidate(item, now))
     .sort((first, second) => first.lastActivityAt.getTime() - second.lastActivityAt.getTime())
     .slice(0, PRUNE_BATCH);
-};
 
 /**
  * The next prune batch over the registered projects.
@@ -60,3 +53,28 @@ export const readPruneBatch = (
       ),
     ),
   );
+
+/**
+ * Logs `reason` on a batch task, then cancels it through its tracker, as long
+ * as the task is still a candidate at `now`. A task claimed, finished or
+ * touched since the batch was read is refused and nothing is written.
+ *
+ * The check and the two writes are separate calls, so a claim that lands
+ * between the check and the cancel is not caught.
+ */
+export const cancelPruneCandidate = (
+  tracker: Pick<Tracker["Service"], "lookup" | "log" | "cancel">,
+  id: string,
+  reason: string,
+  now: Date,
+): Effect.Effect<void, TrackerError | Refused> =>
+  Effect.gen(function* () {
+    const found = yield* tracker.lookup(id);
+    if (Option.isNone(found) || !isPruneCandidate(found.value, now)) {
+      return yield* new Refused({
+        detail: `${id} is not a prune candidate now: it was claimed, finished, or touched in the last ${PRUNE_IDLE_DAYS} days`,
+      });
+    }
+    yield* tracker.log(id, reason);
+    yield* tracker.cancel(id);
+  });
