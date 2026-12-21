@@ -144,8 +144,10 @@ The blocked endings are fixed in code, not drawn:
   - A permission or auth block is never parked this way.
   - A canceled task is never parked this way.
   - A correction round is parked only when no reviewer's run is open. While a
-    reviewer's run is open, the reviewer decides, and `foreman wait` returns to
-    the reviewer, who files the question.
+    reviewer's run is open, the reviewer decides. An author's question stays live
+    in the author's pane: the reviewer does not ask it again, and names
+    `blocked-decision`, which files the question first. The reviewer asks its own
+    decisions live first, and names the blocked exit only when it cannot ask.
   - An agent whose run already names `blocked-decision` only has its pane
     ended. A run that names any other ending keeps that ending.
   - An unresolved question task with the same text and the task's marker line

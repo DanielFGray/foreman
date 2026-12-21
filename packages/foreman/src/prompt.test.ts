@@ -709,13 +709,18 @@ describe("the instructions foreman ships for agent blocks", () => {
           }
           expect(prompt).toContain(`\`foreman blocks <question id> ${id}\``);
           expect(prompt).toContain("It charges no failure and counts no attempt.");
-          // Each role's own prompt file carries its live-ask rule; the blocked exit
-          // text in prompt.ts does not, so this fails when the file loses the rule.
-          expect(prompt).toContain(
-            role === "author"
-              ? "Brief check. Compare the brief with the code"
-              : "If a decision only the operator can make stands between you and a verdict",
+          // Each role's live-ask instruction, with its wait and options requirements,
+          // matched across line wraps. prompt.ts's blocked exit does not repeat it,
+          // so the test fails when a role's own prompt file loses the instruction.
+          const flat = prompt.replace(/\s+/g, " ");
+          expect(flat).toContain(
+            "ask it with your harness's question tool (for example `AskUserQuestion` in Claude Code): one question, 2-4 options, the recommended option first. Wait for the answer, then log it as a decision.",
           );
+          if (role === "review") {
+            expect(flat).toContain(
+              "Do not answer it, and do not ask it again with your question tool.",
+            );
+          }
         }
       }),
   );

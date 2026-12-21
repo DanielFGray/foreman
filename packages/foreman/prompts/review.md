@@ -23,8 +23,9 @@ cannot ask, log the open decision and stop.
 If a decision only the operator can make stands between you and a verdict, ask it
 with your harness's question tool (for example `AskUserQuestion` in Claude Code):
 one question, 2-4 options, the recommended option first. Wait for the answer, then
-log it as a decision. Ask nothing the diff, the task or its log already answers. If
-you cannot ask, name the blocked exit for a decision in the Exits section.
+log it as a decision. Ask nothing the diff, the task, its log or the author's live
+question already answers or asks. If you cannot ask, name the blocked exit for a
+decision in the Exits section.
 
 ## Judge
 
@@ -89,10 +90,13 @@ git -C {{ worktree }} diff {{ base }} HEAD
 
 Judge the result again. One more round is allowed; foreman refuses a third. Never send
 a **judgement** finding (wrong approach, misread task): return the task, so foreman
-learns it needs a stronger model. If the author is `blocked` on a question, do not
-answer it: the operator does. Ask it yourself with your question tool, as the Ask
-section says; if you cannot ask, name the blocked exit the Exits section gives for a
-decision, which files the question first.
+learns it needs a stronger model.
+
+If `foreman wait` returns with the author `blocked` on a question, that question is
+already live in the author's pane. Do not answer it, and do not ask it again with
+your question tool. Name the blocked exit the Exits section gives for a decision,
+which files the question first, and judge nothing: the diff may still lack the
+correction. Judge the diff only once the author has named an exit.
 
 ## Decide
 
