@@ -45,7 +45,13 @@ describe("harnessLaunch", () => {
   test("hands the prompt to the harness as its last argument", () => {
     const claude = harnessLaunch({ ...base, kind: "claude", thinking: "high" }).argv;
     expect(claude.slice(0, 5)).toEqual(["claude", "--model", "m", "--effort", "high"]);
-    expect(JSON.parse(claude[6]!).statusLine.command).toContain("claude-statusline.ts");
+    const settings = JSON.parse(claude[6]!);
+    expect(settings.statusLine.command).toContain("claude-statusline.ts");
+    expect(settings.hooks.Stop[0].hooks[0].command).toContain("claude-turn-hook.ts' ended");
+    expect(settings.hooks.StopFailure[0].hooks[0].command).toContain("claude-turn-hook.ts' failed");
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain(
+      "claude-turn-hook.ts' started",
+    );
     expect(claude.at(-1)).toBe("do the task");
     expect(harnessLaunch({ ...base, kind: "cursor" }).argv).toEqual([
       "cursor-agent",

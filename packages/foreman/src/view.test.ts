@@ -783,6 +783,7 @@ describe("publishedOf", () => {
                   landed: false,
                   startedAt: Option.none(),
                   wall: Option.none(),
+                  turnEndedAt: Option.none(),
                 },
                 {
                   id: 2,
@@ -800,6 +801,7 @@ describe("publishedOf", () => {
                   landed: false,
                   startedAt: Option.some(new Date("2026-12-08T00:00:00.000Z")),
                   wall: Option.none(),
+                  turnEndedAt: Option.none(),
                 },
               ],
             },

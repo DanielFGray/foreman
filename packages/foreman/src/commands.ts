@@ -757,6 +757,39 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
   ),
 );
 
+const turnState = Argument.Literals("state", ["ended", "started"]).pipe(
+  Argument.withDescription("Whether the caller's turn just ended or just started"),
+);
+
+/**
+ * Records that the caller's turn ended or started. A harness's hook runs it,
+ * never a person: the run is found by the role the launch put in the agent's
+ * environment, and the command neither closes the run nor moves the task.
+ * Settle reads it to judge a stall from the agent instead of the screen.
+ * Refuses outside an agent's terminal, and a caller whose run the fence dropped.
+ */
+export const recordTurnState = (id: string, state: "ended" | "started") =>
+  Effect.gen(function* () {
+    const fromEnv = process.env[ROLE_ENV];
+    if (!Schema.is(AgentRole)(fromEnv)) {
+      return yield* new Refused({
+        detail: `foreman turn runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
+      });
+    }
+    const caller = yield* callerRun;
+    const records = yield* Records;
+    const at = state === "ended" ? new Date(yield* Clock.currentTimeMillis) : null;
+    const written = yield* records.recordTurn(id, fromEnv, at, caller);
+    if (written === "stale" && caller !== undefined) {
+      return yield* refuseFenced(id, "turn", caller, fromEnv);
+    }
+    yield* Console.log(`${id}: turn ${state} recorded on the ${fromEnv} run`);
+  });
+
+const turn = Command.make("turn", { state: turnState, id }, (args) =>
+  recordTurnState(args.id, args.state),
+).pipe(Command.withDescription("Record that your turn ended or started; a harness hook runs this"));
+
 const tokenFlag = (name: string, what: string) =>
   Flag.Int(name).pipe(Flag.withDescription(`The run's ${what} tokens`));
 
@@ -1068,6 +1101,7 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(correct, services),
   Command.provide(exit, services),
   Command.provide(wall, services),
+  Command.provide(turn, services),
   Command.provide(usage, services),
   Command.provide(dispatch, services),
   Command.provide(submit, services),

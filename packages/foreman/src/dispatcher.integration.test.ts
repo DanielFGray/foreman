@@ -829,6 +829,21 @@ class World {
         }
         return "written" as const;
       }),
+    recordTurn: (task: string, role: AgentRole, at: Date | null, runId?: number) =>
+      Effect.sync(() => {
+        const entry = this.tasks.get(task);
+        const run = entry?.runs
+          .filter((one) => one.open && one.role === role && (runId ?? one.id) === one.id)
+          .at(-1);
+        if (entry === undefined || run === undefined) return "stale" as const;
+        this.tasks.set(task, {
+          ...entry,
+          runs: entry.runs.map((one) =>
+            one.id === run.id ? { ...one, turnEndedAt: Option.fromNullishOr(at) } : one,
+          ),
+        });
+        return "written" as const;
+      }),
     recordUsage: () => Effect.die("the dispatcher does not record usage"),
     // The fake keeps no run times, so it has no history to read.
     history: () => Effect.succeed([]),
@@ -1138,6 +1153,7 @@ class World {
           landed: false,
           startedAt: Option.none(),
           wall: Option.none(),
+          turnEndedAt: Option.none(),
         },
       ],
     }));
@@ -5958,11 +5974,11 @@ describe("a usage wall", () => {
     },
   ];
   const seats = { ladder, reviewers };
-  const layerFor = (world: World) =>
+  const layerFor = (world: World, useLadder = ladder, useReviewers = reviewers) =>
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
-        seatsLayer(ladder, reviewers),
+        seatsLayer(useLadder, useReviewers),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
         Layer.succeed(Tracker, world.tracker),
@@ -5978,8 +5994,10 @@ describe("a usage wall", () => {
       ),
     );
 
-  const tick = (world: World) =>
-    Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world)));
+  const tick = (world: World, useLadder = ladder, useReviewers = reviewers) =>
+    Dispatcher.use((dispatcher) => dispatcher.tick).pipe(
+      Effect.provide(layerFor(world, useLadder, useReviewers)),
+    );
 
   /** An author that stopped on the free rung, with its worktree holding edits. */
   const stoppedOn = (id: string, screen: string, dirty: boolean) => {
@@ -6563,6 +6581,128 @@ describe("a usage wall", () => {
       yield* tick(world);
 
       expect(walledBy(world.tasks.get("ts-quoted")!, seats)).toEqual([]);
+    }),
+  );
+});
+
+describe("Claude Code turn reports", () => {
+  const seats = () =>
+    seatsLayer(
+      [testRung("dear", { harness: "claude" })],
+      [testReviewer("dear", { harness: "claude" })],
+    );
+  const tickClaude = (world: World) =>
+    Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world, seats())));
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+  /**
+   * A Claude run of `role` at work: its pane is `paneState` since `paneMinutes`
+   * ago, and its harness reported its turn end `reportMinutes` ago (or never).
+   */
+  const claudeRun = (
+    id: string,
+    role: "author" | "review",
+    paneState: "settled" | "working" | "blocked",
+    paneMinutes: number,
+    reportMinutes: number | undefined,
+  ) => {
+    const reported = {
+      turnEndedAt: Option.fromNullishOr(
+        reportMinutes === undefined ? undefined : minutesAgo(reportMinutes),
+      ),
+    };
+    const runs =
+      role === "author"
+        ? [{ ...authorRun("dear"), ...reported }]
+        : [
+            authorRun("dear", { ending: "done", commit: "c1", open: false }),
+            { ...reviewRun("dear", { commit: "c1" }), ...reported },
+          ];
+    const world = new World(item(id, "in_progress", [], "test", runs));
+    const since = minutesAgo(paneMinutes).getTime();
+    world.workers.set(id, {
+      ...worker(id, role, paneState),
+      since,
+      roles: new Map([[role, { state: paneState, since }]]),
+    });
+    return world;
+  };
+
+  it.live(
+    "an author whose pane is idle past the grace with no report is stalled (an interrupt)",
+    () =>
+      Effect.gen(function* () {
+        const world = claudeRun("ts-c-interrupted", "author", "settled", 10, undefined);
+
+        yield* tickClaude(world);
+
+        expect(world.stopped).toContainEqual(["ts-c-interrupted", "author"]);
+      }),
+  );
+
+  it.live("an author whose report is past the grace is left alone while its pane works", () =>
+    Effect.gen(function* () {
+      const world = claudeRun("ts-c-background", "author", "working", 0, 10);
+
+      yield* tickClaude(world);
+
+      expect(world.stopped).toEqual([]);
+      expect(world.tasks.get("ts-c-background")?.runs[0]).toMatchObject({ open: true });
+    }),
+  );
+
+  it.live("an author whose report is past the grace is stalled once its pane is idle", () =>
+    Effect.gen(function* () {
+      const world = claudeRun("ts-c-stalled", "author", "settled", 10, 10);
+
+      yield* tickClaude(world);
+
+      expect(world.stopped).toContainEqual(["ts-c-stalled", "author"]);
+      expect(attemptsOf(world.tasks.get("ts-c-stalled")!, ["dear"])).toBe(1);
+    }),
+  );
+
+  it.live("an author whose report is inside the grace is left alone", () =>
+    Effect.gen(function* () {
+      const world = claudeRun("ts-c-grace", "author", "settled", 10, 1);
+
+      yield* tickClaude(world);
+
+      expect(world.stopped).toEqual([]);
+    }),
+  );
+
+  it.live("a reviewer whose report is past the grace and whose pane is idle is stalled", () =>
+    Effect.gen(function* () {
+      const world = claudeRun("ts-c-review", "review", "settled", 10, 10);
+
+      yield* tickClaude(world);
+
+      expect(world.stopped).toContainEqual(["ts-c-review", "review"]);
+    }),
+  );
+
+  it.live("a blocked pane with an expired report is left to its operator", () =>
+    Effect.gen(function* () {
+      const world = claudeRun("ts-c-blocked", "author", "blocked", 10, 10);
+
+      yield* tickClaude(world);
+
+      expect(world.stopped).toEqual([]);
+    }),
+  );
+
+  it.live("a run whose heavy command ended inside the grace is not stalled", () =>
+    Effect.gen(function* () {
+      const world = claudeRun("ts-c-heavy", "author", "settled", 10, 10);
+      world.heavyEnded.push({
+        cwd: "/worktree/ts-c-heavy",
+        endedAt: new Date(Date.now() - 60_000),
+      });
+
+      yield* tickClaude(world);
+
+      expect(world.stopped).toEqual([]);
     }),
   );
 });

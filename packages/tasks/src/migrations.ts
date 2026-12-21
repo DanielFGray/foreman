@@ -377,6 +377,18 @@ export const MIGRATIONS = Migrator.fromRecord({
       yield* sql.unsafe(`ALTER TABLE aliases_next RENAME TO aliases`);
     }),
   ),
+  // When the run's harness last reported that its agent's turn ended. Cleared
+  // when the next turn starts; settle reads it to judge a stall from the agent
+  // instead of the screen.
+  "0025_run_turn_ended": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('runs')`,
+    );
+    if (!columns.some((column) => column.name === "turn_ended_at")) {
+      yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN turn_ended_at TEXT`);
+    }
+  }),
 });
 
 /**
@@ -683,6 +695,7 @@ const RUNS_LANDS = `CREATE TABLE runs (
     size               INTEGER CHECK (size >= 1),  -- 1 one file or rule, 2 one package, 3 crosses packages
     base               TEXT,             -- direct author: the commit it started from; land: the landed commit's first parent
     wall               TEXT,
+    turn_ended_at      TEXT,
     fork_point         TEXT,
     raw_model          TEXT,
     CHECK (CASE WHEN work IN ('check', 'land')

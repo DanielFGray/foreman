@@ -310,6 +310,28 @@ layer(freshRuns(), { buildPerTest: true })("a reported usage wall", (it) => {
   );
 });
 
+layer(freshRuns(), { buildPerTest: true })("a reported turn transition", (it) => {
+  it.effect("records turnEndedAt, clears it on turn start, and fences closed runs", () =>
+    Effect.gen(function* () {
+      const at = new Date("2026-12-21T12:00:00.000Z");
+      const [afterEnd, afterStart, staleWrite] = yield* Effect.gen(function* () {
+        const runs = yield* Runs;
+        const author = yield* runs.openRun(run({ work: "build" }));
+        yield* runs.recordTurn("ts-1", "author", at, author);
+        const afterEnd = (yield* runs.runsOf(["ts-1"])).get("ts-1")?.[0]?.turnEndedAt;
+        yield* runs.recordTurn("ts-1", "author", null, author);
+        const afterStart = (yield* runs.runsOf(["ts-1"])).get("ts-1")?.[0]?.turnEndedAt;
+        yield* runs.closeRun(author, { ending: "stopped" });
+        const staleWrite = yield* runs.recordTurn("ts-1", "author", at, author);
+        return [afterEnd, afterStart, staleWrite] as const;
+      });
+      expect(afterEnd).toEqual(Option.some(at));
+      expect(afterStart).toEqual(Option.none());
+      expect(staleWrite).toBe("stale");
+    }),
+  );
+});
+
 layer(freshRuns(), { buildPerTest: true })("a reported token usage", (it) => {
   const usage = {
     input: 1200,

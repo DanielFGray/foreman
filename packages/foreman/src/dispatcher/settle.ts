@@ -32,6 +32,7 @@ import {
   authoredBy,
   judgedAt,
   lapAuthor,
+  reportedTurnEnd,
   reportedWall,
   roleAtWork,
   submissionOf,
@@ -468,6 +469,11 @@ export const makeSettle = Effect.gen(function* () {
       { discard: true },
     );
 
+    const runSeatOf = (task: Item, role: AgentRole) => {
+      const ran = role === "review" ? reviewedBy(task) : authoredBy(task);
+      return ran === undefined ? undefined : seatOf(seats, { role, rung: Option.some(ran) });
+    };
+
     yield* Effect.forEach(
       current.owned.filter(({ task, worker }) => {
         // A hand worker is never settled: its turn ending is not the end of the task.
@@ -491,6 +497,9 @@ export const makeSettle = Effect.gen(function* () {
           !waitsOnward(pipeline, task) &&
           // A canceled task's agent has no work left to finish: the operator
           // ended the task, so a live pane is torn down with its workspace.
+          // A working pane is busy for every harness: hc takes working/idle
+          // from the agent's own terminal codes, so background work after a
+          // turn-end report keeps the agent out of the stall state.
           (worker.state !== "working" || task.status === "canceled")
         );
       }),
@@ -500,13 +509,21 @@ export const makeSettle = Effect.gen(function* () {
           // The reviewer matters to the phase only while it is the agent at
           // work: during a correction round the author is judged as an author.
           const reviewer = atWork === "review" ? reviewedBy(task) : undefined;
-          // A harness that reports no time for its idle turn gets no grace,
-          // and neither does a run whose harness reported a usage wall: the
-          // grace waits for an operator to steer, and the run cannot go on.
+          // The rung that actually ran, which is what an outcome is about —
+          // the reviewer where one owns the pane, else the author.
+          const role = atWork;
+          const rung = runSeatOf(task, role);
+          // Stalled: the pane is idle, and so it has been for the grace. A
+          // harness with turn hooks adds its own clock: the reported turn end
+          // must be past the grace too, because its `Stop` fires while
+          // background work runs. A turn that ended with no report (an
+          // interrupt fires no hook) falls back to the pane's idle time.
+          const turnEnded = reportedTurnEnd(task, atWork);
           const stalled =
             worker.state === "settled" &&
             (reportedWall(task, atWork) !== undefined ||
               ((worker.since === undefined || worker.since <= stallCutoff) &&
+                (turnEnded === undefined || turnEnded.getTime() <= stallCutoff) &&
                 !heavyUnder(heavyFolders, worker.directory)));
           const holdsWork =
             (worker.state === "gone" || stalled) && !isOnboarding(task)
@@ -524,13 +541,6 @@ export const makeSettle = Effect.gen(function* () {
             underReview: at !== undefined && isUnderReview(at),
             stalled,
           });
-
-          // The rung that actually ran, which is what an outcome is about —
-          // the reviewer where one owns the pane, else the author.
-          const ran = atWork === "review" ? reviewedBy(task) : authoredBy(task);
-          const role = atWork;
-          const rung =
-            ran === undefined ? undefined : seatOf(seats, { role, rung: Option.some(ran) });
           // Only a stop without a verdict can be a wall: an onboarding worker
           // stands in the operator's own tree, which foreman never commits, so
           // it is left to the ordinary path.

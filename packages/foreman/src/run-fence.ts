@@ -15,7 +15,7 @@ export const RUN_ENV = "FOREMAN_RUN";
  * close by design: a harness reports its totals after the agent's last turn,
  * and settle may close the run first.
  */
-export type Write = "exit" | "wall" | "usage" | "log";
+export type Write = "exit" | "wall" | "turn" | "usage" | "log";
 
 /**
  * Where a run stands for the agent it was launched for.
@@ -105,6 +105,7 @@ export const openRunOf = (runs: ReadonlyArray<Run>, role: Run["role"]): number |
 const WRITE_NAMES: Record<Write, string> = {
   exit: "exit",
   wall: "usage wall",
+  turn: "turn report",
   usage: "token usage report",
   log: "log note",
 };

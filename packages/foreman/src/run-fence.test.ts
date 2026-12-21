@@ -19,7 +19,7 @@ const run = (id: number, role: Run["role"], ending?: string) =>
     ending: ending === undefined ? Option.none() : Option.some(ending),
   }) as Run;
 
-const WRITES: ReadonlyArray<Write> = ["exit", "wall", "usage", "log"];
+const WRITES: ReadonlyArray<Write> = ["exit", "wall", "turn", "usage", "log"];
 
 /** The writes run `id` of `runs` makes. */
 const made = (runs: ReadonlyArray<Run>, id: number) =>
@@ -108,6 +108,9 @@ describe("refusalOf", () => {
     }
     expect(refusalOf([run(1, "author")], 9, "wall")).toBe(
       "foreman: ignored the usage wall from run 9: the task has no such run",
+    );
+    expect(refusalOf([run(1, "author")], 9, "turn")).toBe(
+      "foreman: ignored the turn report from run 9: the task has no such run",
     );
   });
 });

@@ -3,6 +3,7 @@
  * and first prompt. Pure: the fleet adapter runs what this returns.
  */
 
+import type { TurnState } from "./claude-turn-hook.ts";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option } from "effect";
@@ -132,6 +133,16 @@ export const harnessLaunch = (options: {
               type: "command",
               command: `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-statusline.ts", import.meta.url)))} ${shellQuote(options.account ?? "claude")}`,
             },
+            hooks: {
+              Stop: [{ hooks: [{ type: "command", command: claudeTurnHookCommand("ended") }] }],
+              // A turn that ends on an API error fires StopFailure, not Stop.
+              StopFailure: [
+                { hooks: [{ type: "command", command: claudeTurnHookCommand("failed") }] },
+              ],
+              UserPromptSubmit: [
+                { hooks: [{ type: "command", command: claudeTurnHookCommand("started") }] },
+              ],
+            },
           }),
           prompt,
         ],
@@ -166,6 +177,9 @@ const antigravitySettings = (directory: string): Record<string, unknown> => ({
 });
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
+const claudeTurnHookCommand = (state: TurnState): string =>
+  `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-turn-hook.ts", import.meta.url)))} ${state}`;
 
 /** The program a harness kind is started with: cursor is `cursor-agent`, antigravity is `agy`, every other is its own name. */
 export const harnessProgram = (kind: string): string =>

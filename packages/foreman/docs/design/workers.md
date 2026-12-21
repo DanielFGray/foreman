@@ -106,16 +106,34 @@ number, and a level of several peers is not tried more often than a level of
 one.
 
 An agent whose pane is idle without an exit is not stopped until it has sat
-idle for `stallGraceMinutes` (default 5), counted from the time hc reports
-for its last turn (`status_ms`). An agent whose directory holds a heavy
-command, running, waiting for a slot, or ended inside the window, is not
-stalled: it is waiting on that command (`docs/heavy.md`). An interrupted turn, a harness that stopped
-mid-task and an agent that forgot its exit all look like this, and the window
-lets the operator steer the pane by hand: typing starts a new turn, which
-resets the count. Past the window foreman stops the pane and keeps the
-worktree when it holds work, so the next author is told to continue from it,
-as after a vanished pane; only an empty worktree is removed. A harness that
-reports no status (cursor-agent) reads as working and never reaches this.
+idle for `stallGraceMinutes` (default 5). For a harness that reports its own
+turn hooks (Claude Code's `Stop`, `StopFailure` and
+`UserPromptSubmit` hooks via `src/claude-turn-hook.ts` and `foreman turn`),
+the run's recorded `turn_ended_at` is a second clock, cleared when the next
+turn starts. A turn-end report alone is not idleness: Claude Code's `Stop`
+fires while a background job still runs. So the agent is stalled only when hc
+reads its pane as idle for the grace and its report, when it has one, is older
+than the grace too. hc takes
+working and idle from the terminal codes the agent itself emits, so that status
+is an agent report, not a read of the screen. A turn that ends on an API error
+fires `StopFailure`, not `Stop`; the hook records it as an ended turn and logs
+the error on the task. A user interrupt (Esc) fires no `Stop` and no
+`StopFailure`, only the next `UserPromptSubmit` (probed on Claude Code 2.1);
+the run then has no report, and the pane's idle time (`status_ms`) stands in
+for it, so an interrupted run stalls after the grace like any idle pane. A `Stop` hook that
+blocks continues the turn without `UserPromptSubmit`, so the first report
+stands through the continuation. A run with no report, such as a harness
+without verified turn-start events, counts only from the time hc reports for
+the last turn (`status_ms`). An
+agent whose directory holds a heavy command, running, waiting for a slot, or
+ended inside the window, is not stalled: it is waiting on that command
+(`docs/heavy.md`). A harness that stopped mid-task and an
+agent that forgot its exit look like this, and the window lets the operator
+steer the pane by hand: typing starts a new turn, which resets the count. Past
+the window foreman stops the pane and keeps the worktree when it holds work, so
+the next author is told to continue from it, as after a vanished pane; only an
+empty worktree is removed. A harness that reports no status (cursor-agent)
+reads as working and never reaches this.
 
 A usage wall is the one stop that says something, and it says it about the
 account, not the model. A harness plugin reports it on the run with `foreman
@@ -196,8 +214,8 @@ running agent to end.
 
 Each agent is launched for one run: the store id of the run foreman opened
 for it. The id reaches the agent twice: as the terminal's `fm.run` label, and
-as `FOREMAN_RUN` in its environment, which `foreman exit`, `foreman wall`,
-`foreman usage` and `foreman log` read.
+as `FOREMAN_RUN` in its environment. Foreman reads it to identify the caller
+when an agent or its hooks write to the run.
 
 Foreman ends an agent's terminal when its run closes, and a correction round
 is a run of its own in a new terminal. So an agent at work always holds an open

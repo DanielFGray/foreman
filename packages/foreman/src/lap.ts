@@ -86,6 +86,18 @@ export const reportedWall = (task: Runs, role: Run["role"]): string | undefined 
     ),
   );
 
+/**
+ * When the harness last reported that the task's open run of this role ended
+ * its turn. Cleared when the next turn starts; absent for a busy turn or a
+ * harness that reports no turn hooks.
+ */
+export const reportedTurnEnd = (task: Runs, role: Run["role"]): Date | undefined =>
+  Option.getOrUndefined(
+    Option.fromNullishOr(task.runs.findLast((run) => run.role === role && run.open)).pipe(
+      Option.flatMap((run) => run.turnEndedAt),
+    ),
+  );
+
 /** The reviewers that stopped this lap without naming an exit. */
 export const reviewFailedBy = (task: Runs): ReadonlyArray<string> =>
   lapOf(task).flatMap((run) =>
