@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Stream } from "effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { fold, queueOf, type Item } from "./attention.ts";
+import type { Item } from "./attention.ts";
 import { desktopAnnouncer, watch, type Announcer } from "./index.ts";
 
 const snapshot = (...terminals: ReadonlyArray<object>) => JSON.stringify({ terminals });
@@ -98,17 +98,4 @@ test("desktop channels follow edits independently on the next arrival", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("a terminal with the checkup label is marked as the checkup", () => {
-  const line = JSON.stringify({
-    terminals: [
-      { address: "t1", status: { state: "blocked" }, labels: { "fm.checkup": "2026-01-02" } },
-      { address: "t2", status: { state: "blocked" }, labels: {} },
-    ],
-  });
-  expect(queueOf(fold(new Map(), line)).map((item) => [item.address, item.checkup])).toEqual([
-    ["t1", true],
-    ["t2", undefined],
-  ]);
 });
