@@ -54,7 +54,8 @@ run of foreman's and reopens it.
 
 ### The issue as an `Item`
 
-Field mapping: `itemOf` in `src/github-tracker.ts`.
+Field mapping: `itemOf` in `src/github-tracker.ts`. `closedAt` is the
+issue's `closedAt` while it is closed.
 
 ### Status
 
@@ -426,7 +427,8 @@ dispatcher has no person to ask, so the check runs at write time.
 
 ### The issue as an `Item`
 
-Field mapping: `itemOf` in `src/linear-tracker.ts`.
+Field mapping: `itemOf` in `src/linear-tracker.ts`. `closedAt` is the
+issue's `completedAt` or `canceledAt`, by the type of its state.
 
 The branch is `foreman/<project>#ENG-42`, which `git check-ref-format` accepts.
 

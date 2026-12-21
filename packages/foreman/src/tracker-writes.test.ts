@@ -18,6 +18,7 @@ const issue: IssueNode = {
   stateReason: null,
   createdAt: "2026-11-01T00:00:00Z",
   updatedAt: "2026-11-02T00:00:00Z",
+  closedAt: null,
   labels: { nodes: [{ name: "priority:1" }] },
   assignees: { nodes: [] },
   parent: null,

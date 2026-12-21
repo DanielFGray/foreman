@@ -389,7 +389,32 @@ export const MIGRATIONS = Migrator.fromRecord({
       yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN turn_ended_at TEXT`);
     }
   }),
+  // When an item moved into `done` or `canceled`; NULL while it is in neither,
+  // and on rows closed before the column, whose time nothing recorded.
+  // Triggers hold the rule, so a process built before the column follows it too.
+  "0026_item_closed_at": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('items')`,
+    );
+    if (!columns.some((column) => column.name === "closed_at")) {
+      yield* sql.unsafe(`ALTER TABLE items ADD COLUMN closed_at TEXT`);
+    }
+    for (const statement of CLOSED_AT_TRIGGERS) yield* sql.unsafe(statement);
+  }),
 });
+
+const CLOSED_AT_TRIGGERS = [
+  `CREATE TRIGGER IF NOT EXISTS items_added_closed AFTER INSERT ON items
+    WHEN NEW.status IN ('done', 'canceled')
+    BEGIN UPDATE items SET closed_at = datetime('now') WHERE id = NEW.id; END`,
+  // A move between the two closed statuses keeps the first time.
+  `CREATE TRIGGER IF NOT EXISTS items_status_closed AFTER UPDATE OF status ON items
+    WHEN (OLD.status IN ('done', 'canceled')) <> (NEW.status IN ('done', 'canceled'))
+    BEGIN UPDATE items
+      SET closed_at = CASE WHEN NEW.status IN ('done', 'canceled') THEN datetime('now') END
+      WHERE id = NEW.id; END`,
+];
 
 /**
  * Runs `rebuild` with the registry's views dropped, then recreates them.

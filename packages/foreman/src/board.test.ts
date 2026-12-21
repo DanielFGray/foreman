@@ -22,6 +22,7 @@ const task = (id: string, status: TaskStatus, runs: Item["runs"] = []): Item => 
   description: "",
   parent: Option.none(),
   lastActivityAt: new Date(0),
+  closedAt: Option.none(),
   createdAt: new Date(0),
   updatedAt: new Date(0),
   definitionOfDone: Option.none(),

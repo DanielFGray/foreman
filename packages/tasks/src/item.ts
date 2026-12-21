@@ -58,6 +58,11 @@ export class Item extends S.Class<Item>("tasks/Item")({
   labels: S.Array(S.String),
   createdAt: S.Date,
   updatedAt: S.Date,
+  /**
+   * When the item moved into `done` or `canceled`. None while it is in
+   * neither, and for an item closed at a time its tracker did not record.
+   */
+  closedAt: S.Option(S.Date),
   /** The later of `updatedAt` and the newest log entry. */
   lastActivityAt: S.Date,
 }) {}

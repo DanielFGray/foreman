@@ -193,6 +193,7 @@ const item = (
       description: "",
       parent: Option.none(),
       lastActivityAt: now,
+      closedAt: Option.none(),
       createdAt: now,
       updatedAt: new Date(0),
       definitionOfDone: Option.none(),

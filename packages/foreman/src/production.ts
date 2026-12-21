@@ -3,7 +3,7 @@
  * `ProductionView`. No I/O; `production-command.ts` reads what this takes.
  */
 import { Option } from "effect";
-import { AGENT_WORK, AUTHOR_WORK, durationOf, isExit, type RunRecord } from "tasks";
+import { AGENT_WORK, AUTHOR_WORK, durationOf, isExit, landedOf, type RunRecord } from "tasks";
 import {
   BUCKETS,
   type BlockStat,
@@ -38,6 +38,18 @@ type Part = typeof PartSchema.Type;
 const isAuthorWork = (work: string) => (AUTHOR_WORK as ReadonlyArray<string>).includes(work);
 /** An agent's run, as against the pipeline's own check and land runs, which foreman writes. */
 const isAgentWork = (work: string) => (AGENT_WORK as ReadonlyArray<string>).includes(work);
+
+/**
+ * The tasks `runs` shows as landed, once they are done. A landing that ends its
+ * route records no run, and a land run marks only where a route went on: a task
+ * landed when it is done and an author run of it has the outcome committed or
+ * answered. That run closed before the review and merge, so it may predate the
+ * period read, and the caller passes it whatever its close.
+ */
+export const landedTaskIds = (runs: ReadonlyArray<RunRecord>): ReadonlySet<string> =>
+  new Set(
+    runs.flatMap((run) => (isAuthorWork(run.work) && landedOf(run.outcome) ? [run.task] : [])),
+  );
 
 /** A done task as the fold reads it. */
 export interface DoneTask {
@@ -125,21 +137,9 @@ export const production = (
   );
   const checked = scoped.filter((run) => run.work === "check");
 
-  // A landing that ends its route records no run, and a land run marks only
-  // where a route went on: a task landed when it is done and an author run
-  // of it has the outcome committed or answered. That run closed before the
-  // review and merge, so it may predate the range; the caller passes the
-  // author runs of the done tasks whatever their close, and they are read
-  // from `runs`, not from the range. The launcher filter applies to that run.
-  const landedTasks = new Set(
-    runs.flatMap((run) =>
-      isAuthorWork(run.work) &&
-      Option.exists(run.outcome, (outcome) => outcome === "committed" || outcome === "answered") &&
-      launched(run)
-        ? [run.task]
-        : [],
-    ),
-  );
+  // The launcher filter applies to the author run that shows a task landed,
+  // read from `runs`, not from the range.
+  const landedTasks = landedTaskIds(runs.filter(launched));
   const landed = done.filter(
     (task) =>
       inProject(task.project) && inRange(task.lastActivityAt.getTime()) && landedTasks.has(task.id),

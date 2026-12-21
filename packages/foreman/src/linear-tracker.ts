@@ -556,6 +556,16 @@ export const itemOf = (
     labels: issue.labels.nodes.map((label) => label.name),
     createdAt: new Date(issue.createdAt),
     updatedAt,
+    closedAt: Option.map(
+      Option.fromNullishOr(
+        issue.state.type === "completed"
+          ? issue.completedAt
+          : issue.state.type === "canceled"
+            ? issue.canceledAt
+            : null,
+      ),
+      (at) => new Date(at),
+    ),
     lastActivityAt: lastComment !== undefined && lastComment > updatedAt ? lastComment : updatedAt,
   });
 };
@@ -599,7 +609,7 @@ const decode =
 const SNAPSHOT_COMMENTS = 10;
 
 const ISSUE_FIELDS = `
-  id identifier url title description priority createdAt updatedAt
+  id identifier url title description priority createdAt updatedAt completedAt canceledAt
   state { type }
   assignee { id }
   project { id }
@@ -741,6 +751,8 @@ const IssueNode = S.Struct({
   priority: S.Finite,
   createdAt: S.String,
   updatedAt: S.String,
+  completedAt: S.NullOr(S.String),
+  canceledAt: S.NullOr(S.String),
   state: StateType,
   assignee: S.NullOr(Id),
   project: S.NullOr(Id),

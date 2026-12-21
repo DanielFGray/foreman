@@ -28,6 +28,7 @@ const task = (
   createdAt: createdAt,
   updatedAt: new Date(0),
   lastActivityAt: new Date(0),
+  closedAt: Option.none(),
   definitionOfDone: Option.none(),
   type: "task",
   status: "open",

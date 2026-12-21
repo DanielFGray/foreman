@@ -3,7 +3,13 @@ import { Duration, Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import type { GhResult } from "./github.ts";
 import { fakeGh } from "./github-fixture.ts";
-import { checkoutRepos, githubTracker, splitBody, type IssueNode } from "./github-tracker.ts";
+import {
+  checkoutRepos,
+  githubTracker,
+  itemOf,
+  splitBody,
+  type IssueNode,
+} from "./github-tracker.ts";
 
 import { TrackerError } from "./errors.ts";
 import { failureInLog, FAILURE_CLEARED_LINE, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
@@ -17,6 +23,7 @@ const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
   stateReason: null,
   createdAt: "2026-11-01T00:00:00Z",
   updatedAt: "2026-11-02T00:00:00Z",
+  closedAt: null,
   labels: { nodes: [] },
   assignees: { nodes: [] },
   parent: null,
@@ -25,6 +32,13 @@ const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
   blockedBy: { nodes: [] },
   comments: { nodes: [] },
   ...change,
+});
+
+test("an issue's closure time is read only while it is closed", () => {
+  const closedAt = "2026-11-03T00:00:00Z";
+  const closed = itemOf("p", "o/r", node(1, { state: "CLOSED", closedAt }));
+  expect(closed.closedAt).toEqual(Option.some(new Date(closedAt)));
+  expect(itemOf("p", "o/r", node(1, { closedAt })).closedAt).toEqual(Option.none());
 });
 
 const ok = (stdout: string): GhResult => ({ exitCode: 0, stdout, stderr: "" });

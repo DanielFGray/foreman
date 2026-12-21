@@ -16,7 +16,7 @@ const NOW = Date.UTC(2026, 11, 21, 12);
 const ago = (ms: number) => new Date(NOW - ms);
 
 const item = (
-  over: Partial<Omit<Item, "createdAt" | "updatedAt" | "lastActivityAt">> & {
+  over: Partial<Omit<Item, "createdAt" | "updatedAt" | "closedAt" | "lastActivityAt">> & {
     id: string;
     created?: number;
     active?: number;
@@ -35,6 +35,10 @@ const item = (
     labels: [],
     createdAt: ago(created),
     updatedAt: ago(active),
+    closedAt:
+      rest.status === "done" || rest.status === "canceled"
+        ? Option.some(ago(active))
+        : Option.none(),
     lastActivityAt: ago(active),
     ...rest,
   });
@@ -185,6 +189,40 @@ describe("burndownView", () => {
       ),
     ).pipe(Layer.provide(Tasks.layerSql.pipe(Layer.provide(platform)))),
     platform,
+  );
+
+  it.live("dates a closure by the move into it, whatever is written afterwards", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        const tracker = yield* Tracker;
+        const add = (title: string) =>
+          tracker.add({ project: "closures", title, description: "", labels: [] });
+        const landed = yield* add("landed long ago");
+        const canceled = yield* add("canceled long ago");
+        const unknown = yield* add("closed at no recorded time");
+        const reopened = yield* add("reopened");
+        for (const id of [landed, unknown, reopened]) yield* tracker.complete(id);
+        yield* tracker.cancel(canceled);
+        yield* tracker.reopen(reopened);
+        yield* sql`UPDATE items SET closed_at = datetime('now', '-30 days') WHERE id IN (${landed}, ${canceled})`;
+        yield* sql`UPDATE items SET closed_at = NULL WHERE id = ${unknown}`;
+        yield* sql`INSERT INTO runs (project, task, slice, kind, pool, model, work, rung, started_at, closed_at, outcome, ending)
+          VALUES ('closures', ${landed}, 's', 'pi', 'Pool', 'm1', 'build', 'cheap',
+            datetime('now', '-30 days', '-30 minutes'), datetime('now', '-30 days'), 'committed', 'done')`;
+        for (const id of [landed, canceled, unknown]) {
+          yield* tracker.log(id, "a later note");
+          yield* tracker.setPriority(id, 1);
+        }
+        return yield* burndownView(Option.some("closures"));
+      }).pipe(Effect.provide(layer));
+
+      expect(result.lastDay.closed).toBe(0);
+      expect(result.lastDay.landed).toBe(0);
+      expect(result.window.landed).toBe(0);
+      expect(result.open).toBe(1);
+      expect(result.daysToEmpty).toBeNull();
+    }),
   );
 
   it.live("reads a done task whose author run closed before the 14-day window", () =>

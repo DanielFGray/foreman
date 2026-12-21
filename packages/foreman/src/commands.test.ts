@@ -36,6 +36,7 @@ const task = (id: string): Item => ({
   description: "",
   parent: Option.none(),
   lastActivityAt: new Date(0),
+  closedAt: Option.none(),
   createdAt: new Date(0),
   updatedAt: new Date(0),
   definitionOfDone: Option.none(),

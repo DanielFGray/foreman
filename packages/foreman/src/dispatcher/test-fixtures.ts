@@ -23,6 +23,7 @@ export const task = (
   description: "",
   parent: Option.none(),
   lastActivityAt: new Date(),
+  closedAt: Option.none(),
   createdAt: new Date(),
   updatedAt: new Date(0),
   definitionOfDone: Option.none(),

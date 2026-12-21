@@ -640,6 +640,7 @@ const ItemRow = S.Struct({
   parent_id: S.NullOr(S.String),
   created_at: S.String,
   updated_at: S.String,
+  closed_at: S.NullOr(S.String),
   last_log_at: S.NullOr(S.String),
 });
 
@@ -666,7 +667,7 @@ const LogRow = S.Struct({
   created_at: S.String,
 });
 
-const ITEM_COLUMNS = `id, project, type, title, description, definition_of_done, status, priority, parent_id, created_at, updated_at,
+const ITEM_COLUMNS = `id, project, type, title, description, definition_of_done, status, priority, parent_id, created_at, updated_at, closed_at,
   (SELECT MAX(l.created_at) FROM logs l WHERE l.item_id = items.id) AS last_log_at`;
 
 /** True for a dependency, aliased `i`, that is not yet resolved. */
@@ -708,6 +709,7 @@ const itemOf = (
     labels: labels.map((label) => label.name),
     createdAt: storedDate(row.created_at),
     updatedAt,
+    closedAt: Option.flatMap(Option.fromNullishOr(row.closed_at), parseStored),
     lastActivityAt: Option.match(lastLog, {
       onNone: () => updatedAt,
       onSome: (logAt) => (logAt > updatedAt ? logAt : updatedAt),

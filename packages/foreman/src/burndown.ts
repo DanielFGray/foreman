@@ -6,8 +6,8 @@
  * Reads the tracker and the run ledger only; `burndown` is the pure fold.
  */
 import { DateTime, Effect, Option, Schema as S } from "effect";
-import { AUTHOR_WORK, landedOf, type Item, type RunRecord } from "tasks";
-import { HOUR_MS } from "./production.ts";
+import type { Item, RunRecord } from "tasks";
+import { HOUR_MS, landedTaskIds } from "./production.ts";
 import { Records } from "./records.ts";
 import { Tracker } from "./tracker.ts";
 
@@ -16,8 +16,6 @@ export const RATE_WINDOW_DAYS = 14;
 
 /** Statuses counted as open work left to drain. */
 const OPEN_STATUSES: ReadonlySet<Item["status"]> = new Set(["open", "in_progress", "blocked"]);
-
-const isAuthorWork = (work: string) => (AUTHOR_WORK as ReadonlyArray<string>).includes(work);
 
 export const BurndownDay = S.Struct({
   filed: S.Int,
@@ -53,9 +51,8 @@ export type Burndown = typeof Burndown.Type;
 /**
  * Folds tasks and their runs into burn-down numbers as of `now` (epoch ms).
  *
- * A task landed when it is `done` and an author run of it has outcome
- * `committed` or `answered` — the same rule `production.ts` uses. It counts at
- * `lastActivityAt`, which for a done task is when it landed.
+ * A task counts as closed, and as landed (`landedTaskIds`), at its `closedAt`.
+ * One closed at a time its tracker did not record counts in no period.
  */
 export const burndown = (
   items: ReadonlyArray<Item>,
@@ -69,26 +66,20 @@ export const burndown = (
       item.type === "task" &&
       Option.match(project, { onNone: () => true, onSome: (name) => item.project === name }),
   );
-  const inLast = (ms: number) => {
-    const start = now - ms;
-    return (date: Date) => {
-      const at = date.getTime();
-      return at >= start && at <= now;
-    };
+  const inLast = (ms: number) => (date: Date) => {
+    const at = date.getTime();
+    return at >= now - ms && at <= now;
   };
   const inLastDay = inLast(DAY_MS);
   const inWindow = inLast(windowDays * DAY_MS);
+  const closedIn = (item: Item, within: (date: Date) => boolean) =>
+    Option.exists(item.closedAt, within);
 
-  const landedIds = new Set(
-    runs.flatMap((run) => (isAuthorWork(run.work) && landedOf(run.outcome) ? [run.task] : [])),
-  );
-  const isClosed = (item: Item) => item.status === "done" || item.status === "canceled";
+  const landedIds = landedTaskIds(runs);
   const isLanded = (item: Item) => item.status === "done" && landedIds.has(item.id);
 
   const windowFiled = scoped.filter((item) => inWindow(item.createdAt)).length;
-  const windowLanded = scoped.filter(
-    (item) => isLanded(item) && inWindow(item.lastActivityAt),
-  ).length;
+  const windowLanded = scoped.filter((item) => isLanded(item) && closedIn(item, inWindow)).length;
   const filingRate = windowFiled / windowDays;
   const landingRate = windowLanded / windowDays;
   const netRate = landingRate - filingRate;
@@ -100,8 +91,8 @@ export const burndown = (
     project: Option.getOrNull(project),
     lastDay: {
       filed: scoped.filter((item) => inLastDay(item.createdAt)).length,
-      closed: scoped.filter((item) => isClosed(item) && inLastDay(item.lastActivityAt)).length,
-      landed: scoped.filter((item) => isLanded(item) && inLastDay(item.lastActivityAt)).length,
+      closed: scoped.filter((item) => closedIn(item, inLastDay)).length,
+      landed: scoped.filter((item) => isLanded(item) && closedIn(item, inLastDay)).length,
     },
     open,
     window: {
@@ -150,7 +141,11 @@ export const burndownView = (
     );
     const windowStart = now - windowDays * DAY_MS;
     const doneIds = items
-      .filter((item) => item.status === "done" && item.lastActivityAt.getTime() >= windowStart)
+      .filter(
+        (item) =>
+          item.status === "done" &&
+          Option.exists(item.closedAt, (at) => at.getTime() >= windowStart),
+      )
       .map((item) => item.id);
     const runs = doneIds.length === 0 ? [] : yield* records.history(doneIds);
     return burndown(items, runs, project, now, windowDays);

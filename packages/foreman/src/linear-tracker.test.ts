@@ -1,9 +1,15 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import { Linear, LinearError, type LinearRate } from "./linear.ts";
 import { failureInLog, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
 import { logText } from "./tracker.ts";
-import { checkPlace, linearTracker, type IssueNode, type WorkflowState } from "./linear-tracker.ts";
+import {
+  checkPlace,
+  linearTracker,
+  type IssueNode,
+  type WorkflowState,
+  itemOf,
+} from "./linear-tracker.ts";
 import { TrackerError } from "./errors.ts";
 
 const STATES: ReadonlyArray<WorkflowState> = [
@@ -26,6 +32,8 @@ const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
   priority: 3,
   createdAt: "2026-11-01T00:00:00Z",
   updatedAt: "2026-11-02T00:00:00Z",
+  completedAt: null,
+  canceledAt: null,
   state: { type: "unstarted" },
   assignee: null,
   project: { id: "p-1" },
@@ -192,6 +200,17 @@ const fakeLinear = (
 };
 
 describe("linearTracker", () => {
+  test("an issue's closure time is the one of the state type it is in", () => {
+    const completedAt = "2026-11-03T00:00:00Z";
+    const canceledAt = "2026-11-04T00:00:00Z";
+    const closedAt = (type: string) =>
+      itemOf("p", { projectId: "x" }, node(1, { state: { type }, completedAt, canceledAt }))
+        .closedAt;
+    expect(closedAt("completed")).toEqual(Option.some(new Date(completedAt)));
+    expect(closedAt("canceled")).toEqual(Option.some(new Date(canceledAt)));
+    expect(closedAt("started")).toEqual(Option.none());
+  });
+
   it.live("labeled reads include closed issues", () =>
     Effect.gen(function* () {
       const closed = node(9, {

@@ -704,6 +704,10 @@ export const itemOf = (project: string, repo: string, issue: IssueNode): Item =>
     labels: labels.filter((name) => !reserved(name)),
     createdAt: new Date(issue.createdAt),
     updatedAt,
+    closedAt:
+      issue.state === "CLOSED"
+        ? Option.map(Option.fromNullishOr(issue.closedAt), (at) => new Date(at))
+        : Option.none(),
     lastActivityAt:
       lastComment !== undefined && new Date(lastComment) > updatedAt
         ? new Date(lastComment)
@@ -751,7 +755,7 @@ export const splitBody = (
 const SNAPSHOT_COMMENTS = 10;
 
 const ISSUE_FIELDS = `
-  number title body state stateReason createdAt updatedAt
+  number title body state stateReason createdAt updatedAt closedAt
   labels(first: 50) { nodes { name } }
   assignees(first: 10) { nodes { login } }
   parent { number repository { nameWithOwner } }
@@ -822,6 +826,7 @@ const IssueNode = S.Struct({
   stateReason: S.NullOr(S.String),
   createdAt: S.String,
   updatedAt: S.String,
+  closedAt: S.NullOr(S.String),
   labels: S.Struct({ nodes: S.Array(S.Struct({ name: S.String })) }),
   assignees: S.Struct({ nodes: S.Array(S.Struct({ login: S.String })) }),
   parent: S.NullOr(S.Struct({ number: S.Finite, repository: Repo })),
