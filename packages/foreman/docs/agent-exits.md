@@ -119,7 +119,7 @@ The blocked endings are fixed in code, not drawn:
   prerequisite while no unfinished task blocks the task, because the park would
   clear at once. The agent records the blocker first: a question task for a
   decision, an edge from the prerequisite. A correction round cannot name a
-  blocked ending: its reviewer decides.
+  blocked ending with `foreman exit`: its reviewer decides.
 - **The task parks.** When the agent's pane is idle its run closes, the task is
   released and parked with the reason and the notes, and the pane is ended.
   The park wins over a branch that no longer merges: the blocker is what the
@@ -142,8 +142,9 @@ The blocked endings are fixed in code, not drawn:
     the reviewer, who files the question.
   - An agent whose run already names `blocked-decision` only has its pane
     ended. A run that names any other ending keeps that ending.
-  - The question task is found in the tracker by its marker line, so a step
-    that fails and runs again on a later tick does not file a second one.
+  - An unresolved question task with the same text and the task's marker line
+    is used again, so a step that fails and runs again on a later tick does
+    not file a second one. A question with new text gets its own task.
 - **The park clears with its blocker.** Once the task store would list the task
   as ready, the tick clears a decision or prerequisite park that still reads as
   its run wrote it. The store owns that rule, so the dispatcher never judges a
