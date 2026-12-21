@@ -5,12 +5,14 @@ import { isBusy } from "./placement.ts";
 import {
   decisionsOf,
   dispatchFailureDetail,
+  FAILURE_CAP,
   FAILURE_CLEARED_LINE,
   FAILURE_LINE,
   failedTasks,
   failureDecisions,
   failureInLog,
   isFleetWork,
+  isHeld,
   isUnread,
   landedColumn,
   nextFailure,
@@ -147,11 +149,11 @@ describe("dispatch failures", () => {
   test("counts the first failure as news and the second identical one as a decision", () => {
     const first = nextFailure(undefined, "open: already exists");
     expect(first.report).toBe("first");
-    expect(first.failure).toEqual({ detail: "open: already exists", count: 1 });
+    expect(first.failure).toEqual({ detail: "open: already exists", count: 1, tries: 1 });
 
     const second = nextFailure(first.failure, "open: already exists");
-    expect(second.report).toBe("repeat");
-    expect(second.failure).toEqual({ detail: "open: already exists", count: 2 });
+    expect(second.report).toBe("held");
+    expect(second.failure).toEqual({ detail: "open: already exists", count: 2, tries: 2 });
 
     // Past the decision nothing changes to report.
     const third = nextFailure(second.failure, "open: already exists");
@@ -159,18 +161,43 @@ describe("dispatch failures", () => {
     expect(third.failure.count).toBe(3);
   });
 
-  test("resets the tally when the error changes", () => {
+  test("a changed error restarts the identical count but not the run's tries", () => {
     const first = nextFailure(undefined, "open: already exists");
     const changed = nextFailure(first.failure, "spawn: already runs an author");
 
     expect(changed.report).toBe("first");
-    expect(changed.failure).toEqual({ detail: "spawn: already runs an author", count: 1 });
+    expect(changed.failure).toEqual({
+      detail: "spawn: already runs an author",
+      count: 1,
+      tries: 2,
+    });
   });
 
-  test("failedTasks names only tasks that failed twice with the same error", () => {
-    const failures = tallies({ "ts-1": ["open", "open"], "ts-2": ["spawn"] });
+  test("failures whose text differs every try are held at the cap", () => {
+    const run = Array.from({ length: FAILURE_CAP }, (_, at) => `open: /tmp/wt-${at} exists`).reduce<
+      ReadonlyArray<ReturnType<typeof nextFailure>>
+    >((reports, detail) => [...reports, nextFailure(reports.at(-1)?.failure, detail)], []);
 
-    expect(failedTasks(failures).map(([task]) => task)).toEqual(["ts-1"]);
+    expect(run.map(({ report }) => report)).toEqual([
+      ...Array.from({ length: FAILURE_CAP - 1 }, () => "first"),
+      "held",
+    ]);
+    expect(run.slice(0, -1).some(({ failure }) => isHeld(failure))).toBe(false);
+    expect(run.at(-1)?.failure).toMatchObject({
+      detail: `open: /tmp/wt-${FAILURE_CAP - 1} exists`,
+    });
+    expect(isHeld(run.at(-1)!.failure)).toBe(true);
+  });
+
+  test("failedTasks names only the tasks whose run of failures holds them", () => {
+    const failures = tallies({
+      "ts-1": ["open", "open"],
+      "ts-2": ["spawn"],
+      "ts-3": ["a", "b", "c"],
+      "ts-4": ["a", "b"],
+    });
+
+    expect(failedTasks(failures).map(([task]) => task)).toEqual(["ts-1", "ts-3"]);
   });
 
   test("two failed opens of one task give it a decision row that carries the error", () => {
@@ -200,6 +227,7 @@ describe("the failure tally in a task log", () => {
     expect(failureInLog([{ message: "filed" }, failed("open"), failed("open")])).toEqual({
       detail: "open",
       count: 2,
+      tries: 2,
     });
   });
 
@@ -220,8 +248,12 @@ describe("the failure tally in a task log", () => {
         },
         failed("open"),
       ]),
-    ).toEqual({ detail: "open", count: 1 });
-    expect(failureInLog([failed("open"), failed("spawn")])).toEqual({ detail: "spawn", count: 1 });
+    ).toEqual({ detail: "open", count: 1, tries: 1 });
+    expect(failureInLog([failed("open"), failed("spawn")])).toEqual({
+      detail: "spawn",
+      count: 1,
+      tries: 2,
+    });
   });
 
   test("ordinary notes neither end nor extend the run", () => {
@@ -229,10 +261,12 @@ describe("the failure tally in a task log", () => {
     expect(failureInLog([failed("open"), note, failed("open")])).toEqual({
       detail: "open",
       count: 2,
+      tries: 2,
     });
     expect(failureInLog([failed("open"), failed("open"), note])).toEqual({
       detail: "open",
       count: 2,
+      tries: 2,
     });
   });
 });

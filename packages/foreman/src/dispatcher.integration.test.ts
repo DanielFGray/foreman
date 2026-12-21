@@ -1,4 +1,4 @@
-import { FAILURE_CLEARED_LINE } from "./dispatcher/fleet-state.ts";
+import { FAILURE_CAP, FAILURE_CLEARED_LINE, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
 import { refusalOf } from "./run-fence.ts";
 import { protectedHoldOf } from "./protected-hold.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "@effect/vitest";
@@ -41,7 +41,7 @@ import {
   performRetry,
   rowFor,
 } from "./actions.ts";
-import { rowsForView, type ColumnRow } from "./view.ts";
+import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import { EMPTY_FLEET, type FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
 import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
@@ -262,6 +262,8 @@ class World {
   readonly spawnFails = new Set<string>();
   /** Tasks whose workspace open fails, and how many opens each was tried. */
   readonly openFails = new Set<string>();
+  /** Of those, the tasks whose open fails with a different error each try, as one naming a temp path. */
+  readonly openFailsVarying = new Set<string>();
   readonly openTries: Array<string> = [];
   /** Work-queue ids whose lookup fails, as one tracker that cannot answer for an entry. */
   readonly lookupFails = new Set<string>();
@@ -444,7 +446,14 @@ class World {
       Effect.suspend(() => {
         this.openTries.push(options.task);
         return this.openFails.has(options.task)
-          ? Effect.fail(new FleetError({ operation: "open", detail: "worktree-setup failed" }))
+          ? Effect.fail(
+              new FleetError({
+                operation: "open",
+                detail: this.openFailsVarying.has(options.task)
+                  ? `worktree-setup failed in /tmp/wt-${this.openTries.length}`
+                  : "worktree-setup failed",
+              }),
+            )
           : this.write("fleet.open", () => {
               this.ontos.push(options.onto);
               if (options.directory === options.repository) this.checkedOut = options.branch;
@@ -568,6 +577,7 @@ class World {
           .filter(([task]) => task === id)
           .map(([, message]) => ({ message, createdAt: now })),
       ),
+    recentLogs: (id) => this.tracker.logs(id),
     add: (filed) =>
       Effect.suspend(() => {
         if (this.addRefuses === 0) {
@@ -1694,7 +1704,8 @@ describe("Dispatcher tick", () => {
         const decision = rowsForView("attention", held).find((row) => row.key === task.id);
         expect(decision?.detail).toContain("worktree-setup failed");
         expect(decision?.detail).toContain("retry the task");
-        expect(rowFor(held, task.id, "retry")).toBeDefined();
+        // Retry is the one answer: release and intervene leave the run of failures standing.
+        expect(actionsFor("decisions", decision)).toEqual(["retry"]);
 
         // `foreman status` builds a dispatcher of its own, whose tally is empty:
         // while serve runs it must print serve's published reading instead.
@@ -1720,7 +1731,7 @@ describe("Dispatcher tick", () => {
             candidate.key === task.id && candidate.detail?.includes("worktree-setup failed"),
         );
         expect(row?.detail).toContain("worktree-setup failed");
-        expect(row?.actions).toContain("retry");
+        expect(row?.actions).toEqual(["retry"]);
         expect(shown.dispatcher).toEqual({ state: "running" });
         expect(alone).toEqual(ownReading);
 
@@ -1729,7 +1740,36 @@ describe("Dispatcher tick", () => {
         expect(world.logs.map(([, text]) => text)).toContain(FAILURE_CLEARED_LINE);
         expect(world.openTries.filter((id) => id === task.id).length).toBeGreaterThan(2);
         expect(rowsForView("attention", after).find((row) => row.key === task.id)).toBeUndefined();
+        // The task never had an author, so the retry charged no rung and closed
+        // no run as vanished.
+        const retried = world.tasks.get(task.id)!;
+        expect(retried.charges).toEqual([]);
+        expect(
+          retried.runs.filter((run) => Option.getOrUndefined(run.ending) === "vanished"),
+        ).toEqual([]);
       }),
+  );
+
+  it.live("an open that fails with different text each try is held at the cap", () =>
+    Effect.gen(function* () {
+      const task = item("ts-varying", "open", [], "test");
+      const world = new World(task);
+      world.openFails.add(task.id);
+      world.openFailsVarying.add(task.id);
+      const held = yield* Effect.gen(function* () {
+        const dispatcher = yield* Dispatcher;
+        for (let tick = 0; tick < FAILURE_CAP + 3; tick++) yield* dispatcher.tick;
+        return yield* SubscriptionRef.get(dispatcher.state);
+      }).pipe(Effect.provide(layerFor(world)));
+      const tries = world.openTries.filter((id) => id === task.id);
+      expect(tries).toHaveLength(FAILURE_CAP);
+      expect(
+        world.logs.filter(([id, text]) => id === task.id && text.startsWith(FAILURE_LINE)),
+      ).toHaveLength(FAILURE_CAP);
+      const decision = rowsForView("attention", held).find((row) => row.key === task.id);
+      expect(decision?.detail).toContain(`/tmp/wt-${world.openTries.length}`);
+      expect(actionsFor("decisions", decision)).toEqual(["retry"]);
+    }),
   );
 
   it.live("kills a live attempt, logs the reason, and requeues without climbing", () =>

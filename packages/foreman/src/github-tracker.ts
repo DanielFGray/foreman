@@ -22,8 +22,8 @@ import { allTrackerPages } from "./tracker-pages.ts";
  * the next refresh too, so two reads in one reading cannot disagree about
  * whether the project answered.
  *
- * The snapshot carries each issue's latest comments, so `logs` of an issue it
- * holds costs no call.
+ * The snapshot carries each issue's latest comments, so `recentLogs` costs no
+ * call per issue; `logs` reads the whole log with a call of its own.
  *
  * Below a tenth of the GraphQL allowance left, `refresh` reads only on every
  * fifth call until the allowance resets, and keeps the last snapshot between.
@@ -520,11 +520,6 @@ export const githubTracker = (
       logs: (task) =>
         Effect.gen(function* () {
           const { project, number } = yield* issueOf(task);
-          // An issue the snapshot holds answers from the comments it read;
-          // only one outside it (a closed issue) costs a call of its own.
-          const read = yield* snapshot(project);
-          const held = read.issues.get(number);
-          if (held !== undefined) return held.comments.nodes.map(logOf);
           const repo = yield* repoOf(project);
           const out = yield* github.run([
             "issue",
@@ -538,6 +533,12 @@ export const githubTracker = (
           const { comments } = yield* decode(S.fromJsonString(Comments), `log of ${task}`)(out);
           return comments.map(logOf);
         }).pipe(Effect.mapError(fail(`log of ${task}`))),
+      recentLogs: (task) =>
+        Effect.gen(function* () {
+          const { project, number } = yield* issueOf(task);
+          const held = (yield* snapshot(project)).issues.get(number);
+          return held === undefined ? [] : held.comments.nodes.map(logOf);
+        }).pipe(Effect.mapError(fail(`recent log of ${task}`))),
       add: (task) =>
         Effect.gen(function* () {
           const repo = yield* repoOf(task.project);
@@ -746,7 +747,7 @@ export const splitBody = (
   };
 };
 
-/** How many of an issue's latest comments a snapshot holds: what `logs` reads without a call of its own. */
+/** How many of an issue's latest comments a snapshot holds: what `recentLogs` answers. */
 const SNAPSHOT_COMMENTS = 10;
 
 const ISSUE_FIELDS = `

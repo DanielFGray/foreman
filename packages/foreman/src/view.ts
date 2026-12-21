@@ -203,9 +203,10 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   "author vanished": ["retry", "takeOver", "intervene", "release"],
   "reviewer vanished": ["retry", "takeOver", "intervene", "release"],
   "orphaned workspace": ["intervene", "close", "unassign"],
-  // The tally is in the task's log: a retry from either front end ends it,
-  // so the task is offered again.
-  "dispatch failed": ["retry", "intervene", "release"],
+  // Only retry ends the run of failures in the task's log, so the task is
+  // offered again. Release changes nothing on a task the queue already holds,
+  // and an intervention neither ends the run nor runs without a branch's work.
+  "dispatch failed": ["retry"],
   // No retry: nothing says which block the task would go to. The operator
   // releases it to the queue, or sends an agent at it by hand.
   "exit gone": ["release", "intervene"],

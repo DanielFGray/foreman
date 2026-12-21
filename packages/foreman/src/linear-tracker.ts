@@ -26,8 +26,8 @@ import type { LinearPlace } from "./policy.ts";
  * `started`, `completed`, `canceled`) fails the read, because foreman cannot make that
  * move, and a state of another type is a status the operator did not mean.
  *
- * The snapshot carries each issue's latest comments, so `logs` of an issue it
- * holds costs no query.
+ * The snapshot carries each issue's latest comments, so `recentLogs` costs no
+ * query per issue; `logs` reads the whole log with a query of its own.
  *
  * Below a tenth of either hourly budget left, `refresh` reads only on every
  * fifth call until the budget resets, and keeps the last snapshot between.
@@ -376,16 +376,18 @@ export const linearTracker = (
             ),
       logs: (task) =>
         Effect.gen(function* () {
-          const { project, identifier } = yield* issueOf(task);
-          // An issue the snapshot holds answers from the comments it read;
-          // only one outside it costs a query of its own.
-          const known = (yield* snapshot(project)).issues.get(identifier);
-          if (known !== undefined) return sortedLogs(known.comments.nodes);
+          const { identifier } = yield* issueOf(task);
           const { value } = yield* query(CommentsData, `log of ${task}`, commentsQuery, {
             id: identifier,
           });
           return sortedLogs(value.issue.comments.nodes);
         }).pipe(Effect.mapError(fail(`log of ${task}`))),
+      recentLogs: (task) =>
+        Effect.gen(function* () {
+          const { project, identifier } = yield* issueOf(task);
+          const known = (yield* snapshot(project)).issues.get(identifier);
+          return known === undefined ? [] : sortedLogs(known.comments.nodes);
+        }).pipe(Effect.mapError(fail(`recent log of ${task}`))),
       add: (task) =>
         Effect.gen(function* () {
           const read = yield* snapshot(task.project);
@@ -535,7 +537,8 @@ export const itemOf = (
 ): Item => {
   const { description, definitionOfDone } = splitBody(issue.description ?? "");
   const updatedAt = new Date(issue.updatedAt);
-  const lastComment = issue.comments.nodes.at(-1)?.createdAt;
+  // Linear's node order is not trusted, so the newest comment is found by its time.
+  const lastComment = sortedLogs(issue.comments.nodes).at(-1)?.createdAt;
   return Item.make({
     id: `${project}#${issue.identifier}`,
     project,
@@ -553,10 +556,7 @@ export const itemOf = (
     labels: issue.labels.nodes.map((label) => label.name),
     createdAt: new Date(issue.createdAt),
     updatedAt,
-    lastActivityAt:
-      lastComment !== undefined && new Date(lastComment) > updatedAt
-        ? new Date(lastComment)
-        : updatedAt,
+    lastActivityAt: lastComment !== undefined && lastComment > updatedAt ? lastComment : updatedAt,
   });
 };
 
@@ -595,7 +595,7 @@ const decode =
       Effect.mapError((error) => new TrackerError({ command, detail: String(error) })),
     );
 
-/** How many of an issue's latest comments a snapshot holds: what `logs` reads without a call of its own. */
+/** How many of an issue's latest comments a snapshot holds: what `recentLogs` answers. */
 const SNAPSHOT_COMMENTS = 10;
 
 const ISSUE_FIELDS = `

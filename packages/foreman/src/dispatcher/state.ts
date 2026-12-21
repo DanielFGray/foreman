@@ -164,11 +164,11 @@ export const makeFailures = Effect.gen(function* () {
   const tracker = yield* Tracker;
 
   const tallyOf = (task: string) =>
-    tracker.logs(task).pipe(Effect.map((logs) => failureInLog(logs)));
+    tracker.recentLogs(task).pipe(Effect.map((logs) => failureInLog(logs)));
 
   /**
-   * Writes a failure to its task's log, and says so once per failure rather
-   * than once per tick. A different failure resets the tally.
+   * Writes a failure to its task's log, and says so when the failure is news
+   * or holds the task, rather than once per try.
    */
   const recordFailure = (task: string, error: unknown) =>
     Effect.gen(function* () {
@@ -177,9 +177,9 @@ export const makeFailures = Effect.gen(function* () {
       const { failure, report } = nextFailure(prior, detail);
       yield* tracker.log(task, `${FAILURE_LINE}${detail}`);
       if (report === "first") yield* Effect.logWarning(`dispatching ${task} failed: ${detail}`);
-      else if (report === "repeat")
+      else if (report === "held")
         yield* Effect.logWarning(
-          `dispatching ${task} failed ${failure.count} times: ${dispatchFailureDetail(detail)}`,
+          `dispatching ${task} failed ${failure.tries} times: ${dispatchFailureDetail(detail)}`,
         );
     }).pipe(
       Effect.catch((error) => Effect.logWarning(`recording ${task}'s failure failed: ${error}`)),

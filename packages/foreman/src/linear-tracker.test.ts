@@ -537,7 +537,7 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.live("a reading reads an issue's log from the snapshot, with no call of its own", () =>
+  it.live("recentLogs reads an issue's latest comments from the snapshot, with no query", () =>
     Effect.gen(function* () {
       const comment = (body: string, day: number, user: string | null) => ({
         body,
@@ -561,29 +561,49 @@ describe("linearTracker", () => {
         const tracker = yield* linear.tracker;
         yield* tracker.refresh("foreman");
         const before = linear.calls.length;
-        const logs = yield* tracker.logs("foreman#ENG-1");
+        const logs = yield* tracker.recentLogs("foreman#ENG-1");
+        // An issue outside the snapshot has no recent log, and costs no query either.
+        expect(yield* tracker.recentLogs("foreman#ENG-9")).toEqual([]);
         expect(linear.calls.length).toBe(before);
         return logs;
       });
       expect(logs.map((entry) => [entry.author, entry.message])[0]).toEqual(["ghost", "first"]);
       expect(logText(logs[0]!)).toBe("ghost: first");
       // The author never hides a failure record from the tally.
-      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2 });
+      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2, tries: 2 });
     }),
   );
 
-  it.live("an issue outside the snapshot reads its latest comments, oldest first", () =>
+  it.live("a task's last activity is its newest comment, whatever the node order", () =>
+    Effect.gen(function* () {
+      const comment = (day: number) => ({
+        body: `day ${day}`,
+        createdAt: `2026-11-0${day}T00:00:00Z`,
+        user: null,
+      });
+      const linear = fakeLinear({
+        issues: [node(1, { comments: { nodes: [comment(3), comment(9), comment(5)] } })],
+      });
+      const [item] = yield* Effect.flatMap(linear.tracker, (tracker) =>
+        tracker.list({ project: "foreman" }),
+      );
+      expect(item?.lastActivityAt).toEqual(new Date("2026-11-09T00:00:00Z"));
+    }),
+  );
+
+  it.live("logs reads the whole log with a query of its own, oldest first", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1)] });
       const logs = yield* Effect.flatMap(linear.tracker, (tracker) =>
-        tracker.logs("foreman#ENG-9"),
+        tracker.refresh("foreman").pipe(Effect.andThen(tracker.logs("foreman#ENG-1"))),
       );
+      expect(logs).toHaveLength(4);
       expect(logs.map((entry) => [entry.author, entry.message]).slice(0, 2)).toEqual([
         ["ghost", "first"],
         ["Ann", "second"],
       ]);
       expect(logText(logs[1]!)).toBe("Ann: second");
-      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2 });
+      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2, tries: 2 });
     }),
   );
 });

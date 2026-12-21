@@ -270,8 +270,9 @@ dispatch that failed after opening it — and the dashboard offers `c` to close
 it. The task itself is left alone: a done or canceled task must not be
 reopened, and a queued one is dispatched again into a fresh workspace.
 
-A task whose dispatch fails twice with the same error stops being offered and
-appears under **Attention** as a dispatch failure, with the error on the row.
+A task whose dispatch fails twice with the same error, or three times with any
+errors, stops being offered and appears under **Attention** as a dispatch
+failure, with the latest error on the row.
 Fix the cause, then run `foreman retry <id>` or press the row's retry button.
 The retry ends the count, which is kept in the task's log, and the task is
 offered again. The dispatcher needs no restart.
@@ -583,8 +584,8 @@ entered first.
 
 Some ready tasks never enter the queue. One that is parked, or one every rung
 has failed, waits under Needs you; one labelled `onboard` is held for the
-project's onboarding. A task whose dispatch failed twice in a row is held out
-by the dispatcher for as long as it runs; that count lives in its memory only.
+project's onboarding. A task whose dispatches keep failing is held out until
+`foreman retry`; the count is kept in the task's log.
 One function, `queueFrom` in `src/queue.ts`, makes this split for both the
 dispatcher and `foreman queue`.
 

@@ -67,28 +67,41 @@ export const decisionsOf = (
 ];
 
 /**
- * A dispatch failure, remembered between ticks so a repeat can be told from a
- * first failure.
- *
- * Only the detail and the count: which error, and how many times it has
- * repeated. Two with the same detail is the point at which the task stops
- * being offered and becomes a decision.
+ * The tally of a task's run of failed dispatches: the latest error, how many
+ * failures in a row it has had, and how many failures the run has had
+ * whatever their text. `isHeld` says when the run stops the task being offered.
  */
 export interface DispatchFailure {
   readonly detail: string;
   readonly count: number;
+  readonly tries: number;
 }
+
+/**
+ * How many failed dispatches a run may have, whatever their text, before the
+ * task is held. Each failure writes a task-log line, and that write wakes the
+ * dispatcher, so an error whose text differs on every try (a temp path, a pid)
+ * would otherwise write a line per try without end. It stays well under the
+ * comments a remote tracker's snapshot holds, so a reading sees the cap reached.
+ */
+export const FAILURE_CAP = 3;
+
+/**
+ * Whether a run of failures holds its task out of the queue as a decision:
+ * two identical failures in a row, or `FAILURE_CAP` of any text.
+ */
+export const isHeld = (failure: DispatchFailure): boolean =>
+  failure.count >= 2 || failure.tries >= FAILURE_CAP;
 
 /**
  * What one dispatch failure means, from the failures already tallied.
  *
- * The first failure is news and is logged. The second identical failure is a
- * decision: logged once with the count, and from there the task is held out of
- * the queue rather than re-attempted. A different failure resets the tally —
- * it is a new fact, not a repeat. Further identical failures are quiet, since
- * nothing has changed to report.
+ * The failure that holds the task is a decision: logged once with the error,
+ * and from there the task is held out of the queue rather than re-attempted.
+ * Before that, a failure with a new error is news and is logged. Anything
+ * else is quiet, since nothing has changed to report.
  */
-export type FailureReport = "first" | "repeat" | "quiet";
+export type FailureReport = "first" | "held" | "quiet";
 
 /** The task-log line a failed dispatch writes: the tally is read back from these. */
 export const FAILURE_LINE = "foreman: dispatching failed: ";
@@ -97,10 +110,10 @@ export const FAILURE_LINE = "foreman: dispatching failed: ";
 export const FAILURE_CLEARED_LINE = "foreman: dispatch failures cleared by retry";
 
 /**
- * The failure tally a task's log holds: the run of identical failure lines,
- * counted past any ordinary notes. Only a retry or a started dispatch ends the
- * run; a note (the operator's, an agent's) neither ends nor extends it, so a
- * note saying the cause is still there leaves the task held.
+ * The failure tally a task's log holds: the run of failure lines, counted past
+ * any ordinary notes. Only a retry or a started dispatch ends the run; a note
+ * (the operator's, an agent's) neither ends nor extends it, so a note saying
+ * the cause is still there leaves the task held.
  */
 export const failureInLog = (
   logs: ReadonlyArray<{ readonly message: string }>,
@@ -120,15 +133,17 @@ export const nextFailure = (
   detail: string,
 ): { readonly failure: DispatchFailure; readonly report: FailureReport } => {
   const same = prior !== undefined && prior.detail === detail;
-  const count = same ? prior.count + 1 : 1;
-  return {
-    failure: { detail, count },
-    report: !same ? "first" : count === 2 ? "repeat" : "quiet",
+  const failure = {
+    detail,
+    count: same ? prior.count + 1 : 1,
+    tries: (prior?.tries ?? 0) + 1,
   };
+  const holds = isHeld(failure) && (prior === undefined || !isHeld(prior));
+  return { failure, report: holds ? "held" : !same ? "first" : "quiet" };
 };
 
 /**
- * The tasks whose dispatch has failed at least twice with the same error.
+ * The tasks whose run of dispatch failures holds them (`isHeld`).
  *
  * These are held out of the queue and surfaced as decisions instead of being
  * re-attempted every tick.
@@ -136,7 +151,7 @@ export const nextFailure = (
 export const failedTasks = (
   failures: ReadonlyMap<string, DispatchFailure>,
 ): ReadonlyArray<readonly [string, DispatchFailure]> =>
-  [...failures].filter(([, failure]) => failure.count >= 2);
+  [...failures].filter(([, failure]) => isHeld(failure));
 
 /**
  * The text a dispatch-failure decision row shows: the error, and the action

@@ -54,13 +54,19 @@ the trying is what must stop: the worktree that made `open` fail will still
 exist next tick, so a retry learns nothing. Each failure is a line in the task's
 own log, so any process derives the tally from the world, and a one-shot `retry`
 (the CLI, or the dashboard's button) clears it with no serve restart. Two
-identical failures at the end of the log stop the task being offered and surface
-it as a decision with the error on the row. A `retry`, or a dispatch that
-starts, ends the run; a note does not, even one saying the cause remains. A
-different error starts the count again. A reading takes each issue's latest
-comments from the tracker's snapshot, so the tally costs no read of its own.
-While serve runs, `foreman status` prints serve's published reading instead of
-taking its own, so it carries the dispatcher's state.
+identical failures in a row stop the task being offered and surface it as a
+decision with the error on the row; retry is the row's one action, because
+nothing else ends the run. A `retry`, or a dispatch that starts, ends the run; a
+note does not, even one saying the cause remains. A different error restarts the
+identical count but not the run: three failures of any text hold the task too.
+That cap bounds the lines a run writes, because each line is a store write that
+wakes the dispatcher, and an error whose text changes each try (a temp path, a
+pid) would otherwise write a line per try without end. A reading takes each
+issue's latest comments from the tracker's snapshot (`recentLogs`), so the tally
+costs no read per task; the cap stays under the comments a snapshot holds, so a
+reading sees it reached. While serve runs, `foreman status` prints serve's
+published reading instead of taking its own, so it carries the dispatcher's
+state.
 
 The wake queue holds no state: it only ends the poll wait early. Three
 things put a wake in it: `commanded` in the dispatcher's own process, a write to

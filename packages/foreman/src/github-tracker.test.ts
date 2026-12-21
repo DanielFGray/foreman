@@ -131,7 +131,7 @@ describe("githubTracker logs", () => {
     comment("ann", "the cause is still there"),
   ];
 
-  it.live("a reading reads an issue's log from the snapshot, with no call of its own", () =>
+  it.live("recentLogs reads an issue's latest comments from the snapshot, with no call", () =>
     Effect.gen(function* () {
       const gh = fakeGh((args) =>
         args[1] === "graphql" ? snapshot([node(1, { comments: { nodes: comments } })]) : ok(""),
@@ -140,31 +140,36 @@ describe("githubTracker logs", () => {
         const t = yield* githubTracker(() => Effect.succeed("o/r"));
         yield* t.refresh("beta");
         const before = gh.calls.length;
-        const logs = yield* t.logs("beta#1");
+        const logs = yield* t.recentLogs("beta#1");
+        // An issue outside the snapshot has no recent log, and costs no call either.
+        expect(yield* t.recentLogs("beta#7")).toEqual([]);
         expect(gh.calls.length).toBe(before);
         return logs;
       }).pipe(Effect.provide(gh.layer));
-      expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2 });
+      expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2, tries: 2 });
       expect(logText(logs[2]!)).toBe("ann: the cause is still there");
       expect(failureInLog([...logs, { message: FAILURE_CLEARED_LINE }])).toBeUndefined();
     }),
   );
 
-  it.live("an issue outside the snapshot costs one call, and reads the same", () =>
+  it.live("logs reads the whole log, past the comments the snapshot holds", () =>
     Effect.gen(function* () {
+      const all = Array.from({ length: 12 }, (_, at) => comment("ann", `note ${at}`));
       const gh = fakeGh((args) =>
         args[0] === "issue" && args[1] === "view"
-          ? ok(JSON.stringify({ comments }))
+          ? ok(JSON.stringify({ comments: all }))
           : args[1] === "graphql"
-            ? snapshot([])
+            ? snapshot([node(1, { comments: { nodes: all.slice(-10) } })])
             : ok(""),
       );
       const logs = yield* Effect.gen(function* () {
         const t = yield* githubTracker(() => Effect.succeed("o/r"));
-        return yield* t.logs("beta#7");
+        yield* t.refresh("beta");
+        return yield* t.logs("beta#1");
       }).pipe(Effect.provide(gh.layer));
       expect(gh.calls.filter((args) => args[1] === "view")).toHaveLength(1);
-      expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2 });
+      expect(logs.map((entry) => entry.message)).toEqual(all.map((entry) => entry.body));
+      expect(logText(logs[0]!)).toBe("ann: note 0");
     }),
   );
 });
