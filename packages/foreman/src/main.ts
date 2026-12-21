@@ -35,6 +35,7 @@ import { intakeCommand } from "./intake-command.ts";
 import { linearCommand } from "./linear-auth.ts";
 import {
   blocksCommand,
+  burndownCommand,
   listCommand,
   logCommand,
   queueCommand,
@@ -194,6 +195,7 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     Command.provide(logCommand, storeServices),
     Command.provide(blocksCommand, storeServices),
     Command.provide(listCommand, storeServices),
+    Command.provide(burndownCommand, storeServices),
     Command.provide(runsCommand, Layer.merge(storeServices, Repository.Default)),
     Command.provide(policyCommand, Layer.merge(storeServices, HcFleet)),
     projectCommand,
