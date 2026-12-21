@@ -575,6 +575,7 @@ class World {
             (filter.project === undefined || task.project === filter.project),
         ),
       ),
+    openOrClosedSince: () => Effect.die("the dispatcher reads no closed work"),
     labeled: (project, label) =>
       Effect.sync(() =>
         [...this.tasks.values()].filter(

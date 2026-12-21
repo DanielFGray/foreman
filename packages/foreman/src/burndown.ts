@@ -133,20 +133,11 @@ export const burndownView = (
     const tracker = yield* Tracker;
     const records = yield* Records;
     const now = (yield* DateTime.now).epochMilliseconds;
-    const items = yield* tracker.list(
-      Option.match(project, {
-        onNone: () => ({ type: "task" as const }),
-        onSome: (name) => ({ project: name, type: "task" as const }),
-      }),
+    const items = yield* tracker.openOrClosedSince(
+      Option.getOrUndefined(project),
+      new Date(now - windowDays * DAY_MS),
     );
-    const windowStart = now - windowDays * DAY_MS;
-    const doneIds = items
-      .filter(
-        (item) =>
-          item.status === "done" &&
-          Option.exists(item.closedAt, (at) => at.getTime() >= windowStart),
-      )
-      .map((item) => item.id);
+    const doneIds = items.filter((item) => item.status === "done").map((item) => item.id);
     const runs = doneIds.length === 0 ? [] : yield* records.history(doneIds);
     return burndown(items, runs, project, now, windowDays);
   });

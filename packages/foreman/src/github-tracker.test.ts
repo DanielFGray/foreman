@@ -1,8 +1,7 @@
 import { describe, expect, it, test } from "@effect/vitest";
 import { Duration, Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
-import type { GhResult } from "./github.ts";
-import { fakeGh } from "./github-fixture.ts";
+import { fakeGh, githubIssue as node, issuesPage as snapshot, ok } from "./github-fixture.ts";
 import {
   checkoutRepos,
   githubTracker,
@@ -15,49 +14,12 @@ import { TrackerError } from "./errors.ts";
 import { failureInLog, FAILURE_CLEARED_LINE, FAILURE_LINE } from "./dispatcher/fleet-state.ts";
 import { logText } from "./tracker.ts";
 
-const node = (number: number, change: Partial<IssueNode> = {}): IssueNode => ({
-  number,
-  title: `issue ${number}`,
-  body: `Body of ${number}.\n\n## Definition of done\nIt works.`,
-  state: "OPEN",
-  stateReason: null,
-  createdAt: "2026-11-01T00:00:00Z",
-  updatedAt: "2026-11-02T00:00:00Z",
-  closedAt: null,
-  labels: { nodes: [] },
-  assignees: { nodes: [] },
-  parent: null,
-  subIssuesSummary: { total: 0 },
-  issueType: null,
-  blockedBy: { nodes: [] },
-  comments: { nodes: [] },
-  ...change,
-});
-
 test("an issue's closure time is read only while it is closed", () => {
   const closedAt = "2026-11-03T00:00:00Z";
   const closed = itemOf("p", "o/r", node(1, { state: "CLOSED", closedAt }));
   expect(closed.closedAt).toEqual(Option.some(new Date(closedAt)));
   expect(itemOf("p", "o/r", node(1, { closedAt })).closedAt).toEqual(Option.none());
 });
-
-const ok = (stdout: string): GhResult => ({ exitCode: 0, stdout, stderr: "" });
-
-const snapshot = (
-  nodes: ReadonlyArray<IssueNode>,
-  pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null } = {
-    hasNextPage: false,
-    endCursor: null,
-  },
-) =>
-  ok(
-    JSON.stringify({
-      data: {
-        repository: { issues: { pageInfo, nodes } },
-        rateLimit: { remaining: 4000, limit: 5000, resetAt: "2026-11-03T00:00:00Z" },
-      },
-    }),
-  );
 
 const rest = (body: unknown) => ok(`HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(body)}`);
 

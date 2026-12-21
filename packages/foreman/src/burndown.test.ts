@@ -8,7 +8,10 @@ import { SqlClient } from "effect/sql/SqlClient";
 import { connectionAt, Item, Tasks, type RunRecord } from "tasks";
 import { burndown, burndownLines, burndownView, DAY_MS } from "./burndown.ts";
 import { Paths } from "./paths.ts";
-import { DEFAULT_POLICY } from "./policy.ts";
+import { fakeGh, fakeIssues, githubIssue } from "./github-fixture.ts";
+import { githubTracker, type IssueNode } from "./github-tracker.ts";
+import { fakeLinear, linearIssue } from "./linear-fixture.ts";
+import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
 import { Records } from "./records.ts";
 import { routeByProject, TasksTracker, Tracker } from "./tracker.ts";
 
@@ -176,8 +179,11 @@ describe("burndown", () => {
 describe("burndownView", () => {
   const directory = mkdtempSync(join(tmpdir(), "foreman-burndown-"));
   afterAll(() => rmSync(directory, { recursive: true, force: true }));
-  const store = Layer.mergeAll(connectionAt(join(directory, "tasks.db")), BunServices.layer);
-  const platform = Layer.mergeAll(store, Paths.layer.pipe(Layer.provide(store)));
+  const platformAt = (database: string) => {
+    const store = Layer.mergeAll(connectionAt(join(directory, database)), BunServices.layer);
+    return Layer.mergeAll(store, Paths.layer.pipe(Layer.provide(store)));
+  };
+  const platform = platformAt("tasks.db");
   const layer = Layer.mergeAll(
     Records.layer.pipe(Layer.provide(platform)),
     Layer.effect(
@@ -255,6 +261,139 @@ describe("burndownView", () => {
       expect(result.lastDay.closed).toBe(1);
       expect(result.lastDay.filed).toBe(2);
       expect(result.daysToEmpty).toBeNull();
+    }),
+  );
+
+  const mixed = platformAt("mixed.db");
+  /** A store of its own, with project `hub` on GitHub and `lin` on Linear. */
+  const remote = (
+    github: ReturnType<typeof fakeIssues>,
+    linear: Pick<ReturnType<typeof fakeLinear>, "tracker">,
+  ) =>
+    Layer.mergeAll(
+      Records.layer.pipe(Layer.provide(mixed)),
+      Layer.effect(
+        Tracker,
+        Effect.gen(function* () {
+          const adapters = {
+            tasks: yield* TasksTracker,
+            github: yield* githubTracker(() => Effect.succeed("o/r")).pipe(
+              Effect.provide(github.layer),
+            ),
+            linear: yield* linear.tracker,
+          };
+          const policy = setProjectTracker(
+            setProjectTracker(DEFAULT_POLICY, "hub", "github"),
+            "lin",
+            "linear",
+          );
+          return routeByProject(adapters, Effect.succeed(policy));
+        }),
+      ).pipe(Layer.provide(Tasks.layerSql.pipe(Layer.provide(mixed)))),
+      mixed,
+    );
+  const iso = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString();
+
+  it.live("counts work closed on GitHub and Linear in the window, every page of it", () => {
+    const issue = (
+      number: number,
+      created: number,
+      closed?: number,
+      over: Partial<IssueNode> = {},
+    ) =>
+      githubIssue(number, {
+        createdAt: iso(created),
+        updatedAt: iso(closed ?? created),
+        ...(closed === undefined
+          ? {}
+          : { state: "CLOSED", stateReason: "COMPLETED", closedAt: iso(closed) }),
+        ...over,
+      });
+    const github = fakeIssues(
+      [
+        issue(1, 20),
+        issue(2, 20),
+        issue(3, 0.5),
+        issue(4, 0.5, 0.2), // filed and landed in the last day
+        issue(5, 30, 5), // landed
+        issue(6, 30, 3, { stateReason: "NOT_PLANNED" }),
+        issue(7, 40, 30, { updatedAt: iso(0.1) }), // closed long ago, edited today
+      ],
+      2,
+    );
+    const linear = fakeLinear({
+      issues: Array.from({ length: 101 }, (_, index) =>
+        linearIssue(index + 1, { createdAt: iso(20) }),
+      ),
+      closed: [
+        ...Array.from({ length: 101 }, (_, index) =>
+          linearIssue(index + 201, {
+            createdAt: iso(30),
+            state: { type: "completed" },
+            completedAt: iso(2),
+          }),
+        ),
+        linearIssue(401, {
+          createdAt: iso(0.5),
+          state: { type: "canceled" },
+          canceledAt: iso(0.1),
+        }),
+        linearIssue(402, {
+          createdAt: iso(40),
+          state: { type: "completed" },
+          completedAt: iso(30),
+        }),
+      ],
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      for (const [project, task] of [
+        ["hub", "hub#4"],
+        ["hub", "hub#5"],
+        ["hub", "hub#7"],
+        ["lin", "lin#ENG-201"],
+        ["lin", "lin#ENG-301"], // on the second page of closed issues
+      ])
+        yield* sql`INSERT INTO runs (project, task, slice, kind, pool, model, work, rung, started_at, closed_at, outcome, ending)
+          VALUES (${project}, ${task}, 's', 'pi', 'Pool', 'm1', 'build', 'cheap',
+            datetime('now', '-6 days', '-30 minutes'), datetime('now', '-6 days'), 'committed', 'done')`;
+
+      const hub = yield* burndownView(Option.some("hub"));
+      expect(hub.lastDay).toEqual({ filed: 2, closed: 1, landed: 1 });
+      expect(hub.open).toBe(3);
+      expect([hub.window.filed, hub.window.landed]).toEqual([2, 2]);
+
+      const lin = yield* burndownView(Option.some("lin"));
+      expect(lin.lastDay).toEqual({ filed: 1, closed: 1, landed: 0 });
+      expect(lin.open).toBe(101);
+      expect([lin.window.filed, lin.window.landed]).toEqual([1, 2]);
+
+      const tracker = yield* Tracker;
+      yield* tracker.add({ project: "local", title: "open", description: "", labels: [] });
+      const every = yield* burndownView(Option.none());
+      expect(every.lastDay).toEqual({ filed: 4, closed: 2, landed: 1 });
+      expect(every.open).toBe(105);
+      expect([every.window.filed, every.window.landed]).toEqual([4, 4]);
+
+      // The reading the dispatcher works from stays the open issues.
+      for (const [project, open] of [
+        ["hub", 3],
+        ["lin", 101],
+      ] as const) {
+        const listed = yield* tracker.list({ project });
+        expect(listed.map((each) => each.status)).toEqual(Array(open).fill("open"));
+      }
+    }).pipe(Effect.provide(remote(github, linear)));
+  });
+
+  it.live("fails rather than leave out a project whose tracker does not answer", () =>
+    Effect.gen(function* () {
+      const github = fakeGh(() => ({ exitCode: 1, stdout: "", stderr: "no route to host" }));
+      const error = yield* Effect.flip(burndownView(Option.none())).pipe(
+        Effect.provide(remote(github, fakeLinear())),
+      );
+      expect(String(error)).toContain("no route to host");
+      expect(String(error)).toContain("hub");
     }),
   );
 });

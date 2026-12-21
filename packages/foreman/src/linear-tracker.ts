@@ -2,7 +2,12 @@ import { Clock, Effect, Exit, Option, Ref, Schema as S } from "effect";
 import { Item, type ListFilterInput, type Status } from "tasks";
 import { confirm, splitBody } from "./github-tracker.ts";
 import { Linear, LinearError, type LinearRate } from "./linear.ts";
-import { type Adapter, defineAdapter, type TrackedDependency } from "./tracker.ts";
+import {
+  type Adapter,
+  defineAdapter,
+  keepOpenOrClosedSince,
+  type TrackedDependency,
+} from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
 
@@ -142,15 +147,21 @@ export const linearTracker = (
         ),
       );
 
-    const labeled = (project: string, label: string) =>
+    /** Every page of an issue query of its own, which leaves the snapshot as it was. */
+    const paged = (
+      project: string,
+      command: string,
+      document: string,
+      variables: Readonly<Record<string, string>>,
+    ) =>
       Effect.gen(function* () {
         const read = yield* snapshot(project);
         const place = yield* placeOf(project);
         const found = yield* allTrackerPages(
           (after) =>
-            query(LabeledData, `list ${label}`, labeledQuery, {
+            query(NextPage, command, document, {
               ...place,
-              label,
+              ...variables,
               ...(after === undefined ? {} : { after }),
             }).pipe(
               Effect.map(({ value }) => ({
@@ -159,14 +170,22 @@ export const linearTracker = (
                 endCursor: value.issues.pageInfo.endCursor,
               })),
             ),
-          () =>
-            new TrackerError({
-              command: `list ${label}`,
-              detail: "Linear omitted the cursor for another page",
-            }),
+          () => new TrackerError({ command, detail: "Linear omitted the cursor for another page" }),
         );
         return found.map((issue) => itemOf(project, read, issue));
-      }).pipe(Effect.mapError(fail(`list ${label}`)));
+      }).pipe(Effect.mapError(fail(command)));
+
+    const labeled = (project: string, label: string) =>
+      paged(project, `list ${label}`, labeledQuery, { label });
+
+    const openOrClosedSince = (project: string, since: Date) =>
+      Effect.gen(function* () {
+        const known = yield* items(project);
+        const closedSince = yield* paged(project, `read closed of ${project}`, closedSinceQuery, {
+          since: since.toISOString(),
+        });
+        return keepOpenOrClosedSince([...known, ...closedSince], since);
+      });
 
     const issueOf = (task: string) => {
       const parsed = parseId(task);
@@ -342,6 +361,12 @@ export const linearTracker = (
           : items(filter.project ?? parseId(filter.parent ?? "")?.project ?? "").pipe(
               Effect.map((all) => all.filter(matches(filter))),
             ),
+      openOrClosedSince: (project, since) =>
+        project === undefined
+          ? Effect.fail(
+              new TrackerError({ command: "list", detail: "a Linear list needs a project" }),
+            )
+          : openOrClosedSince(project, since),
       labeled,
       dependencies: (project) =>
         snapshot(project).pipe(
@@ -689,6 +714,21 @@ query($team: String!, $project: String!, $label: String!, $after: String) {
 }
 fragment issue on Issue { ${ISSUE_FIELDS} }`;
 
+/** The issues closed since a time, archived ones included, because a closed issue may be archived at once. */
+const closedSinceQuery = `
+query($team: String!, $project: String!, $since: DateTimeOrDuration!, $after: String) {
+  issues(first: 100, after: $after, includeArchived: true, filter: {
+    team: { key: { eq: $team } }
+    project: { name: { eq: $project } }
+    state: { type: { in: ["completed", "canceled"] } }
+    or: [{ completedAt: { gte: $since } }, { canceledAt: { gte: $since } }]
+  }) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ...issue }
+  }
+}
+fragment issue on Issue { ${ISSUE_FIELDS} }`;
+
 const lookupQuery = `
 query($team: String!, $number: Float!) {
   issues(first: 1, includeArchived: true, filter: { team: { key: { eq: $team } }, number: { eq: $number } }) { nodes { ...issue } }
@@ -793,7 +833,6 @@ const FirstPage = S.Struct({
 });
 
 const NextPage = S.Struct({ issues: Page });
-const LabeledData = S.Struct({ issues: Page });
 
 const HeldData = S.Struct({ held: S.Struct({ nodes: S.Array(IssueNode) }) });
 

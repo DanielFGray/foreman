@@ -82,6 +82,21 @@ export interface TrackerBase {
   /** One task, or nothing when the tracker has no such task. */
   readonly lookup: (task: string) => Effect.Effect<Option.Option<Item>, TrackerError>;
   readonly list: (filter: ListFilterInput) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
+  /**
+   * The tasks not closed now, and those closed at or after `since` or at a
+   * time the tracker does not give, in every project or in one: what a report
+   * over a period needs, because `list` of a remote tracker leaves out closed
+   * tasks. A task filed since then is always here, because it is either not
+   * closed or closed after it was filed.
+   *
+   * Costs a remote tracker a query per page of closed issues on top of its
+   * snapshot, and leaves the snapshot as it was. Fails when any project's read
+   * fails, because a total that silently lacks a project reads as a whole one.
+   */
+  readonly openOrClosedSince: (
+    project: string | undefined,
+    since: Date,
+  ) => Effect.Effect<ReadonlyArray<Item>, TrackerError>;
   /** Tasks with a label, including closed tasks the normal project snapshot omits. */
   readonly labeled: (
     project: string,
@@ -183,6 +198,19 @@ export interface TaskEdit {
   readonly definitionOfDone?: string;
 }
 
+/**
+ * What `openOrClosedSince` keeps of the items an adapter read: all but those
+ * closed before `since`. An item read twice counts once, as the later of the
+ * two reads.
+ */
+export const keepOpenOrClosedSince = (
+  items: ReadonlyArray<Item>,
+  since: Date,
+): ReadonlyArray<Item> =>
+  [...new Map(items.map((item) => [item.id, item])).values()].filter(
+    (item) => !Option.exists(item.closedAt, (at) => at < since),
+  );
+
 /** What one tracker serves: the base surface and the writes it makes. */
 export type Adapter = TrackerBase & Partial<Writes>;
 
@@ -268,6 +296,11 @@ export const TasksTracker: Effect.Effect<Adapter, never, Tasks> = Effect.gen(fun
     refresh: () => Effect.void,
     lookup: (task) => tasks.get(task).pipe(as(`show ${task}`)),
     list: (filter) => tasks.list(filter).pipe(as(`list ${JSON.stringify(filter)}`)),
+    openOrClosedSince: (project, since) =>
+      tasks.list(project === undefined ? {} : { project }).pipe(
+        Effect.map((items) => keepOpenOrClosedSince(items, since)),
+        as(`list since ${since.toISOString()}`),
+      ),
     labeled: (project, label) =>
       tasks.list({ project }).pipe(
         Effect.map((items) => items.filter((item) => item.labels.includes(label))),
@@ -357,7 +390,8 @@ export const ProjectTracker = Layer.effect(
  * parent) joins the tasks store's rows of tasks projects with each other
  * project's own read. A project whose read fails is left out of the join, so
  * one tracker that does not answer takes no step and does not stop the rest
- * of the fleet.
+ * of the fleet. `openOrClosedSince` counts work instead of starting it, so
+ * there a failed read fails the join.
  */
 export const routeByProject = (
   adapters: Readonly<Record<TrackerName, Adapter>>,
@@ -377,7 +411,7 @@ export const routeByProject = (
       forId(task).pipe(Effect.flatMap((tracker) => call(tracker, task, ...rest)));
 
   /** Local store rows of tasks projects, joined with each other project's own read. */
-  const everywhere = (
+  const joined = (
     fromTasks: Effect.Effect<ReadonlyArray<Item>, TrackerError>,
     fromProject: (
       tracker: Adapter,
@@ -391,14 +425,20 @@ export const routeByProject = (
       );
       const own = (yield* fromTasks).filter((item) => !elsewhere.includes(item.project));
       const others = yield* Effect.forEach(elsewhere, (project) =>
-        fromProject(adapters[trackerOf(policy, project)], project).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning(`${project} left out: ${error.message}`).pipe(Effect.as([])),
-          ),
-        ),
+        fromProject(adapters[trackerOf(policy, project)], project),
       );
       return [...own, ...others.flat()];
     });
+
+  /** `joined`, leaving out a project whose read fails. */
+  const everywhere: typeof joined = (fromTasks, fromProject) =>
+    joined(fromTasks, (tracker, project) =>
+      fromProject(tracker, project).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`${project} left out: ${error.message}`).pipe(Effect.as([])),
+        ),
+      ),
+    );
 
   /** The tracker an id belongs to, by name, so two ids can be compared. */
   const nameOfId = (id: string) => {
@@ -420,6 +460,14 @@ export const routeByProject = (
           : everywhere(adapters.tasks.list(filter), (tracker, project) =>
               tracker.list({ ...filter, project }),
             ),
+    openOrClosedSince: (project, since) =>
+      project !== undefined
+        ? forProject(project).pipe(
+            Effect.flatMap((tracker) => tracker.openOrClosedSince(project, since)),
+          )
+        : joined(adapters.tasks.openOrClosedSince(undefined, since), (tracker, each) =>
+            tracker.openOrClosedSince(each, since),
+          ),
     labeled: (project, label) =>
       forProject(project).pipe(Effect.flatMap((tracker) => tracker.labeled(project, label))),
     dependencies: (project) =>
