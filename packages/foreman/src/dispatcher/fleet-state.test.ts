@@ -4,8 +4,11 @@ import { isBusy } from "./placement.ts";
 import {
   decisionsOf,
   dispatchFailureDetail,
+  FAILURE_CLEARED_LINE,
+  FAILURE_LINE,
   failedTasks,
   failureDecisions,
+  failureInLog,
   isFleetWork,
   isUnread,
   landedColumn,
@@ -179,6 +182,28 @@ describe("dispatch failures", () => {
   test("a failed task the store no longer answers for has no decision row", () => {
     const twice = nextFailure(nextFailure(new Map(), "ts-1", "open").failures, "ts-1", "open");
     expect(failureDecisions(failedTasks(twice.failures), new Map())).toEqual([]);
+  });
+});
+
+describe("the failure tally in a task log", () => {
+  const failed = (detail: string) => ({ message: FAILURE_LINE + detail });
+
+  test("counts the identical failures at the end of the log", () => {
+    expect(failureInLog([{ message: "filed" }, failed("open"), failed("open")])).toEqual({
+      detail: "open",
+      count: 2,
+    });
+  });
+
+  test("a retry, a launch note or a different error ends the run", () => {
+    expect(failureInLog([failed("open"), failed("open"), { message: FAILURE_CLEARED_LINE }])).toBe(
+      undefined,
+    );
+    expect(failureInLog([failed("open"), { message: "agent launched" }, failed("open")])).toEqual({
+      detail: "open",
+      count: 1,
+    });
+    expect(failureInLog([failed("open"), failed("spawn")])).toEqual({ detail: "spawn", count: 1 });
   });
 });
 

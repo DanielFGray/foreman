@@ -203,8 +203,8 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   "author vanished": ["retry", "takeOver", "intervene", "release"],
   "reviewer vanished": ["retry", "takeOver", "intervene", "release"],
   "orphaned workspace": ["intervene", "close", "unassign"],
-  // Only serve holds the failure tally: a retry run inside serve (the
-  // dashboard) clears it, so the task is offered again.
+  // The tally is in the task's log: a retry from either front end ends it,
+  // so the task is offered again.
   "dispatch failed": ["retry", "intervene", "release"],
   // No retry: nothing says which block the task would go to. The operator
   // releases it to the queue, or sends an agent at it by hand.

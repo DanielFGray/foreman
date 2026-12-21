@@ -16,7 +16,7 @@ import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { modeOf } from "../policy.ts";
 import { Refused, RegistryError } from "../errors.ts";
 import { type Held, type Interpretation, type Provider, type Unreviewed } from "./model.ts";
-import { DispatcherState } from "./state.ts";
+import { DispatcherState, makeFailures } from "./state.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
@@ -48,12 +48,20 @@ export const makeReading = Effect.gen(function* () {
   const state = dispatcherState.fleet;
   const repoAt = dispatcherState.repoAt;
   const everProbed = dispatcherState.everProbed;
-  const dispatchFailures = dispatcherState.dispatchFailures;
   const landingHolds = dispatcherState.landingHolds;
   const targetRed = dispatcherState.targetRed;
   const forgeStalled = dispatcherState.forgeStalled;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
+  const { readFailures } = yield* makeFailures;
+
+  /** The tasks that can fail a dispatch, and their tally from the task logs. */
+  const failuresOf = (observation: Observation) =>
+    readFailures(
+      [...observation.queue, ...observation.claimed, ...observation.reviewing].map(
+        (task) => task.id,
+      ),
+    );
   const { eachProject, holdingUncommittedWork } = yield* makeWorkspaces;
 
   /**
@@ -263,12 +271,13 @@ export const makeReading = Effect.gen(function* () {
   /** What fill decides from: one reading, narrowed to what a dispatch turns on. */
   const readDispatch = (providers: ReadonlyArray<Provider>, seats: Seats) =>
     Effect.gen(function* () {
-      const failed = failedTasks(yield* Ref.get(dispatchFailures));
+      const observation = yield* observe(seats);
+      const failed = failedTasks(yield* failuresOf(observation));
       // Read once per tick, for fill alone: which rung of a level is next
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
       return {
-        ...dispatchFrom(yield* observe(seats), providers, failed, yield* Ref.get(landingHolds)),
+        ...dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds)),
         lastStarts,
       };
     });
@@ -283,7 +292,7 @@ export const makeReading = Effect.gen(function* () {
    */
   const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
     Effect.gen(function* () {
-      const failed = failedTasks(yield* Ref.get(dispatchFailures));
+      const failed = failedTasks(yield* failuresOf(observation));
       const current = dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds));
       const { claimed, reviewing, queue, branches, projects } = observation;
       const { committed } = current;

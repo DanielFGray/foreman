@@ -18,17 +18,17 @@ neighbours: a source reads the same world they do, and never writes to it.
 
 An `AttentionItem` has these fields:
 
-| Field      | Type                                           | Meaning                                                              |
-| ---------- | ---------------------------------------------- | -------------------------------------------------------------------- |
-| `key`      | string                                         | Identifies the item across readings. Unique within its source.      |
-| `kind`     | `blocked`, `error`, `gate`, `question`, `proposals` | What the operator is asked to do.                                |
-| `reason`   | string                                         | One line for the operator.                                           |
-| `since`    | number                                         | When the item began, ms since the epoch.                             |
-| `project?` | string                                         | The project the item belongs to, when it belongs to one.             |
-| `task?`    | string                                         | The task the item concerns, whatever `open` points at.               |
-| `terminal?`| string                                         | The terminal the item concerns, whatever `open` points at.           |
-| `open`     | `terminal`, `task` or `url` target            | Where the operator goes to act. Each carries only its own address.  |
-| `priority` | `1`, `2` or `3`                               | Questions only. 1 is the most urgent, as in the tasks store.         |
+| Field       | Type                                                | Meaning                                                            |
+| ----------- | --------------------------------------------------- | ------------------------------------------------------------------ |
+| `key`       | string                                              | Identifies the item across readings. Unique within its source.     |
+| `kind`      | `blocked`, `error`, `gate`, `question`, `proposals` | What the operator is asked to do.                                  |
+| `reason`    | string                                              | One line for the operator.                                         |
+| `since`     | number                                              | When the item began, ms since the epoch.                           |
+| `project?`  | string                                              | The project the item belongs to, when it belongs to one.           |
+| `task?`     | string                                              | The task the item concerns, whatever `open` points at.             |
+| `terminal?` | string                                              | The terminal the item concerns, whatever `open` points at.         |
+| `open`      | `terminal`, `task` or `url` target                  | Where the operator goes to act. Each carries only its own address. |
+| `priority`  | `1`, `2` or `3`                                     | Questions only. 1 is the most urgent, as in the tasks store.       |
 
 `open` is where the operator goes, a tagged union because a `url` target has an
 `href` to hold. `task` and `terminal` say what the item is about, and may differ

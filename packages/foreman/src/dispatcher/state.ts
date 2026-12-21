@@ -16,7 +16,15 @@ import { checkoutRepos } from "../github-tracker.ts";
 import { Fleet } from "../fleet.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
-import { type DispatchFailure, dispatchFailureDetail, nextFailure } from "./fleet-state.ts";
+import {
+  type DispatchFailure,
+  dispatchFailureDetail,
+  FAILURE_CLEARED_LINE,
+  FAILURE_LINE,
+  failureInLog,
+  nextFailure,
+} from "./fleet-state.ts";
+import { Tracker } from "../tracker.ts";
 import { EMPTY_FLEET, type FleetState } from "./model.ts";
 
 /**
@@ -57,8 +65,6 @@ export interface Proofs {
 export interface DispatcherStateShape {
   /** The dashboard state, replaced as a whole on every tick. */
   readonly fleet: SubscriptionRef.SubscriptionRef<FleetState>;
-  /** How a dispatch attempt failed, remembered across ticks. */
-  readonly dispatchFailures: Ref.Ref<ReadonlyMap<string, DispatchFailure>>;
   /**
    * Why each task at a landing did not land on its last attempt, by task id.
    * A landing that is refused or held writes nothing to the world, so without
@@ -117,7 +123,6 @@ export const makeDispatcherState = Effect.gen(function* () {
     ),
   );
   const fleetState = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
-  const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
   const landingHolds = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const targetRed = yield* Ref.make<ReadonlyMap<string, RedTarget>>(new Map());
   const idleSince = yield* Ref.make<Date | undefined>(undefined);
@@ -131,7 +136,6 @@ export const makeDispatcherState = Effect.gen(function* () {
   const signedOut = yield* Ref.make(Option.none<string>());
   return {
     fleet: fleetState,
-    dispatchFailures,
     landingHolds,
     targetRed,
     idleSince,
@@ -147,45 +151,72 @@ export const makeDispatcherState = Effect.gen(function* () {
 });
 
 /**
- * The dispatch-failure tally and the two writes that move it.
+ * The dispatch-failure tally, kept in each task's log, and the writes and read
+ * that move it.
  *
  * A dispatch failure is observed by trying, and the trying is what must stop:
  * the worktree that made `open` fail will still exist next tick, so a retry
  * learns nothing. Two identical failures move the task to a decision instead
- * of a third attempt.
+ * of a third attempt. The tally is in the world, so serve, a one-shot `retry`
+ * and the dashboard's action all see and clear the same one.
  */
 export const makeFailures = Effect.gen(function* () {
-  const state = yield* DispatcherState;
+  const tracker = yield* Tracker;
+
+  const tallyOf = (task: string) =>
+    tracker.logs(task).pipe(Effect.map((logs) => failureInLog(logs)));
 
   /**
-   * Records a failure against its task, and says so once per failure rather
+   * Writes a failure to its task's log, and says so once per failure rather
    * than once per tick. A different failure resets the tally.
    */
   const recordFailure = (task: string, error: unknown) =>
-    Ref.modify(state.dispatchFailures, (current) => {
+    Effect.gen(function* () {
       const detail = String(error);
-      const { failures: next, count, report } = nextFailure(current, task, detail);
-      const log =
-        report === "first"
-          ? Effect.logWarning(`dispatching ${task} failed: ${detail}`)
-          : report === "repeat"
-            ? Effect.logWarning(
-                `dispatching ${task} failed ${count} times: ${dispatchFailureDetail(detail)}`,
-              )
-            : Effect.void;
-      return [log, next] as const;
-    }).pipe(Effect.flatten);
+      const prior = yield* tallyOf(task);
+      const { count, report } = nextFailure(
+        prior === undefined ? new Map() : new Map([[task, prior]]),
+        task,
+        detail,
+      );
+      yield* tracker.log(task, `${FAILURE_LINE}${detail}`);
+      if (report === "first") yield* Effect.logWarning(`dispatching ${task} failed: ${detail}`);
+      else if (report === "repeat")
+        yield* Effect.logWarning(
+          `dispatching ${task} failed ${count} times: ${dispatchFailureDetail(detail)}`,
+        );
+    }).pipe(
+      Effect.catch((error) => Effect.logWarning(`recording ${task}'s failure failed: ${error}`)),
+    );
 
-  /** Forgets a task's dispatch failures, so a retry starts the tally over. */
+  /** Ends a task's failure tally, so a retry starts over. */
   const clearFailure = (task: string) =>
-    Ref.update(state.dispatchFailures, (current) => {
-      if (!current.has(task)) return current;
-      const next = new Map(current);
-      next.delete(task);
-      return next;
+    Effect.gen(function* () {
+      if ((yield* tallyOf(task)) !== undefined) yield* tracker.log(task, FAILURE_CLEARED_LINE);
     });
 
-  return { recordFailure, clearFailure };
+  /** The tally of each of these tasks that has one; a log that cannot be read says none. */
+  const readFailures = (tasks: ReadonlyArray<string>) =>
+    Effect.forEach(
+      tasks,
+      (task) =>
+        tallyOf(task).pipe(
+          Effect.map((tally) => [task, tally] as const),
+          Effect.orElseSucceed(() => [task, undefined] as const),
+        ),
+      { concurrency: 8 },
+    ).pipe(
+      Effect.map(
+        (read) =>
+          new Map(
+            read.flatMap(([task, tally]): ReadonlyArray<readonly [string, DispatchFailure]> =>
+              tally === undefined ? [] : [[task, tally]],
+            ),
+          ) as ReadonlyMap<string, DispatchFailure>,
+      ),
+    );
+
+  return { recordFailure, clearFailure, readFailures };
 });
 
 type Repos = Effect.Success<ReturnType<typeof checkoutRepos>>;

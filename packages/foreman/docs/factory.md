@@ -109,6 +109,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
   and colours the ones that hold work back, and the herdr floor's top bar says
   how many slots are free and why, or that all work, and each slot's task or
   reason in its tooltip.
+
 - **Alerts** are what needs the operator: a failed dispatcher, a policy file
   error, stopped pipelines, unreachable trackers, and the attention rows.
 - **Meters** are each account's usage windows.
@@ -219,10 +220,10 @@ git reads (`scripts/first-reading.ts` measures the wait).
   - _Top-bar strip_ (`agent-strip-view.js`): collapsed horizontal icon view of
     the same model. Hover shows name, `space · tab`, machine, project, task
     title, model, time in status (`AgentInfo.since`), and status.
-  Left-click focuses the pane in place (`focusAgent`, falling back to
-  `terminal.peek` for pane-less helpers). In the expanded rail, a waiting
-  agent's row opens its card and its Open button focuses the terminal.
-  Right-click opens the terminal menu.
+    Left-click focuses the pane in place (`focusAgent`, falling back to
+    `terminal.peek` for pane-less helpers). In the expanded rail, a waiting
+    agent's row opens its card and its Open button focuses the terminal.
+    Right-click opens the terminal menu.
 - **Terminal chips** (`handsOf` in `packages/foreman-herdr/factory/floor.js`).
   Terminals in the agent strip leave the chip row. Other terminals appear in
   the action row of the project whose deepest checkout contains their live
@@ -323,12 +324,12 @@ git reads (`scripts/first-reading.ts` measures the wait).
     how many landed and their mean rounds. Each run's `role` and `landed`
     come in the JSON, by the tasks package's `roleOf` and `landedOf`; a
     landing's time is when the author's run closed.
-  The Project and History tabs are read only while a card is zoomed and that
-  tab shows, at most every 10 seconds. An agent with no task still expands
-  its project's card, and its Agent tab says it has no task. Focusing a
-  non-agent keeps the view. Click empty floor or press Escape while the floor
-  has the keyboard to return to the overview. Ctrl+wheel or a pinch scales
-  the overview. A plain wheel scrolls it.
+    The Project and History tabs are read only while a card is zoomed and that
+    tab shows, at most every 10 seconds. An agent with no task still expands
+    its project's card, and its Agent tab says it has no task. Focusing a
+    non-agent keeps the view. Click empty floor or press Escape while the floor
+    has the keyboard to return to the overview. Ctrl+wheel or a pinch scales
+    the overview. A plain wheel scrolls it.
 - **Navigation.** While the floor holds the keyboard (click it): Shift+1 fits
   every card in the view, Shift+2 fills the view with the selected token's
   card, F follows the selected token (each reading keeps its card in sight; a

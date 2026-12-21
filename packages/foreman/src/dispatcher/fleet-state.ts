@@ -90,6 +90,33 @@ export interface DispatchFailure {
  */
 export type FailureReport = "first" | "repeat" | "quiet";
 
+/** The task-log line a failed dispatch writes: the tally is read back from these. */
+export const FAILURE_LINE = "foreman: dispatching failed: ";
+
+/** The task-log line a retry writes: any non-failure line ends a run of failures. */
+export const FAILURE_CLEARED_LINE = "foreman: dispatch failures cleared by retry";
+
+/**
+ * The failure tally a task's log holds: the run of identical failure lines at
+ * its end. Any other line after them (a retry, an agent's launch note, the
+ * operator's) means the task moved on, so it ends the run.
+ */
+export const failureInLog = (
+  logs: ReadonlyArray<{ readonly message: string }>,
+): DispatchFailure | undefined => {
+  let tally: DispatchFailure | undefined;
+  for (const { message } of logs) {
+    tally = message.startsWith(FAILURE_LINE)
+      ? nextFailure(
+          tally === undefined ? new Map() : new Map([["task", tally]]),
+          "task",
+          message.slice(FAILURE_LINE.length),
+        ).failures.get("task")
+      : undefined;
+  }
+  return tally;
+};
+
 export const nextFailure = (
   failures: ReadonlyMap<string, DispatchFailure>,
   task: string,
@@ -123,8 +150,8 @@ export const failedTasks = (
 
 /**
  * The text a dispatch-failure decision row shows: the error, and the action
- * that clears it. `retry` on the row is what clears the tally, so the text
- * names it rather than a restart.
+ * that clears it. `retry` writes a line in the task's log that ends the tally,
+ * from the CLI or the dashboard, with no restart.
  */
 export const dispatchFailureDetail = (detail: string): string =>
   `${detail} — dispatch stopped after repeated failures. Fix the cause, then retry the task; the retry clears the count.`;

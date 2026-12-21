@@ -47,23 +47,17 @@ dispatcher drops its work-queue entry. An entry the tracker cannot answer for
 is kept: an unreadable grant is not a finished one. That is its only policy
 write, beside dropping a drained project's registration, and keeps no count.
 
-Foreman keeps two things in process, each in a `Ref`: how a dispatch attempt
-failed, and why a task's last landing attempt was held. A hold's reason lasts
-until the next landing attempt, or until the plan stops landing the task. Both
-are events of foreman's own doing. A dispatch failure is observed by trying, and the trying is what must stop: the
-worktree that made `open` fail will still exist next tick, so a retry learns
-nothing. Two identical failures for a task stop it being offered and surface it
-as a decision with the error on the row. The row offers retry, which clears
-the tally from inside serve (the dashboard's action) so the task is offered
-again. The tally is in-process, not durable —
-a restart forgets it and costs two attempts to relearn — because the count is a
-property of foreman's attempts, not of the task, and the task store has no
-place for it. The tasks themselves stay safe in the queue either way.
-`nextFailure` in `src/dispatcher/fleet-state.ts` is the pure counting; `recordFailure`
-writes the one log line per failure instead of one per tick. Only serve holds
-the tally, so while serve runs `foreman status` prints serve's published
-reading (`statusReading` in `src/commands.ts`) instead of taking its own, which
-would show the held task as an ordinary waiting row.
+Foreman keeps one thing in process, in a `Ref`: why a task's last landing attempt was held, which lasts
+until the next landing attempt or until the plan stops landing the task. A dispatch failure is observed by trying, and
+the trying is what must stop: the worktree that made `open` fail will still exist next tick, so a retry learns
+nothing. Each failure is a line in the task's own log (`FAILURE_LINE`), so the tally is in the world and every
+process derives it from the log (`failureInLog`, read for each queued, claimed and reviewing task per reading). Two
+identical failures at the log's end stop the task being offered and surface it as a decision with the error on the
+row. Any other line after them ends the tally, as does the `retry` the row offers, from the CLI or the dashboard,
+with no serve restart. A different error starts the count again. `nextFailure` in `src/dispatcher/fleet-state.ts` is
+the pure counting; `recordFailure` writes the log line and one warning per failure instead of one per tick. While
+serve runs, `foreman status` prints serve's published reading (`statusReading` in `src/commands.ts`) instead of
+taking its own.
 
 The wake queue holds no state: it only ends the poll wait early. Three
 things put a wake in it: `commanded` in the dispatcher's own process, a write to

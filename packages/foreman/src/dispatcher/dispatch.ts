@@ -49,7 +49,7 @@ export const makeDispatch = Effect.gen(function* () {
     drawingOf,
     trunkNameOf,
   } = yield* makeWorkspaces;
-  const { recordFailure, clearFailure } = yield* makeFailures;
+  const { recordFailure } = yield* makeFailures;
   const { record } = yield* makeRunActions;
 
   /**
@@ -89,10 +89,7 @@ export const makeDispatch = Effect.gen(function* () {
           (dispatch.role === "review"
             ? dispatchReview(dispatch.task, dispatch.block, seats, started)
             : dispatchAuthor(dispatch.task, dispatch.block, seats, drawn, started)
-          ).pipe(
-            Effect.tap(() => clearFailure(dispatch.task.id)),
-            Effect.catch((error) => recordFailure(dispatch.task.id, error)),
-          ),
+          ).pipe(Effect.catch((error) => recordFailure(dispatch.task.id, error))),
         { discard: true },
       );
     });

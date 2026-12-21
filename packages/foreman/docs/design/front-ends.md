@@ -81,7 +81,9 @@ contract when it takes more than the key.
 
 A one-shot command runs `Dispatcher.read` — a tick's observation, acting on
 nothing — then finds the row its id keys. It does not talk to the dispatcher:
-the world and the operator's two files are the only channels, so what it changes the dispatcher reads on its next tick. A task-store write
+the world and the operator's two files are the only channels, so what it changes the dispatcher reads on its next tick. `foreman status` is the exception while serve
+runs: it prints serve's published reading (`statusReading`), so it carries the
+dispatcher's state. A task-store write
 starts that tick within the debounce; a change to git alone waits for the safety
 poll. **Settle, land and tick have no command.**
 Landings and checks are serialised by the dispatcher's one fiber over one

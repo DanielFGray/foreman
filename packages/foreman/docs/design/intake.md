@@ -66,7 +66,7 @@ one word, then a fork that was asked for the word:
   Only a fork in the source's own folder was proved.
 - **opencode.** The command line has no fork verb. The server API has
   `session.fork`, and `opencode api --standalone session.fork --param
-  sessionID=<id> -d '{}'` calls it through a private server. The answer holds
+sessionID=<id> -d '{}'` calls it through a private server. The answer holds
   the new session's id, and `opencode session list` shows the new session as a
   fork. `opencode --session <new id>` opens it. That the fork replies from the
   source's conversation is not proved yet.

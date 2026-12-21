@@ -1659,7 +1659,7 @@ describe("Dispatcher tick", () => {
   );
 
   it.live(
-    "a twice-failed dispatch is a decision row with the error, in serve's reading and in `status` while serve runs",
+    "a twice-failed dispatch is a decision row with the error, for any process, and a retry from another process clears it",
     () =>
       Effect.gen(function* () {
         const task = item("ts-failed", "in_progress", [], "test", [authorDone("cheap")]);
@@ -1673,22 +1673,40 @@ describe("Dispatcher tick", () => {
           stale: undefined,
         });
         world.spawnFails.add(task.id);
-        // The same dispatcher holds the tally, so the retry that clears it and
-        // the tick that proves it must both run inside this one.
-        const { held, retried, after } = yield* Effect.gen(function* () {
+        // Serve's dispatcher fails the open twice. The tally is in the task's
+        // log, so a one-shot dispatcher (what `foreman retry` builds) sees the
+        // decision row, retries it, and a later dispatcher offers the task again.
+        const serve = Effect.gen(function* () {
           const dispatcher = yield* Dispatcher;
           yield* dispatcher.tick;
           yield* dispatcher.tick;
           yield* dispatcher.tick;
-          const held = yield* SubscriptionRef.get(dispatcher.state);
-          world.spawnFails.clear();
-          const row = rowFor(held, task.id, "retry");
-          if (row === undefined) return yield* Effect.die("the held row offers no retry");
-          yield* performRetry(dispatcher, row)!;
-          const retried = [...world.spawned];
-          yield* dispatcher.tick;
-          return { held, retried, after: yield* SubscriptionRef.get(dispatcher.state) };
+          return yield* SubscriptionRef.get(dispatcher.state);
         }).pipe(Effect.provide(layerFor(world)));
+        const held = yield* serve;
+        world.spawnFails.clear();
+        const oneShot = yield* Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.read;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }).pipe(Effect.provide(layerFor(world)));
+        const oneShotRow = rowFor(oneShot, task.id, "retry");
+        if (oneShotRow === undefined)
+          return yield* Effect.die("a one-shot reading offers no retry");
+        yield* Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.read;
+          yield* performRetry(dispatcher, oneShotRow)!;
+        }).pipe(Effect.provide(layerFor(world)));
+        const retried = [...world.spawned];
+        const after = yield* Effect.gen(function* () {
+          const dispatcher = yield* Dispatcher;
+          yield* dispatcher.tick;
+          return yield* SubscriptionRef.get(dispatcher.state);
+        }).pipe(Effect.provide(layerFor(world)));
+        expect(
+          rowsForView("attention", oneShot).find((row) => row.key === task.id)?.detail,
+        ).toContain("harness would not start");
         const decision = rowsForView("attention", held).find((row) => row.key === task.id);
         expect(decision?.detail).toContain("harness would not start");
         expect(decision?.detail).toContain("retry the task");
@@ -1722,8 +1740,8 @@ describe("Dispatcher tick", () => {
         expect(shown.dispatcher).toEqual({ state: "running" });
         expect(alone).toEqual(ownReading);
 
-        // Retry clears the tally: the review starts, and the next tick of the
-        // same dispatcher no longer holds the task as a decision.
+        // Retry clears the tally in the task's log: the review starts, and a
+        // later dispatcher no longer holds the task as a decision.
         expect(retried).toEqual([[task.id, "review"]]);
         expect(rowsForView("attention", after).find((row) => row.key === task.id)).toBeUndefined();
       }),
