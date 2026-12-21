@@ -233,6 +233,12 @@ export interface OpenOptions {
   readonly directory: string;
 
   /**
+   * Where an earlier foreman put this task's worktree, which stays there; a
+   * detached worktree at either path is the task's, to put back on its branch.
+   */
+  readonly earlier?: string | undefined;
+
+  /**
    * The branch the task's route lands on, which a new branch is cut from and
    * records as its upstream; absent when it lands on the branch the checkout has
    * out, which the new branch then records.

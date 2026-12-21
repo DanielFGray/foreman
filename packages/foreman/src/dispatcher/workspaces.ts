@@ -198,16 +198,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     Effect.gen(function* () {
       // The task's route chooses where a new workspace goes. One that
       // exists is adopted wherever git has the branch out.
-      const fresh = newWorkspace(paths.worktrees, yield* routeOf(task), project, task.id);
-      // A worktree already out for the task (at the earlier folder, say) is
-      // opened where it is: `Fleet.open` restores an off-branch one by path.
-      const directory =
-        fresh === undefined || fresh === project.directory
-          ? fresh
-          : ((yield* repository
-              .worktrees(project.directory)
-              .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Worktree>))
-              .pipe(Effect.map((all) => worktreeForTask(all, task, project)?.path))) ?? fresh);
+      const directory = newWorkspace(paths.worktrees, yield* routeOf(task), project, task.id);
       return directory === undefined
         ? yield* fleet.attach({ task: task.id, repository: project.directory })
         : yield* fleet.open({
@@ -215,6 +206,7 @@ export const makeWorkspaces = Effect.gen(function* () {
             repository: project.directory,
             branch: labelFor(task.id),
             directory,
+            earlier: `${legacyWorktreeFolder(paths.checkouts, project.name)}/${task.id}`,
             onto: yield* targetOfTask(task),
           });
     });

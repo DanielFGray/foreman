@@ -375,6 +375,8 @@ class World {
   readonly prompts: string[] = [];
   /** The directory of every workspace `open` was asked for, in order. */
   readonly opened: string[] = [];
+  /** The earlier worktree path every `Fleet.open` was told of. */
+  readonly earlier: Array<string | undefined> = [];
   /** The branch every `open` was told its task lands on, in order. */
   readonly ontos: Array<string | undefined> = [];
   /** What a landing answers: one verdict for every commit, or one per approved commit. */
@@ -449,10 +451,12 @@ class World {
       repository: string;
       branch: string;
       directory: string;
+      earlier?: string | undefined;
       onto: string | undefined;
     }) =>
       Effect.suspend(() => {
         this.openTries.push(options.task);
+        this.earlier.push(options.earlier);
         return this.openFails.has(options.task)
           ? Effect.fail(
               new FleetError({
@@ -8075,24 +8079,32 @@ describe("a route's workspace blocks", () => {
       }),
   );
 
-  for (const [where, branchOf] of [
-    ["on its branch", (task: string) => `foreman/${task}`],
-    ["left off its branch", () => undefined],
-  ] as const) {
-    it.live(`worktree: a worktree ${where} at the earlier folder is opened where it is`, () =>
-      Effect.gen(function* () {
-        draw(EXAMPLE_PIPELINES.worktree.nodes);
-        const task = item("ts-old-folder", "open", []);
-        const world = new World(task);
-        const old = `${legacyWorktreeFolder(resolve().checkouts, "test")}/${task.id}`;
-        world.linkedWorktrees.set(old, branchOf(task.id));
+  it.live("worktree: a new open tells the fleet where an earlier foreman's worktree would be", () =>
+    Effect.gen(function* () {
+      draw(EXAMPLE_PIPELINES.worktree.nodes);
+      const task = item("ts-old-folder", "open", []);
+      const world = new World(task);
 
-        yield* tick(world);
+      yield* tick(world);
 
-        expect(world.opened[0]).toBe(old);
-      }),
-    );
-  }
+      expect(world.earlier[0]).toBe(
+        `${legacyWorktreeFolder(resolve().checkouts, "test")}/${task.id}`,
+      );
+    }),
+  );
+
+  it.live("worktree: a worktree on its branch at any path still holds the task's edits", () =>
+    Effect.gen(function* () {
+      draw(EXAMPLE_PIPELINES.worktree.nodes);
+      const task = item("ts-anywhere", "in_progress", [], "test", [authorRun("cheap")]);
+      const world = new World(task);
+      world.linkedWorktrees.set("/somewhere/else", `foreman/${task.id}`);
+      world.dirty.add("/somewhere/else");
+
+      yield* diagnose(world, task.id);
+      expect(world.spawned).toEqual([[task.id, "author"]]);
+    }),
+  );
 
   it.live("direct: queued tasks whose author runs recorded no base hold nothing", () =>
     Effect.gen(function* () {
