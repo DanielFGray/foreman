@@ -127,13 +127,23 @@ The blocked endings are fixed in code, not drawn:
   because no model failed. The task keeps its branch, and the operator's
   column shows it while it waits.
 - **Foreman parks a waiting question.** An agent that waits on a question no
-  one answers cannot file its own blocker. After `questionWaitMinutes` (policy,
-  default 60) on the same question, or at once while the fleet is draining,
-  foreman does what the agent would: it files the question as a `question`
-  task that blocks the task, names the run `blocked-decision` with the question
-  as its notes, and ends the pane. The park follows at the next tick, as above.
-  A permission or auth block is never parked this way. A correction round is
-  not parked this way, because a round names no blocked ending.
+  one answers cannot file its own blocker. The wait is measured from the time
+  the agent became blocked (hc's `status_ms`). It is not restarted when the
+  question or its options change while the pane stays blocked. After
+  `questionWaitMinutes` (policy, default 60), or at once while the fleet is
+  draining, foreman does what the agent would: it files the question as a
+  `question` task that blocks the task, names the run `blocked-decision` with
+  the question as its notes, and ends the pane. The park follows at the next
+  tick, as above.
+  - A permission or auth block is never parked this way.
+  - A canceled task is never parked this way.
+  - A correction round is parked only when no reviewer's run is open. While a
+    reviewer's run is open, the reviewer decides, and `foreman wait` returns to
+    the reviewer, who files the question.
+  - An agent whose run already names `blocked-decision` only has its pane
+    ended. A run that names any other ending keeps that ending.
+  - The question task is found in the tracker by its marker line, so a step
+    that fails and runs again on a later tick does not file a second one.
 - **The park clears with its blocker.** Once the task store would list the task
   as ready, the tick clears a decision or prerequisite park that still reads as
   its run wrote it. The store owns that rule, so the dispatcher never judges a

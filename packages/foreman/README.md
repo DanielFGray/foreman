@@ -77,7 +77,8 @@ The policy's `mode` says whether a tick acts at all:
 - **running**: Each tick settles, tidies, reclaims, recovers and fills.
 - **draining**: As running, but fill starts no queued or fallback task. Work
   already under way (a review to land, a returned task) finishes, then the
-  fleet idles.
+  fleet idles. An agent waiting on a question is parked at once, so the fleet
+  does not wait on a question nobody will answer.
 - **paused**: The tick reads the world and publishes the reading, and writes
   nothing: no task-store change, no git change, no workspace opened, stopped
   or closed, no policy change.
