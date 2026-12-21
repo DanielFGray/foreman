@@ -109,10 +109,11 @@ An agent whose pane is idle without an exit is not stopped until it has sat
 idle for `stallGraceMinutes` (default 5). For a harness that reports its own
 turn hooks (Claude Code's `Stop`, `StopFailure` and
 `UserPromptSubmit` hooks via `src/claude-turn-hook.ts` and `foreman turn`),
-the clock starts at the run's recorded `turn_ended_at` and clears when the next
+the run's recorded `turn_ended_at` is a second clock, cleared when the next
 turn starts. A turn-end report alone is not idleness: Claude Code's `Stop`
-fires while a background job still runs. So the agent is stalled only when its
-report is older than the grace and hc reads its pane as not working. hc takes
+fires while a background job still runs. So the agent is stalled only when hc
+reads its pane as idle for the grace and its report, when it has one, is older
+than the grace too. hc takes
 working and idle from the terminal codes the agent itself emits, so that status
 is an agent report, not a read of the screen. A turn that ends on an API error
 fires `StopFailure`, not `Stop`; the hook records it as an ended turn and logs
@@ -121,9 +122,9 @@ the error on the task. A user interrupt (Esc) fires no `Stop` and no
 the run then has no report, and the pane's idle time (`status_ms`) stands in
 for it, so an interrupted run stalls after the grace like any idle pane. A `Stop` hook that
 blocks continues the turn without `UserPromptSubmit`, so the first report
-stands through the continuation. Claude panes launched before the hooks
-existed carry none and are never stalled. Harnesses without verified turn-start
-events still count from the time hc reports for the last turn (`status_ms`). An
+stands through the continuation. A run with no report, such as a harness
+without verified turn-start events, counts only from the time hc reports for
+the last turn (`status_ms`). An
 agent whose directory holds a heavy command, running, waiting for a slot, or
 ended inside the window, is not stalled: it is waiting on that command
 (`docs/heavy.md`). A harness that stopped mid-task and an
