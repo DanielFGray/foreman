@@ -211,8 +211,38 @@ export const breakOf = (usage: Usage, now: Date, pace: Pace): Break | undefined 
  * true; queued work still passes its own seat's gate.
  */
 export const quotaSpare = (
-  providers: ReadonlyArray<Pick<Usage, "allowances"> & { readonly onBreak: Break | undefined }>,
-): boolean => providers.some((provider) => !exhausted(provider) && provider.onBreak === undefined);
+  providers: ReadonlyArray<
+    Pick<Usage, "allowances"> & {
+      readonly onBreak: Break | undefined;
+      readonly rungs?: ReadonlyArray<string>;
+      readonly reviewers?: ReadonlyArray<string>;
+      readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
+    }
+  >,
+): boolean =>
+  providers.some(
+    (provider) => !exhausted(provider) && provider.onBreak === undefined && !fullyHeld(provider),
+  );
+
+/**
+ * Whether wall holds stop every seat the account supplies. An account whose
+ * seats are all unmetered has no rungs of its own, so its seats are the ones
+ * its holds name. A hold on part of the seats leaves the rest available.
+ */
+const fullyHeld = (provider: {
+  readonly rungs?: ReadonlyArray<string>;
+  readonly reviewers?: ReadonlyArray<string>;
+  readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
+}): boolean => {
+  const holds = provider.holds ?? [];
+  if (holds.length === 0) return false;
+  const heldRungs = new Set(holds.flatMap((hold) => hold.rungs));
+  const heldReviewers = new Set(holds.flatMap((hold) => hold.reviewers));
+  return (
+    (provider.rungs ?? []).every((rung) => heldRungs.has(rung)) &&
+    (provider.reviewers ?? []).every((reviewer) => heldReviewers.has(reviewer))
+  );
+};
 
 /**
  * Every rung and every reviewer an account on break supplies, per role. An

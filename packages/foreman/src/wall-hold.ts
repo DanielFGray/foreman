@@ -3,6 +3,7 @@ import { roleOf, type RunRecord } from "tasks";
 import { spendsName, type Spends } from "./account.ts";
 import { accountOf, seatsOnWall, usageWallScopeOf, type UsageWallScope } from "./ladder.ts";
 import type { Seats } from "./reviewers.ts";
+import type { Provider } from "./dispatcher/model.ts";
 import { usageSourceOf } from "./quota.ts";
 
 /**
@@ -106,3 +107,35 @@ export const accountsWithHolds = (
 /** The holds that sit on `account`'s row. */
 export const holdsOn = (holds: ReadonlyArray<WallHold>, account: string): ReadonlyArray<WallHold> =>
   holds.filter((hold) => hold.account === account);
+
+/**
+ * The readings with their holds replaced by `holds`, read later than the
+ * readings. A wall settled after the tick took its readings changes the holds
+ * but not the network allowances, so fill takes the holds anew and keeps the
+ * readings. A hold whose account had no row gets an unreadable one.
+ */
+export const withFreshHolds = (
+  providers: ReadonlyArray<Provider>,
+  holds: ReadonlyArray<WallHold>,
+): ReadonlyArray<Provider> => [
+  ...providers.map((provider) => ({ ...provider, holds: holdsOn(holds, provider.account) })),
+  ...accountsWithHolds(
+    providers.map((provider) => provider.spends),
+    holds,
+  )
+    .slice(providers.length)
+    .map((spends): Provider => {
+      const source = usageSourceOf(spends);
+      return {
+        account: spendsName(spends),
+        spends,
+        plan: undefined,
+        allowances: [],
+        rungs: [],
+        reviewers: [],
+        unreadable: source._tag === "None" ? source.detail : undefined,
+        onBreak: undefined,
+        holds: holdsOn(holds, spendsName(spends)),
+      };
+    }),
+];

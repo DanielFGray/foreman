@@ -1,7 +1,7 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
 import { activeBreak, breakOf, Quota } from "../quota.ts";
-import { accountsWithHolds, holdsOn, readWallHolds } from "../wall-hold.ts";
+import { accountsWithHolds, holdsOn, readWallHolds, withFreshHolds } from "../wall-hold.ts";
 import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
 import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
@@ -290,11 +290,25 @@ export const makeReading = Effect.gen(function* () {
     Effect.gen(function* () {
       const observation = yield* observe(seats);
       const failed = failedTasks(failures);
+      // Settle may have ended a run on a usage wall since the readings were
+      // taken, which holds its account for the tasks fill is about to start.
+      const held = withFreshHolds(
+        providers,
+        yield* readWallHolds(
+          records.closedSince,
+          settings.wallHold,
+          seats,
+          DateTime.toDate(yield* DateTime.now),
+        ),
+      );
+      // The dispatch steps pick a seat from the published state, so the fresh
+      // holds are published too.
+      yield* SubscriptionRef.update(state, (current) => ({ ...current, providers: held }));
       // Read once per tick, for fill alone: which rung of a level is next
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
       return {
-        ...dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds)),
+        ...dispatchFrom(observation, held, failed, yield* Ref.get(landingHolds)),
         lastStarts,
       };
     });

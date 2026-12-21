@@ -30,7 +30,7 @@ import { accountsWithHolds, holdsOn, readWallHolds } from "./wall-hold.ts";
 import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
 import { authorFor, accountsOf, rungsOn } from "./ladder.ts";
 import { epicChainsOf, queueEntriesOf, queueFrom } from "./queue.ts";
-import { Registry, readLadder } from "./registry.ts";
+import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { Logins } from "./logins.ts";
 import { Repository } from "./repository.ts";
 import { RepositoryError } from "./errors.ts";
@@ -185,6 +185,9 @@ export const queueOf = (project: Option.Option<string>) =>
  */
 export const breakNotes = Effect.gen(function* () {
   const ladder = yield* readLadder;
+  // A wall a reviewer hit holds the account's author seats too, and only the
+  // reviewers resolve a review run to its account.
+  const reviewers = yield* readReviewers;
   const quota = yield* Quota;
   const settings = yield* Settings;
   const records = yield* Records;
@@ -192,7 +195,7 @@ export const breakNotes = Effect.gen(function* () {
   const holds = yield* readWallHolds(
     records.closedSince,
     settings.wallHold,
-    { ladder, reviewers: [] },
+    { ladder, reviewers },
     now,
   );
   const accounts = yield* Effect.forEach(

@@ -797,9 +797,27 @@ class World {
         const refusal = refusalOf(this.tasks.get(id)?.runs ?? [], run, "log");
         return this.tracker.log(id, refusal ?? note).pipe(Effect.as(refusal));
       }),
-    // Settle stores the wall's text on the run it ends. The fake keeps no run
-    // text, so a test that needs a walled run seeds it in `closedRuns`.
-    recordWall: () => Effect.succeed("written" as const),
+    // Settle stores the wall's text on the run it ends, and that run then reads
+    // back from `closedSince` as a walled run with the text, as in the store.
+    recordWall: (task: string, role: AgentRole, reason: string, runId?: number) =>
+      Effect.sync(() => {
+        const run = this.tasks
+          .get(task)
+          ?.runs.filter((one) => one.open && one.role === role && (runId ?? one.id) === one.id)
+          .at(-1);
+        if (run !== undefined) {
+          this.closedRuns.push({
+            ...landedRun(run.id, task, new Date()),
+            work: run.work,
+            rung: run.rung,
+            node: run.node,
+            ending: Option.some("walled"),
+            outcome: Option.none(),
+            wall: Option.some(reason),
+          });
+        }
+        return "written" as const;
+      }),
     recordUsage: () => Effect.die("the dispatcher does not record usage"),
     // The fake keeps no run times, so it has no history to read.
     history: () => Effect.succeed([]),
@@ -5594,6 +5612,51 @@ describe("a spent account and the reviewers", () => {
         }),
       );
 
+      it.live("names a hold a reviewer's wall started", () =>
+        Effect.gen(function* () {
+          const world = new World();
+          for (const [id, rung] of [
+            [1, "cheap"],
+            [2, "dear"],
+          ] as const) {
+            world.closedRuns.push({
+              ...landedRun(id, "ts-walled", new Date(Date.now() - 60 * 60_000)),
+              work: "review",
+              rung: Option.some(rung),
+              ending: Option.some("walled"),
+              outcome: Option.none(),
+              wall: Option.some("Free usage limit reached."),
+            });
+          }
+          const unreadable = Layer.succeed(Quota, {
+            usage: (spends: Spends) =>
+              Effect.fail(
+                new QuotaError({
+                  account: spendsName(spends),
+                  detail: "no usage source",
+                  permanent: true,
+                }),
+              ),
+          });
+          const lines = yield* notes(
+            unreadable,
+            world,
+            registryOf(
+              [
+                testRung("cheap", { harness: "opencode", model: "opencode/free-a" }),
+                testRung("dear", { level: 1, harness: "opencode", model: "opencode/free-b" }),
+              ],
+              [
+                testReviewer("cheap", { harness: "opencode", model: "opencode/free-a" }),
+                testReviewer("dear", { harness: "opencode", model: "opencode/free-b" }),
+              ],
+            ),
+          );
+
+          expect(lines.join("\n")).toContain("Free usage limit reached.");
+        }),
+      );
+
       it.live("prints nothing when the accounts are on pace", () =>
         Effect.gen(function* () {
           expect(yield* notes(weekAt(Date.now, sinceStart(12, 0.5)))).toEqual([]);
@@ -6129,6 +6192,59 @@ describe("a usage wall", () => {
       expect(walledBy(found!, seats)).toEqual([{ _tag: "Account", account: "opencode zen" }]);
       expect(found?.runs.some((run) => Option.contains(run.ending, "stopped"))).toBe(false);
       expect(reviewerOf(world, task.id)).toBe("dear");
+    }),
+  );
+
+  it.live(
+    "a wall settled in a tick holds its account for the task fill starts in the same tick",
+    () =>
+      Effect.gen(function* () {
+        usePolicy({ ...ALLOWED, slots: 2 });
+        const world = stoppedOn(
+          "ts-walled-now",
+          "Free usage limit reached. Connect a provider",
+          false,
+        );
+        world.tasks.set("ts-next-now", item("ts-next-now", "open", ["size:1"]));
+
+        yield* tick(world);
+
+        // The run's text is on the closed run the hold reads.
+        expect(world.closedRuns.map((run) => [run.work, run.wall])).toEqual([
+          ["build", Option.some("Free usage limit reached")],
+        ]);
+        expect(authoredBy(world.tasks.get("ts-next-now")!)).toBe("dear");
+      }),
+  );
+
+  it.live("a review wall settled in a tick holds the account for fill, with its text", () =>
+    Effect.gen(function* () {
+      usePolicy({ ...ALLOWED, slots: 2 });
+      const task = item("ts-review-now", "in_progress", [], "test", [
+        authorDone("free"),
+        reviewRun("free"),
+      ]);
+      const world = new World(task);
+      world.workers.set(task.id, {
+        ...worker(task.id, "review", "settled"),
+        repository: "/build/test",
+      });
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      world.screens.set(task.id, "Free usage limit reached. Connect a provider");
+      world.tasks.set("ts-next-now", item("ts-next-now", "open", ["size:1"]));
+
+      yield* tick(world);
+
+      expect(world.closedRuns.map((run) => [run.work, run.wall])).toEqual([
+        ["review", Option.some("Free usage limit reached")],
+      ]);
+      expect(authoredBy(world.tasks.get("ts-next-now")!)).toBe("dear");
     }),
   );
 
