@@ -302,7 +302,7 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
         const board = yield* TaskBoard;
         const id = yield* createTask(board, "watched");
         // The tracker's log, which the test appends to as an agent would.
-        const log: Array<{ message: string; createdAt: Date }> = [];
+        const log: Array<{ message: string; createdAt: Date; author?: string }> = [];
         const panel = yield* mounted({
           board: { ...board, logs: () => Effect.sync(() => [...log]) },
         });
@@ -310,9 +310,10 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
         yield* until(() => panel.texts().includes("no log"));
         log.push({ message: "picked up", createdAt: new Date(0) });
         yield* until(() => panel.texts().includes("picked up"));
-        log.push({ message: "tests green", createdAt: new Date(1) });
+        // A GitHub or Linear comment keeps its author, shown as the show command does.
+        log.push({ message: "tests green", createdAt: new Date(1), author: "ann" });
         yield* until(() =>
-          panel.texts().some((line) => line === "picked up\ntests green" || line === "tests green"),
+          panel.texts().some((line) => line === "picked up\nann: tests green" || line === "ann: tests green"),
         );
 
         // A change the fleet's graph reports is read again; the first sighting reads nothing.

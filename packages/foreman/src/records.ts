@@ -595,7 +595,13 @@ export interface TaskDetail extends Item {
  * hidden behind foreman's intention.
  */
 export const agentLog = (role: AgentRole, rung: Seat, agent: AgentIdentity): string =>
-  `foreman: ${role} assigned to ${rung.name} (${agent.model ?? rung.model ?? rung.harness})`;
+  `${agentLogHead(role)}${rung.name} (${agent.model ?? rung.model ?? rung.harness})`;
+
+const agentLogHead = (role: AgentRole): string => `foreman: ${role} assigned to `;
+
+/** Whether a log line is one `agentLog` wrote: a dispatch that started. */
+export const isAgentLog = (message: string): boolean =>
+  (["author", "review"] as const).some((role) => message.startsWith(agentLogHead(role)));
 
 /**
  * Whether a task's deliverable is a report rather than code.

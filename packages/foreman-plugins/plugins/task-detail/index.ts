@@ -23,7 +23,7 @@ import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { FactoryToken } from "foreman/factory-view";
 import { BoardTask, type TaskBoard } from "foreman/task-board";
-import { Support } from "foreman/tracker";
+import { logText, Support } from "foreman/tracker";
 import { elapsedText } from "../../src/duration.ts";
 import { Factory, Graph, TaskActions, TaskGraphs } from "../../src/foreman-client.ts";
 import { Tracker } from "../../src/foreman-tracker.ts";
@@ -332,7 +332,7 @@ export function TaskDetail(
                 Effect.map((entries) =>
                   Message.Logged({
                     id,
-                    lines: entries.slice(-LOG_LINES).map((entry) => entry.message),
+                    lines: entries.slice(-LOG_LINES).map(logText),
                   }),
                 ),
                 Effect.catch((error: { readonly message: string }) =>

@@ -82,6 +82,7 @@ GraphQL query for that one issue.
 | `add(task)`             | `gh issue create -R <repo> --title … --body-file - --label …`; answers `<project>#<number>` from the URL it prints. Each label the repo lacks is made first.                                                                                                        |
 | `claim(id)`             | `gh issue edit <n> --add-label` for the `status` label `in_progress` and `--add-assignee @me`. On a closed issue, `gh issue reopen <n>` first.                                                                                                                      |
 | `label`, `unlabel`      | `gh issue edit <n> --add-label` / `--remove-label`. A label the repo lacks is made first with `gh label create <name> --force`.                                                                                                                                     |
+| `logs(id)`              | the latest comments in the snapshot; an issue outside it (a closed one) costs one `gh issue view <n> --json comments`. Each entry keeps the comment text as written and the author's login apart.                                                                   |
 | `refresh(project)`      | the project's GraphQL read (section 5). The dispatcher calls it for each project at the start of a reading. The snapshot holds until the next refresh or a write in that project. A failed read holds the project as `unreachable`. The tasks adapter does nothing. |
 
 Each move skips an issue that already has the status it leads to, as
@@ -269,12 +270,14 @@ The tick reads each GitHub project once, with one `gh api graphql` query:
 
 - open issues (first 100, by `updatedAt`, with `after:` cursors past 100), each
   with labels, assignees, `parent`, `subIssuesSummary`, `issueType`, `blockedBy`
-  (first 20, with state), and the newest comment time;
+  (first 20, with state), and the latest 10 comments;
 - the issues foreman holds runs on that are closed (by number, `issue(number:)`
   aliases), so a task closed on GitHub reads as closed;
 - `rateLimit { remaining limit resetAt }`, for the budget check below.
 
-Comments (`logs`) are read only when a caller asks for one task's log.
+The snapshot also holds each issue's latest 10 comments, so `logs` of an issue
+it holds costs no call. Only a closed issue outside the snapshot costs a
+`gh issue view` of its own.
 
 PRs are not in that query. A PR is read by its head branch with
 `gh pr list --head foreman/<id>`, which reports `number`, `url`, `state`,
@@ -472,12 +475,13 @@ blocker in another project is kept as an outside edge, with its state and team k
 
 ### Method by method
 
-| Method                          | Linear                                                                                                      |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `lookup(id)`                    | `issue(id: "<identifier>")`; `null` answers `None`.                                                         |
-| `list`, `dependencies`, `ready` | the tick's read, as for GitHub. `ready` takes `unstarted` tasks with no assignee and no incomplete blocker. |
-| `claim(id)`                     | `issueUpdate` with the `started` state and the viewer as assignee, then the confirming read of section 1.   |
-| `label`, `unlabel`, `relabel`   | `issueUpdate` with `labelIds`; a label the team lacks is made with `issueLabelCreate`.                      |
+| Method                          | Linear                                                                                                                                                            |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookup(id)`                    | `issue(id: "<identifier>")`; `null` answers `None`.                                                                                                               |
+| `logs(id)`                      | the latest comments in the snapshot; an issue outside it costs one `comments(last: 250)` query. Each entry keeps the text as written and the author's name apart. |
+| `list`, `dependencies`, `ready` | the tick's read, as for GitHub. `ready` takes `unstarted` tasks with no assignee and no incomplete blocker.                                                       |
+| `claim(id)`                     | `issueUpdate` with the `started` state and the viewer as assignee, then the confirming read of section 1.                                                         |
+| `label`, `unlabel`, `relabel`   | `issueUpdate` with `labelIds`; a label the team lacks is made with `issueLabelCreate`.                                                                            |
 
 Each move skips an issue already in its target state, so a retry is safe. The
 records-first order of section 1 applies to Linear too.

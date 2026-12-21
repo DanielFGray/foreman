@@ -120,36 +120,52 @@ const graphqlCalls = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((args) => args[1] === "graphql").length;
 
 describe("githubTracker logs", () => {
-  it.live(
-    "returns each comment as written, with its author apart, so the failure tally reads it",
-    () =>
-      Effect.gen(function* () {
-        const comment = (login: string | null, body: string) => ({
-          author: login === null ? null : { login },
-          body,
-          createdAt: "2026-11-01T00:00:00Z",
-        });
-        const gh = fakeGh((args) =>
-          args[0] === "issue" && args[1] === "view"
-            ? ok(
-                JSON.stringify({
-                  comments: [
-                    comment("bot", `${FAILURE_LINE}open failed`),
-                    comment("bot", `${FAILURE_LINE}open failed`),
-                    comment("ann", "the cause is still there"),
-                  ],
-                }),
-              )
+  const comment = (login: string | null, body: string) => ({
+    author: login === null ? null : { login },
+    body,
+    createdAt: "2026-11-01T00:00:00Z",
+  });
+  const comments = [
+    comment("bot", `${FAILURE_LINE}open failed`),
+    comment("bot", `${FAILURE_LINE}open failed`),
+    comment("ann", "the cause is still there"),
+  ];
+
+  it.live("a reading reads an issue's log from the snapshot, with no call of its own", () =>
+    Effect.gen(function* () {
+      const gh = fakeGh((args) =>
+        args[1] === "graphql" ? snapshot([node(1, { comments: { nodes: comments } })]) : ok(""),
+      );
+      const logs = yield* Effect.gen(function* () {
+        const t = yield* githubTracker(() => Effect.succeed("o/r"));
+        yield* t.refresh("beta");
+        const before = gh.calls.length;
+        const logs = yield* t.logs("beta#1");
+        expect(gh.calls.length).toBe(before);
+        return logs;
+      }).pipe(Effect.provide(gh.layer));
+      expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2 });
+      expect(logText(logs[2]!)).toBe("ann: the cause is still there");
+      expect(failureInLog([...logs, { message: FAILURE_CLEARED_LINE }])).toBeUndefined();
+    }),
+  );
+
+  it.live("an issue outside the snapshot costs one call, and reads the same", () =>
+    Effect.gen(function* () {
+      const gh = fakeGh((args) =>
+        args[0] === "issue" && args[1] === "view"
+          ? ok(JSON.stringify({ comments }))
+          : args[1] === "graphql"
+            ? snapshot([])
             : ok(""),
-        );
-        const logs = yield* Effect.gen(function* () {
-          const t = yield* githubTracker(() => Effect.succeed("o/r"));
-          return yield* t.logs("beta#1");
-        }).pipe(Effect.provide(gh.layer));
-        expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2 });
-        expect(logText(logs[2]!)).toBe("ann: the cause is still there");
-        expect(failureInLog([...logs, { message: FAILURE_CLEARED_LINE }])).toBeUndefined();
-      }),
+      );
+      const logs = yield* Effect.gen(function* () {
+        const t = yield* githubTracker(() => Effect.succeed("o/r"));
+        return yield* t.logs("beta#7");
+      }).pipe(Effect.provide(gh.layer));
+      expect(gh.calls.filter((args) => args[1] === "view")).toHaveLength(1);
+      expect(failureInLog(logs)).toEqual({ detail: "open failed", count: 2 });
+    }),
   );
 });
 

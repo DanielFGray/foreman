@@ -81,13 +81,14 @@ contract when it takes more than the key.
 
 A one-shot command runs `Dispatcher.read` — a tick's observation, acting on
 nothing — then finds the row its id keys. It does not talk to the dispatcher:
-the world and the operator's two files are the only channels, so what it changes the dispatcher reads on its next tick. `foreman status` is the exception while serve
-runs: it prints serve's published reading (`statusReading`), so it carries the
-dispatcher's state. A task-store write
-starts that tick within the debounce; a change to git alone waits for the safety
-poll. **Settle, land and tick have no command.**
+the world and the operator's two files are the only channels, so what it changes
+the dispatcher reads on its next tick. `foreman status` is the exception while
+serve runs: it prints serve's published reading, so it carries the dispatcher's
+state. A task-store write starts that tick within the debounce; a change to git
+alone waits for the safety poll. **Settle, land and tick have no command.**
 Landings and checks are serialised by the dispatcher's one fiber over one
-proving ground per project, checks after the landings; a second process landing races it.
+proving ground per project, checks after the landings; a second process landing
+races it.
 
 Agents read, log and file tasks with `foreman show <id>`, `foreman log <id> -`,
 `foreman list -p <project>` and `foreman add`, which route through

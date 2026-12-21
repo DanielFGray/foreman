@@ -537,18 +537,52 @@ describe("linearTracker", () => {
     }),
   );
 
-  it.live("log requests the latest comments, oldest first", () =>
+  it.live("a reading reads an issue's log from the snapshot, with no call of its own", () =>
+    Effect.gen(function* () {
+      const comment = (body: string, day: number, user: string | null) => ({
+        body,
+        createdAt: `2026-11-0${day}T00:00:00Z`,
+        user: user === null ? null : { name: user },
+      });
+      const linear = fakeLinear({
+        issues: [
+          node(1, {
+            comments: {
+              nodes: [
+                comment(`${FAILURE_LINE}x`, 4, "Bot"),
+                comment("first", 1, null),
+                comment(`${FAILURE_LINE}x`, 3, "Bot"),
+              ],
+            },
+          }),
+        ],
+      });
+      const logs = yield* Effect.gen(function* () {
+        const tracker = yield* linear.tracker;
+        yield* tracker.refresh("foreman");
+        const before = linear.calls.length;
+        const logs = yield* tracker.logs("foreman#ENG-1");
+        expect(linear.calls.length).toBe(before);
+        return logs;
+      });
+      expect(logs.map((entry) => [entry.author, entry.message])[0]).toEqual(["ghost", "first"]);
+      expect(logText(logs[0]!)).toBe("ghost: first");
+      // The author never hides a failure record from the tally.
+      expect(failureInLog(logs)).toEqual({ detail: "x", count: 2 });
+    }),
+  );
+
+  it.live("an issue outside the snapshot reads its latest comments, oldest first", () =>
     Effect.gen(function* () {
       const linear = fakeLinear({ issues: [node(1)] });
       const logs = yield* Effect.flatMap(linear.tracker, (tracker) =>
-        tracker.logs("foreman#ENG-1"),
+        tracker.logs("foreman#ENG-9"),
       );
       expect(logs.map((entry) => [entry.author, entry.message]).slice(0, 2)).toEqual([
         ["ghost", "first"],
         ["Ann", "second"],
       ]);
       expect(logText(logs[1]!)).toBe("Ann: second");
-      // The author never hides a failure record from the tally.
       expect(failureInLog(logs)).toEqual({ detail: "x", count: 2 });
     }),
   );

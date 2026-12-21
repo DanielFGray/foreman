@@ -26,6 +26,9 @@ import type { LinearPlace } from "./policy.ts";
  * `started`, `completed`, `canceled`) fails the read, because foreman cannot make that
  * move, and a state of another type is a status the operator did not mean.
  *
+ * The snapshot carries each issue's latest comments, so `logs` of an issue it
+ * holds costs no query.
+ *
  * Below a tenth of either hourly budget left, `refresh` reads only on every
  * fifth call until the budget resets, and keeps the last snapshot between.
  */
@@ -373,17 +376,15 @@ export const linearTracker = (
             ),
       logs: (task) =>
         Effect.gen(function* () {
-          const { identifier } = yield* issueOf(task);
+          const { project, identifier } = yield* issueOf(task);
+          // An issue the snapshot holds answers from the comments it read;
+          // only one outside it costs a query of its own.
+          const known = (yield* snapshot(project)).issues.get(identifier);
+          if (known !== undefined) return sortedLogs(known.comments.nodes);
           const { value } = yield* query(CommentsData, `log of ${task}`, commentsQuery, {
             id: identifier,
           });
-          return value.issue.comments.nodes
-            .map((comment) => ({
-              message: comment.body,
-              author: comment.user?.name ?? "ghost",
-              createdAt: new Date(comment.createdAt),
-            }))
-            .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+          return sortedLogs(value.issue.comments.nodes);
         }).pipe(Effect.mapError(fail(`log of ${task}`))),
       add: (task) =>
         Effect.gen(function* () {
@@ -534,7 +535,7 @@ export const itemOf = (
 ): Item => {
   const { description, definitionOfDone } = splitBody(issue.description ?? "");
   const updatedAt = new Date(issue.updatedAt);
-  const lastComment = issue.comments.nodes[0]?.createdAt;
+  const lastComment = issue.comments.nodes.at(-1)?.createdAt;
   return Item.make({
     id: `${project}#${issue.identifier}`,
     project,
@@ -594,6 +595,9 @@ const decode =
       Effect.mapError((error) => new TrackerError({ command, detail: String(error) })),
     );
 
+/** How many of an issue's latest comments a snapshot holds: what `logs` reads without a call of its own. */
+const SNAPSHOT_COMMENTS = 10;
+
 const ISSUE_FIELDS = `
   id identifier url title description priority createdAt updatedAt
   state { type }
@@ -603,7 +607,7 @@ const ISSUE_FIELDS = `
   children(first: 1) { nodes { id } }
   labels(first: 50) { nodes { name } }
   inverseRelations(first: 50) { nodes { type issue { identifier state { type } project { id } } } }
-  comments(last: 1) { nodes { createdAt } }`;
+  comments(last: ${SNAPSHOT_COMMENTS}) { nodes { body createdAt user { name } } }`;
 
 const PAGE_FILTER = `filter: {
       team: { key: { eq: $team } }
@@ -722,6 +726,12 @@ const StateType = S.Struct({ type: S.String });
 const WorkflowState = S.Struct({ id: S.String, name: S.String, type: S.String });
 export type WorkflowState = typeof WorkflowState.Type;
 
+const CommentNode = S.Struct({
+  body: S.String,
+  createdAt: S.String,
+  user: S.NullOr(S.Struct({ name: S.String })),
+});
+
 const IssueNode = S.Struct({
   id: S.String,
   identifier: S.String,
@@ -745,7 +755,7 @@ const IssueNode = S.Struct({
       }),
     ),
   }),
-  comments: S.Struct({ nodes: S.Array(S.Struct({ createdAt: S.String })) }),
+  comments: S.Struct({ nodes: S.Array(CommentNode) }),
 });
 export type IssueNode = typeof IssueNode.Type;
 
@@ -785,6 +795,16 @@ const CurrentIssue = S.Struct({
 type CurrentIssue = typeof CurrentIssue.Type;
 
 const CurrentData = S.Struct({ issue: CurrentIssue });
+
+/** Comments as log entries, oldest first. */
+const sortedLogs = (nodes: ReadonlyArray<typeof CommentNode.Type>) =>
+  nodes
+    .map((comment) => ({
+      message: comment.body,
+      author: comment.user?.name ?? "ghost",
+      createdAt: new Date(comment.createdAt),
+    }))
+    .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
 const CommentsData = S.Struct({
   issue: S.Struct({

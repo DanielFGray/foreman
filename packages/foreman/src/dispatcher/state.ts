@@ -174,16 +174,12 @@ export const makeFailures = Effect.gen(function* () {
     Effect.gen(function* () {
       const detail = String(error);
       const prior = yield* tallyOf(task);
-      const { count, report } = nextFailure(
-        prior === undefined ? new Map() : new Map([[task, prior]]),
-        task,
-        detail,
-      );
+      const { failure, report } = nextFailure(prior, detail);
       yield* tracker.log(task, `${FAILURE_LINE}${detail}`);
       if (report === "first") yield* Effect.logWarning(`dispatching ${task} failed: ${detail}`);
       else if (report === "repeat")
         yield* Effect.logWarning(
-          `dispatching ${task} failed ${count} times: ${dispatchFailureDetail(detail)}`,
+          `dispatching ${task} failed ${failure.count} times: ${dispatchFailureDetail(detail)}`,
         );
     }).pipe(
       Effect.catch((error) => Effect.logWarning(`recording ${task}'s failure failed: ${error}`)),

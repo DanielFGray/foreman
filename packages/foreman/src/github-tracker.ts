@@ -22,6 +22,9 @@ import { allTrackerPages } from "./tracker-pages.ts";
  * the next refresh too, so two reads in one reading cannot disagree about
  * whether the project answered.
  *
+ * The snapshot carries each issue's latest comments, so `logs` of an issue it
+ * holds costs no call.
+ *
  * Below a tenth of the GraphQL allowance left, `refresh` reads only on every
  * fifth call until the allowance resets, and keeps the last snapshot between.
  */
@@ -517,6 +520,11 @@ export const githubTracker = (
       logs: (task) =>
         Effect.gen(function* () {
           const { project, number } = yield* issueOf(task);
+          // An issue the snapshot holds answers from the comments it read;
+          // only one outside it (a closed issue) costs a call of its own.
+          const read = yield* snapshot(project);
+          const held = read.issues.get(number);
+          if (held !== undefined) return held.comments.nodes.map(logOf);
           const repo = yield* repoOf(project);
           const out = yield* github.run([
             "issue",
@@ -528,11 +536,7 @@ export const githubTracker = (
             "comments",
           ]);
           const { comments } = yield* decode(S.fromJsonString(Comments), `log of ${task}`)(out);
-          return comments.map((comment) => ({
-            message: comment.body,
-            author: comment.author?.login ?? "ghost",
-            createdAt: new Date(comment.createdAt),
-          }));
+          return comments.map(logOf);
         }).pipe(Effect.mapError(fail(`log of ${task}`))),
       add: (task) =>
         Effect.gen(function* () {
@@ -681,7 +685,7 @@ export const itemOf = (project: string, repo: string, issue: IssueNode): Item =>
     return value === undefined ? [] : [Number(value)];
   })[0];
   const updatedAt = new Date(issue.updatedAt);
-  const lastComment = issue.comments.nodes[0]?.createdAt;
+  const lastComment = issue.comments.nodes.at(-1)?.createdAt;
   return Item.make({
     id: `${project}#${issue.number}`,
     project,
@@ -742,6 +746,9 @@ export const splitBody = (
   };
 };
 
+/** How many of an issue's latest comments a snapshot holds: what `logs` reads without a call of its own. */
+const SNAPSHOT_COMMENTS = 10;
+
 const ISSUE_FIELDS = `
   number title body state stateReason createdAt updatedAt
   labels(first: 50) { nodes { name } }
@@ -750,7 +757,7 @@ const ISSUE_FIELDS = `
   subIssuesSummary { total }
   issueType { name }
   blockedBy(first: 20) { nodes { number state repository { nameWithOwner } } }
-  comments(last: 1) { nodes { createdAt } }`;
+  comments(last: ${SNAPSHOT_COMMENTS}) { nodes { author { login } body createdAt } }`;
 
 /** The project's read: open issues by page, and on the first page the closed issues asked for by number. */
 const snapshotQuery = (numbers: ReadonlyArray<number>) => `
@@ -800,6 +807,12 @@ const NodeIdData = S.Struct({
 
 const Repo = S.Struct({ nameWithOwner: S.String });
 
+const CommentNode = S.Struct({
+  author: S.NullOr(S.Struct({ login: S.String })),
+  body: S.String,
+  createdAt: S.String,
+});
+
 const IssueNode = S.Struct({
   number: S.Finite,
   title: S.String,
@@ -816,7 +829,7 @@ const IssueNode = S.Struct({
   blockedBy: S.Struct({
     nodes: S.Array(S.Struct({ number: S.Finite, state: S.String, repository: Repo })),
   }),
-  comments: S.Struct({ nodes: S.Array(S.Struct({ createdAt: S.String })) }),
+  comments: S.Struct({ nodes: S.Array(CommentNode) }),
 });
 export type IssueNode = typeof IssueNode.Type;
 
@@ -843,6 +856,12 @@ const RestIssue = S.Struct({
   assignees: S.Array(S.Struct({ login: S.String })),
 });
 type RestIssue = typeof RestIssue.Type;
+
+const logOf = (comment: typeof CommentNode.Type) => ({
+  message: comment.body,
+  author: comment.author?.login ?? "ghost",
+  createdAt: new Date(comment.createdAt),
+});
 
 const Comments = S.Struct({
   comments: S.Array(

@@ -10,7 +10,14 @@ import { Records, type Item } from "../records.ts";
 import { authoredBy } from "../lap.ts";
 import { Paths } from "../paths.ts";
 import { Fleet } from "../fleet.ts";
-import { failedTasks, failureDecisions, isUnread, landedColumn, waiting } from "./fleet-state.ts";
+import {
+  type DispatchFailure,
+  failedTasks,
+  failureDecisions,
+  isUnread,
+  landedColumn,
+  waiting,
+} from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { modeOf } from "../policy.ts";
@@ -110,7 +117,9 @@ export const makeReading = Effect.gen(function* () {
       const previous = yield* SubscriptionRef.get(state);
       const providers = wanted ? yield* Fiber.join(probing) : previous.providers;
 
-      const interpreted = yield* interpret(observation, providers);
+      // Read once: the tick's fill decides from this same tally.
+      const failures = yield* failuresOf(observation);
+      const interpreted = yield* interpret(observation, providers, failures);
       const held =
         reading._tag === "Usable" ? interpreted : withLadderHold(interpreted, reading.reason);
       const idle = yield* idleAfterGrace(
@@ -122,7 +131,7 @@ export const makeReading = Effect.gen(function* () {
       // The file may have changed after this reading took its copy, and then
       // this set overwrote the watcher's newer copy, so publish the file again.
       yield* publishPolicy;
-      return { current, providers };
+      return { current, providers, failures };
     });
 
   /**
@@ -269,10 +278,14 @@ export const makeReading = Effect.gen(function* () {
     });
 
   /** What fill decides from: one reading, narrowed to what a dispatch turns on. */
-  const readDispatch = (providers: ReadonlyArray<Provider>, seats: Seats) =>
+  const readDispatch = (
+    providers: ReadonlyArray<Provider>,
+    seats: Seats,
+    failures: ReadonlyMap<string, DispatchFailure>,
+  ) =>
     Effect.gen(function* () {
       const observation = yield* observe(seats);
-      const failed = failedTasks(yield* failuresOf(observation));
+      const failed = failedTasks(failures);
       // Read once per tick, for fill alone: which rung of a level is next
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
@@ -290,9 +303,13 @@ export const makeReading = Effect.gen(function* () {
    * worktree, and are why the tick's second reading calls `dispatchFrom`
    * directly instead of coming back through here.
    */
-  const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
+  const interpret = (
+    observation: Observation,
+    providers: ReadonlyArray<Provider>,
+    failures: ReadonlyMap<string, DispatchFailure>,
+  ) =>
     Effect.gen(function* () {
-      const failed = failedTasks(yield* failuresOf(observation));
+      const failed = failedTasks(failures);
       const current = dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds));
       const { claimed, reviewing, queue, branches, projects } = observation;
       const { committed } = current;

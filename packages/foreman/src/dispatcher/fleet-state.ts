@@ -2,7 +2,7 @@ import { DateTime, Option } from "effect";
 import type { AgentRole, WaitStep, Worker } from "../fleet.ts";
 import { authoredBy, reviewerNamed, reviewedBy, roleAtWork, submissionOf } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
-import { isResearch, type Item } from "../records.ts";
+import { isAgentLog, isResearch, type Item } from "../records.ts";
 import { blockedOf } from "../run-step.ts";
 import { isNamed, type Charge, type Run } from "tasks";
 import { aggregate } from "../hc.ts";
@@ -96,9 +96,6 @@ export const FAILURE_LINE = "foreman: dispatching failed: ";
 /** The task-log line a retry writes: it ends a run of failures. */
 export const FAILURE_CLEARED_LINE = "foreman: dispatch failures cleared by retry";
 
-/** The line a started dispatch writes (`agentLog`): the task moved on, so a failure run ends. */
-const DISPATCHED_LINE = /^foreman: (author|review) assigned to /;
-
 /**
  * The failure tally a task's log holds: the run of identical failure lines,
  * counted past any ordinary notes. Only a retry or a started dispatch ends the
@@ -111,33 +108,22 @@ export const failureInLog = (
   let tally: DispatchFailure | undefined;
   for (const { message } of logs) {
     if (message.startsWith(FAILURE_LINE))
-      tally = nextFailure(
-        tally === undefined ? new Map() : new Map([["task", tally]]),
-        "task",
-        message.slice(FAILURE_LINE.length),
-      ).failures.get("task");
-    else if (message === FAILURE_CLEARED_LINE || DISPATCHED_LINE.test(message)) tally = undefined;
+      tally = nextFailure(tally, message.slice(FAILURE_LINE.length)).failure;
+    else if (message === FAILURE_CLEARED_LINE || isAgentLog(message)) tally = undefined;
   }
   return tally;
 };
 
+/** The tally after one more failure with `detail`, and what that failure is worth reporting. */
 export const nextFailure = (
-  failures: ReadonlyMap<string, DispatchFailure>,
-  task: string,
+  prior: DispatchFailure | undefined,
   detail: string,
-): {
-  readonly failures: Map<string, DispatchFailure>;
-  readonly count: number;
-  readonly report: FailureReport;
-} => {
-  const prior = failures.get(task);
+): { readonly failure: DispatchFailure; readonly report: FailureReport } => {
   const same = prior !== undefined && prior.detail === detail;
   const count = same ? prior.count + 1 : 1;
-  const report: FailureReport = !same ? "first" : count === 2 ? "repeat" : "quiet";
   return {
-    failures: new Map(failures).set(task, { detail, count }),
-    count,
-    report,
+    failure: { detail, count },
+    report: !same ? "first" : count === 2 ? "repeat" : "quiet",
   };
 };
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@effect/vitest";
 import { DateTime } from "effect";
+import type { DispatchFailure } from "./fleet-state.ts";
 import { isBusy } from "./placement.ts";
 import {
   decisionsOf,
@@ -21,8 +22,9 @@ import {
   waiting,
 } from "./fleet-state.ts";
 import { authorRun, authoredOn, withRuns } from "../task-fixture.ts";
-import type { Item } from "../records.ts";
-import type { Worker, WorkerState } from "../fleet.ts";
+import { agentLog, type Item } from "../records.ts";
+import type { AgentIdentity, Worker, WorkerState } from "../fleet.ts";
+import type { Seat } from "../ladder.ts";
 import {
   active,
   approvedTask,
@@ -130,45 +132,50 @@ describe("decisions", () => {
 });
 
 describe("dispatch failures", () => {
-  test("counts the first failure as news and the second identical one as a decision", () => {
-    const first = nextFailure(new Map(), "ts-1", "open: already exists");
-    expect(first.report).toBe("first");
-    expect(first.failures.get("ts-1")).toEqual({ detail: "open: already exists", count: 1 });
+  /** The tally map a reading holds for tasks that each failed with the given details in turn. */
+  const tallies = (failures: Record<string, ReadonlyArray<string>>) =>
+    new Map(
+      Object.entries(failures).flatMap(([id, details]) => {
+        const tally = details.reduce<DispatchFailure | undefined>(
+          (prior, detail) => nextFailure(prior, detail).failure,
+          undefined,
+        );
+        return tally === undefined ? [] : [[id, tally] as const];
+      }),
+    );
 
-    const second = nextFailure(first.failures, "ts-1", "open: already exists");
+  test("counts the first failure as news and the second identical one as a decision", () => {
+    const first = nextFailure(undefined, "open: already exists");
+    expect(first.report).toBe("first");
+    expect(first.failure).toEqual({ detail: "open: already exists", count: 1 });
+
+    const second = nextFailure(first.failure, "open: already exists");
     expect(second.report).toBe("repeat");
-    expect(second.failures.get("ts-1")).toEqual({ detail: "open: already exists", count: 2 });
+    expect(second.failure).toEqual({ detail: "open: already exists", count: 2 });
 
     // Past the decision nothing changes to report.
-    const third = nextFailure(second.failures, "ts-1", "open: already exists");
+    const third = nextFailure(second.failure, "open: already exists");
     expect(third.report).toBe("quiet");
-    expect(third.failures.get("ts-1")?.count).toBe(3);
+    expect(third.failure.count).toBe(3);
   });
 
   test("resets the tally when the error changes", () => {
-    const first = nextFailure(new Map(), "ts-1", "open: already exists");
-    const changed = nextFailure(first.failures, "ts-1", "spawn: already runs an author");
+    const first = nextFailure(undefined, "open: already exists");
+    const changed = nextFailure(first.failure, "spawn: already runs an author");
 
     expect(changed.report).toBe("first");
-    expect(changed.failures.get("ts-1")).toEqual({
-      detail: "spawn: already runs an author",
-      count: 1,
-    });
+    expect(changed.failure).toEqual({ detail: "spawn: already runs an author", count: 1 });
   });
 
   test("failedTasks names only tasks that failed twice with the same error", () => {
-    const once = nextFailure(new Map(), "ts-1", "open");
-    const twice = nextFailure(once.failures, "ts-1", "open");
-    const otherOnce = nextFailure(twice.failures, "ts-2", "spawn");
+    const failures = tallies({ "ts-1": ["open", "open"], "ts-2": ["spawn"] });
 
-    expect(failedTasks(otherOnce.failures).map(([task]) => task)).toEqual(["ts-1"]);
+    expect(failedTasks(failures).map(([task]) => task)).toEqual(["ts-1"]);
   });
 
   test("two failed opens of one task give it a decision row that carries the error", () => {
-    const once = nextFailure(new Map(), "ts-1", "open: already exists");
-    const twice = nextFailure(once.failures, "ts-1", "open: already exists");
     const rows = failureDecisions(
-      failedTasks(twice.failures),
+      failedTasks(tallies({ "ts-1": ["open: already exists", "open: already exists"] })),
       new Map([["ts-1", task("ts-1", [], "open")]]),
     );
 
@@ -180,8 +187,9 @@ describe("dispatch failures", () => {
   });
 
   test("a failed task the store no longer answers for has no decision row", () => {
-    const twice = nextFailure(nextFailure(new Map(), "ts-1", "open").failures, "ts-1", "open");
-    expect(failureDecisions(failedTasks(twice.failures), new Map())).toEqual([]);
+    expect(failureDecisions(failedTasks(tallies({ "ts-1": ["open", "open"] })), new Map())).toEqual(
+      [],
+    );
   });
 });
 
@@ -203,7 +211,13 @@ describe("the failure tally in a task log", () => {
       failureInLog([
         failed("open"),
         failed("open"),
-        { message: "foreman: author assigned to haiku (haiku)" },
+        {
+          message: agentLog(
+            "author",
+            { name: "cheap", harness: "h" } as Seat,
+            { model: "haiku" } as AgentIdentity,
+          ),
+        },
         failed("open"),
       ]),
     ).toEqual({ detail: "open", count: 1 });
