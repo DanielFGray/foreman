@@ -49,7 +49,7 @@ import { clockLabel } from "../format.ts";
 import { heavyUnder } from "../heavy.ts";
 import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { makeRunActions } from "./run-actions.ts";
-import { overdueQuestionOf } from "./question-wait.ts";
+import { overdueQuestionsOf } from "./question-wait.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 
 /**
@@ -72,6 +72,28 @@ export const makeSettle = Effect.gen(function* () {
   const { record, retryAttempt, sayAttempt, parkStopped, reviewerStopped } = yield* makeRunActions;
   const { teardown, projectFor, tipOf, rangeOf } = yield* makeWorkspaces;
   const { stopAgents } = yield* makeAgents;
+
+  /**
+   * The open question task a task's park waits on, filed the first time and
+   * found on every later tick. The tracker is the record: a question filed
+   * before a failed step is still in it, so a retry never files a second one.
+   * The marker line in its description is what ties it to the task.
+   */
+  const questionFor = (task: Item, question: string) =>
+    Effect.gen(function* () {
+      const marker = `foreman parks ${task.id}`;
+      const filed = (yield* tracker.labeled(task.project, "question")).find(
+        (candidate) =>
+          candidate.status === "open" && candidate.description.split("\n").includes(marker),
+      );
+      if (filed !== undefined) return filed.id;
+      return yield* tracker.add({
+        project: task.project,
+        title: question,
+        description: `${marker}\n\n${task.id} ${task.title} is parked until this question is answered. Closing this task resumes it.`,
+        labels: ["question"],
+      });
+    });
 
   /**
    * The account a stopped agent ran on, when it stopped on that account's
@@ -334,35 +356,48 @@ export const makeSettle = Effect.gen(function* () {
     );
 
     // An agent waiting on a question past the wait, or while the fleet
-    // drains, cannot answer it from its pane. Foreman names the blocked
-    // ending for it: the question becomes an open task that blocks this one,
-    // and the run is named `blocked-decision`. The pane is then stopped, so
-    // the run closes and the next tick parks the task (`held` in
-    // `run-step.ts`). The blocker is filed first: the park would clear at once
-    // without one (`docs/agent-exits.md`, "Blocked").
+    // drains, cannot answer it from its pane. Foreman files the question as
+    // the blocker the park waits on, names the run `blocked-decision`, and
+    // stops the pane, so the run closes and the next tick parks the task
+    // (`held` in `run-step.ts`). The blocker goes in before the ending: the
+    // park would clear at once without one (`docs/agent-exits.md`, "Blocked").
+    // Every step can run again on a later tick: the question is found in the
+    // tracker rather than filed again, and a run already named
+    // `blocked-decision` only has its pane stopped.
     const now = yield* Clock.currentTimeMillis;
     yield* Effect.forEach(
       current.owned.flatMap(({ task, worker }) => {
         const pipeline = pipelineOf(task);
-        if (pipeline === undefined || returned.has(task.id)) return [];
-        const overdue = overdueQuestionOf(worker, current.policy, now);
-        if (overdue === undefined) return [];
-        const open = openAgentOf(pipeline, task, overdue.role);
-        // A correction round names no blocked ending (`exit` in `commands.ts`),
-        // so its question is left for the operator's own handling.
-        if (open === undefined || isRound(open.run)) return [];
-        return [{ task, worker, pipeline, role: overdue.role, question: overdue.question }];
+        if (pipeline === undefined || returned.has(task.id) || task.status === "canceled") {
+          return [];
+        }
+        return overdueQuestionsOf(worker, current.policy, now).flatMap(({ role, question }) => {
+          const open = openAgentOf(pipeline, task, role);
+          if (open === undefined) return [];
+          // A correction round names no blocked ending while its reviewer is
+          // still open: the reviewer decides. With no reviewer open, nobody
+          // would decide, so the round names it.
+          if (isRound(open.run) && task.runs.some((run) => run.role === "review" && run.open)) {
+            return [];
+          }
+          const ending = Option.getOrUndefined(open.run.ending);
+          if (ending === undefined) return [{ task, worker, pipeline, role, question, file: true }];
+          // Already named: only the pane is left to end. Any other ending is the
+          // agent's own, and it closes on its own once the pane is idle.
+          return ending === "blocked-decision"
+            ? [{ task, worker, pipeline, role, question, file: false }]
+            : [];
+        });
       }),
-      ({ task, worker, pipeline, role, question }) =>
+      ({ task, worker, pipeline, role, question, file }) =>
         Effect.gen(function* () {
+          if (!file) return yield* stopAgents(worker);
           const project = yield* projectFor(task.project);
-          const questionId = yield* tracker.add({
-            project: task.project,
-            title: question,
-            description: `${task.id} ${task.title} is parked until this question is answered. Closing this task resumes it.`,
-            labels: ["question"],
-          });
-          yield* tracker.blocks(questionId, task.id);
+          const questionId = yield* questionFor(task, question);
+          const edged = (yield* tracker.dependencies(task.project)).some(
+            (edge) => edge.item === task.id && edge.dependsOn === questionId,
+          );
+          if (!edged) yield* tracker.blocks(questionId, task.id);
           const commit = project ? yield* tipOf(task, project) : undefined;
           const range =
             project && role === "author" ? yield* rangeOf(task, project, commit) : undefined;

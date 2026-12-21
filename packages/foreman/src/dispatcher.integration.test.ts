@@ -237,6 +237,8 @@ class World {
   branchCommits: Array<{ commit: string; patchId: string | undefined }> = [];
 
   readonly tasks = new Map<string, Item>();
+  /** How many of the next `tracker.blocks` calls refuse, as a tracker that will not take the write. */
+  blocksRefuses = 0;
   /** The tracker's dependency edges: `item` waits for `dependsOn`. */
   readonly edges: Array<{ readonly item: string; readonly dependsOn: string }> = [];
 
@@ -580,8 +582,16 @@ class World {
         this.edges.filter((edge) => this.tasks.get(edge.item)?.project === project),
       ),
     blocks: (first, second) =>
-      Effect.sync(() => {
-        this.edges.push({ item: second, dependsOn: first });
+      Effect.suspend(() => {
+        if (this.blocksRefuses === 0) {
+          return Effect.sync(() => {
+            this.edges.push({ item: second, dependsOn: first });
+          });
+        }
+        this.blocksRefuses -= 1;
+        return Effect.fail(
+          new TrackerError({ command: "blocks", detail: "the tracker refused the write" }),
+        );
       }),
     blocked: (id) => Effect.sync(() => this.blockedNow(id)),
     ready: () => Effect.die("unused"),
@@ -4025,6 +4035,170 @@ describe("an agent waiting on a question", () => {
         yield* tick(world);
         expect(world.tasks.get(task.id)?.parked).toBeUndefined();
       }),
+  );
+
+  /** A review pane waiting on a question since `since`. */
+  const askingReview = (id: string, since: number) => asking(id, "review", since);
+
+  it.live("keeps a named approval when its pane then waits on a question", () =>
+    Effect.gen(function* () {
+      const task = item("ts-approved-ask", "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap", { ending: "approved", commit: "c1" }),
+      ]);
+      const world = new World(task);
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      world.workers.set(task.id, askingReview(task.id, Date.now() - 61 * MINUTE));
+
+      yield* tick(world);
+
+      expect(filedQuestions(world)).toEqual([]);
+      expect(world.stopped).toEqual([]);
+      expect(world.tasks.get(task.id)?.runs.find((run) => run.role === "review")?.ending).toEqual(
+        Option.some("approved"),
+      );
+    }),
+  );
+
+  it.live(
+    "a question whose blocker the tracker refuses is filed once, and the next tick that can write adds the edge",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-refused-blocker", "in_progress", [], "test", [authorRun("cheap")]);
+        const world = new World(task);
+        world.workers.set(task.id, asking(task.id, "author", Date.now() - 61 * MINUTE));
+        world.blocksRefuses = 3;
+
+        for (let tickNo = 0; tickNo < 3; tickNo++) yield* tick(world);
+        expect(filedQuestions(world)).toHaveLength(1);
+        expect(world.edges).toEqual([]);
+
+        yield* tick(world);
+        expect(filedQuestions(world)).toHaveLength(1);
+        expect(world.edges).toEqual([{ item: task.id, dependsOn: filedQuestions(world)[0]!.id }]);
+        expect(world.stopped).toContainEqual([task.id, "author"]);
+      }),
+  );
+
+  it.live(
+    "a named run whose log write fails still has its pane ended on a later tick, with no second question",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-log-refused", "in_progress", [], "test", [authorRun("cheap")]);
+        const world = new World(task);
+        world.workers.set(task.id, asking(task.id, "author", Date.now() - 61 * MINUTE));
+        world.logRefusing = "waited on a question with no answer";
+
+        yield* tick(world);
+        expect(world.stopped).toEqual([]);
+
+        yield* tick(world);
+        expect(world.stopped).toContainEqual([task.id, "author"]);
+        expect(filedQuestions(world)).toHaveLength(1);
+      }),
+  );
+
+  it.live(
+    "a correction round whose reviewer's run is closed is parked, since nobody else would decide",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-round-orphan", "in_progress", [], "test", [
+          authorDone("cheap"),
+          reviewRun("cheap", { ending: "released", open: false }),
+          roundRun("cheap"),
+        ]);
+        const world = new World(task);
+        world.workers.set(task.id, asking(task.id, "author", Date.now() - 61 * MINUTE));
+        usePolicy({ ...ALLOWED, mode: "draining" });
+
+        yield* tick(world);
+        expect(filedQuestions(world)).toHaveLength(1);
+        expect(world.stopped).toContainEqual([task.id, "author"]);
+
+        world.workers.delete(task.id);
+        yield* tick(world);
+        expect(world.tasks.get(task.id)?.parked).toBe(`blocked (decision) at author: ${QUESTION}`);
+      }),
+  );
+
+  it.live("a canceled task files no question", () =>
+    Effect.gen(function* () {
+      const task = item("ts-canceled-ask", "canceled", [], "test", [authorRun("cheap")]);
+      const world = new World(task);
+      world.workers.set(task.id, asking(task.id, "author", Date.now() - 61 * MINUTE));
+
+      yield* tick(world);
+
+      expect(filedQuestions(world)).toEqual([]);
+      expect(world.stopped).toEqual([]);
+    }),
+  );
+
+  it.live(
+    "when a correction round's author and its open reviewer both wait on questions, the reviewer's is parked",
+    () =>
+      Effect.gen(function* () {
+        const task = item("ts-both-ask", "in_progress", [], "test", [
+          authorDone("cheap"),
+          reviewRun("cheap"),
+          roundRun("cheap"),
+        ]);
+        const world = new World(task);
+        const since = Date.now() - 61 * MINUTE;
+        world.workers.set(task.id, {
+          ...worker(task.id, "author", "blocked"),
+          since,
+          roles: new Map([
+            ["author", asking(task.id, "author", since).roles.get("author")!],
+            ["review", asking(task.id, "review", since).roles.get("review")!],
+          ]),
+        });
+
+        yield* tick(world);
+
+        expect(filedQuestions(world)).toHaveLength(1);
+        expect(world.tasks.get(task.id)?.runs.find((run) => run.role === "review")).toMatchObject({
+          ending: Option.some("blocked-decision"),
+          notes: Option.some(QUESTION),
+        });
+        expect(
+          world.tasks.get(task.id)?.runs.find((run) => run.work === "correction"),
+        ).toMatchObject({
+          ending: Option.none(),
+        });
+      }),
+  );
+
+  it.live("a reviewer's question past the wait parks the task at its review", () =>
+    Effect.gen(function* () {
+      const task = item("ts-review-ask", "in_progress", [], "test", [
+        authorDone("cheap"),
+        reviewRun("cheap"),
+      ]);
+      const world = new World(task);
+      // A review reads a branch that has commits: without one, the review is unbacked and closes.
+      world.branches.set(`foreman/${task.id}`, {
+        branch: `foreman/${task.id}`,
+        merged: false,
+        empty: false,
+        stale: undefined,
+        tip: "c1",
+      });
+      world.workers.set(task.id, askingReview(task.id, Date.now() - 61 * MINUTE));
+
+      yield* tick(world);
+      expect(world.stopped).toContainEqual([task.id, "review"]);
+
+      world.workers.delete(task.id);
+      yield* tick(world);
+      expect(world.tasks.get(task.id)?.parked).toBe(`blocked (decision) at review: ${QUESTION}`);
+    }),
   );
 
   it.live("while the fleet drains, files the question at once, inside the wait", () =>

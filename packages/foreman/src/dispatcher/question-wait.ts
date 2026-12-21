@@ -9,31 +9,30 @@ export interface OverdueQuestion {
 }
 
 /**
- * The question a worker's agent is waiting on that foreman must park now, if
- * any: a Claude Code agent blocked on a question for at least
- * `questionWaitMinutes`, or any such agent while the fleet is draining.
+ * Every question a worker's agents are waiting on that foreman must park now:
+ * an agent blocked on a question (the harness reports `kind: question`) for at
+ * least `questionWaitMinutes`, or any such agent while the fleet is draining.
  *
- * The wait is read from the pane's `since`, which the harness reports (it
- * survives a dispatcher restart). A permission or auth block is not a
- * question and is never parked here. Only a foreman-owned worker is parked: a
- * hand terminal has no run for the dispatcher to close.
+ * The wait is the time since the pane became blocked (`since`, which the
+ * harness reports and which survives a dispatcher restart). It does not restart
+ * when the question changes while the pane stays blocked. A permission or auth
+ * block is not a question and is never parked here. Only a foreman-owned
+ * worker is parked: a hand terminal has no run for the dispatcher to close.
  */
-export const overdueQuestionOf = (
+export const overdueQuestionsOf = (
   worker: Pick<Worker, "owner" | "roles">,
   policy: Policy,
   now: number,
-): OverdueQuestion | undefined => {
-  if (worker.owner !== "foreman") return undefined;
+): ReadonlyArray<OverdueQuestion> => {
+  if (worker.owner !== "foreman") return [];
   const draining = modeOf(policy) === "draining";
   const limit = policy.questionWaitMinutes * 60_000;
-  for (const [role, pane] of worker.roles) {
-    if (pane.state !== "blocked" || pane.report?.kind !== "question") continue;
+  return [...worker.roles].flatMap(([role, pane]) => {
+    if (pane.state !== "blocked" || pane.report?.kind !== "question") return [];
     const waited = pane.since === undefined ? undefined : now - pane.since;
-    if (draining || (waited !== undefined && waited >= limit)) {
-      return { role, question: questionText(pane.report.message) };
-    }
-  }
-  return undefined;
+    if (!draining && (waited === undefined || waited < limit)) return [];
+    return [{ role, question: questionText(pane.report.message) }];
+  });
 };
 
 /** The question text, which the harness reports as `answer: <question> (<options>)`. */
