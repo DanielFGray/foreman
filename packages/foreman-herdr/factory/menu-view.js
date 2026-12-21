@@ -1,11 +1,12 @@
 // The popup that a right-click on the floor or a pane header opens (`menu.js` and `pane.js` make its items).
 // It is another copy of this mod (`part: "menu"`), so it holds its own state:
-// the item armed to confirm, and the text input of a rename. A mod's text input
+// the item armed to confirm, the text input of a rename, and the colour picker's
+// space. A mod's text input
 // must be made in `init` or a handler, never in `render`.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, openOverlay, props, run } from "herdr";
-import { doneText, ITEM_HEIGHT, refusedItems } from "./menu.js";
+import { checking, closeOverlay, openOverlay, props, run, setShared, shared } from "herdr";
+import { colourItems, doneText, ITEM_HEIGHT, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { UiClient } from "./rpc.js";
@@ -15,6 +16,8 @@ import { showTerminal, windowTerminal } from "./show.js";
 export const initMenu = (view, cx) => {
   view.armed = null;
   view.renaming = null;
+  // The space whose colour picker is open, or null for the menu's own items.
+  view.colouring = null;
   // The items a project call left in place of the menu's (`refusedItems`), and
   // whether a call is in flight.
   view.after = null;
@@ -36,7 +39,7 @@ export const initMenu = (view, cx) => {
 
 export const menuView = (t, view) => {
   const { title } = props();
-  const items = view.after ?? props().items;
+  const items = view.colouring !== null ? colourItems(view.colouring) : (view.after ?? props().items);
   if (view.renaming !== null)
     return v_flex()
       .size_full()
@@ -83,6 +86,17 @@ const pick = (view, item, cx) => {
   const { act } = item;
   if (act.do === "none") return;
   if (act.do === "project") return callProject(view, act, cx);
+  if (act.do === "colours") {
+    view.colouring = act.space;
+    cx.notify();
+    return;
+  }
+  // The shared store is what the avatar colours read (`move-pane-view.js`).
+  if (act.do === "colour") {
+    setShared("space.colors", { ...(shared("space.colors") ?? {}), [act.space]: act.colour });
+    close();
+    return;
+  }
   if (act.do === "rename") {
     view.renaming = act;
     view.input.set_value(act.current);
