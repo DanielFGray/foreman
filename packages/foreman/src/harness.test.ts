@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
-import { harnessLaunch, hitWall, launchArguments, reportsTurnEnd } from "./harness.ts";
+import { harnessLaunch, hitWall, launchArguments } from "./harness.ts";
 
 describe("launchArguments", () => {
   test("spells the thinking level the way each harness takes it", () => {
@@ -48,13 +48,11 @@ describe("harnessLaunch", () => {
     const settings = JSON.parse(claude[6]!);
     expect(settings.statusLine.command).toContain("claude-statusline.ts");
     expect(settings.hooks.Stop[0].hooks[0].command).toContain("claude-turn-hook.ts' ended");
+    expect(settings.hooks.StopFailure[0].hooks[0].command).toContain("claude-turn-hook.ts' failed");
     expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain(
       "claude-turn-hook.ts' started",
     );
     expect(claude.at(-1)).toBe("do the task");
-    expect(reportsTurnEnd("claude")).toBe(true);
-    expect(reportsTurnEnd("opencode")).toBe(false);
-    expect(reportsTurnEnd("codex")).toBe(false);
     expect(harnessLaunch({ ...base, kind: "cursor" }).argv).toEqual([
       "cursor-agent",
       "--trust",

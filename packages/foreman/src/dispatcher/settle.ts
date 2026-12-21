@@ -11,7 +11,7 @@ import {
   usageWallScopeOf,
 } from "../ladder.ts";
 import { type Seats, seatOf } from "../reviewers.ts";
-import { hitWall, reportsTurnEnd, wallTargetOf } from "../harness.ts";
+import { hitWall, wallTargetOf } from "../harness.ts";
 import {
   countOf,
   diagnosticIntent,
@@ -513,23 +513,18 @@ export const makeSettle = Effect.gen(function* () {
           // the reviewer where one owns the pane, else the author.
           const role = atWork;
           const rung = runSeatOf(task, role);
-          const hookDriven = rung !== undefined && reportsTurnEnd(rung.harness);
+          // Stalled: the pane is idle, and so it has been for the grace. A
+          // harness with turn hooks adds its own clock: the reported turn end
+          // must be past the grace too, because its `Stop` fires while
+          // background work runs. A turn that ended with no report (an
+          // interrupt fires no hook) falls back to the pane's idle time.
           const turnEnded = reportedTurnEnd(task, atWork);
-          // A harness that reports turn hooks is stalled when its agent
-          // reported a turn end past the grace and its pane is not working
-          // (a turn-end report alone is not idleness: Claude's Stop fires
-          // while background work runs). Harnesses without verified start
-          // events fall back to hc's idle transition (`worker.since`).
-          const stalled = hookDriven
-            ? worker.state === "settled" &&
-              (reportedWall(task, atWork) !== undefined ||
-                (turnEnded !== undefined &&
-                  turnEnded.getTime() <= stallCutoff &&
-                  !heavyUnder(heavyFolders, worker.directory)))
-            : worker.state === "settled" &&
-              (reportedWall(task, atWork) !== undefined ||
-                ((worker.since === undefined || worker.since <= stallCutoff) &&
-                  !heavyUnder(heavyFolders, worker.directory)));
+          const stalled =
+            worker.state === "settled" &&
+            (reportedWall(task, atWork) !== undefined ||
+              ((worker.since === undefined || worker.since <= stallCutoff) &&
+                (turnEnded === undefined || turnEnded.getTime() <= stallCutoff) &&
+                !heavyUnder(heavyFolders, worker.directory)));
           const holdsWork =
             (worker.state === "gone" || stalled) && !isOnboarding(task)
               ? yield* repository.holdsWork(worker.directory, labelFor(task.id))
@@ -539,7 +534,7 @@ export const makeSettle = Effect.gen(function* () {
           const phase = phaseOf({
             status: task.status,
             reviewer,
-            worker: hookDriven && stalled ? "settled" : worker.state,
+            worker: worker.state,
             attached: isOnboarding(task),
             committed: current.committed.has(task.id),
             holdsWork,

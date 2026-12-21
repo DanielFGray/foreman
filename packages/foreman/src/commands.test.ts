@@ -1,9 +1,10 @@
 import { describe, expect, it, test } from "@effect/vitest";
-import { Effect, Option, Stdio, Stream, SubscriptionRef } from "effect";
+import { Effect, Layer, Option, Stdio, Stream, SubscriptionRef } from "effect";
 import {
   type Caller,
   dispatchQueued,
   notQueued,
+  recordTurnState,
   fileTask,
   followChanges,
   watchEnded,
@@ -13,7 +14,8 @@ import {
 import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import type { Worker } from "./fleet.ts";
 import type { Item } from "./records.ts";
-import type { Tracker } from "./tracker.ts";
+import { Tracker } from "./tracker.ts";
+import { Records } from "./records.ts";
 import type { Policy } from "./policy.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 import { publishedOf } from "./published.ts";
@@ -469,4 +471,73 @@ describe("foreman status output", () => {
       "nothing queued, working or waiting",
     ]);
   });
+});
+
+describe("foreman turn", () => {
+  /** Runs `recordTurnState` with the agent environment `env`; answers what it wrote, logged and refused. */
+  const turned = (
+    state: "ended" | "started",
+    env: Record<string, string | undefined>,
+    written: "written" | "stale" = "written",
+  ) => {
+    const calls: Array<{ role: string; at: Date | null; run: number | undefined }> = [];
+    const logs: string[] = [];
+    const records = {
+      recordTurn: (_task: string, role: string, at: Date | null, run?: number) =>
+        Effect.sync(() => {
+          calls.push({ role, at, run });
+          return written;
+        }),
+      show: () => Effect.succeed({ runs: [] }),
+    } as unknown as Records["Service"];
+    const tracker = {
+      log: (_task: string, line: string) => Effect.sync(() => void logs.push(line)),
+    } as unknown as Tracker["Service"];
+    const before = { role: process.env["FOREMAN_ROLE"], run: process.env["FOREMAN_RUN"] };
+    const set = (name: string, value: string | undefined) =>
+      value === undefined ? delete process.env[name] : (process.env[name] = value);
+    set("FOREMAN_ROLE", env["FOREMAN_ROLE"]);
+    set("FOREMAN_RUN", env["FOREMAN_RUN"]);
+    return recordTurnState("ts-1", state).pipe(
+      Effect.as(Option.none<string>()),
+      Effect.catchTag("Refused", (refusal) => Effect.succeedSome(refusal.detail)),
+      Effect.provide(Layer.merge(Layer.succeed(Records, records), Layer.succeed(Tracker, tracker))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          set("FOREMAN_ROLE", before.role);
+          set("FOREMAN_RUN", before.run);
+        }),
+      ),
+      Effect.map((refused) => ({ refused, calls, logs })),
+    );
+  };
+
+  it.live("an ended turn stamps the run, and a started turn clears it", () =>
+    Effect.gen(function* () {
+      const ended = yield* turned("ended", { FOREMAN_ROLE: "author", FOREMAN_RUN: "7" });
+      expect(ended.refused).toEqual(Option.none());
+      expect(ended.calls).toHaveLength(1);
+      expect(ended.calls[0]).toMatchObject({ role: "author", run: 7 });
+      expect(ended.calls[0]!.at).toBeInstanceOf(Date);
+
+      const started = yield* turned("started", { FOREMAN_ROLE: "review", FOREMAN_RUN: "8" });
+      expect(started.calls).toEqual([{ role: "review", at: null, run: 8 }]);
+    }),
+  );
+
+  it.live("refuses outside an agent's terminal and writes nothing", () =>
+    Effect.gen(function* () {
+      const result = yield* turned("ended", {});
+      expect(Option.isSome(result.refused)).toBe(true);
+      expect(result.calls).toEqual([]);
+    }),
+  );
+
+  it.live("refuses a run the fence dropped, and logs the refusal on the task", () =>
+    Effect.gen(function* () {
+      const result = yield* turned("ended", { FOREMAN_ROLE: "author", FOREMAN_RUN: "7" }, "stale");
+      expect(Option.isSome(result.refused)).toBe(true);
+      expect(result.logs).toHaveLength(1);
+    }),
+  );
 });

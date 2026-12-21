@@ -107,7 +107,7 @@ one.
 
 An agent whose pane is idle without an exit is not stopped until it has sat
 idle for `stallGraceMinutes` (default 5). For a harness that reports its own
-turn hooks (`reportsTurnEnd` in `src/harness.ts`: Claude Code's `Stop` and
+turn hooks (Claude Code's `Stop`, `StopFailure` and
 `UserPromptSubmit` hooks via `src/claude-turn-hook.ts` and `foreman turn`),
 the clock starts at the run's recorded `turn_ended_at` and clears when the next
 turn starts. A turn-end report alone is not idleness: Claude Code's `Stop`
@@ -116,8 +116,10 @@ report is older than the grace and hc reads its pane as not working. hc takes
 working and idle from the terminal codes the agent itself emits, so that status
 is an agent report, not a read of the screen. A turn that ends on an API error
 fires `StopFailure`, not `Stop`; the hook records it as an ended turn and logs
-the error on the task. A user interrupt (Esc) fires no hook that foreman
-verified; such a run has no report and is not stalled. A `Stop` hook that
+the error on the task. A user interrupt (Esc) fires no `Stop` and no
+`StopFailure`, only the next `UserPromptSubmit` (probed on Claude Code 2.1);
+the run then has no report, and the pane's idle time (`status_ms`) stands in
+for it, so an interrupted run stalls after the grace like any idle pane. A `Stop` hook that
 blocks continues the turn without `UserPromptSubmit`, so the first report
 stands through the continuation. Claude panes launched before the hooks
 existed carry none and are never stalled. Harnesses without verified turn-start

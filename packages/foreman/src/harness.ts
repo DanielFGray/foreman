@@ -181,9 +181,6 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const claudeTurnHookCommand = (state: TurnState): string =>
   `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-turn-hook.ts", import.meta.url)))} ${state}`;
 
-/** A turn end is safe to time only if the next turn clears it. */
-export const reportsTurnEnd = (harness: string): boolean => harness === "claude";
-
 /** The program a harness kind is started with: cursor is `cursor-agent`, antigravity is `agy`, every other is its own name. */
 export const harnessProgram = (kind: string): string =>
   kind === "cursor" ? "cursor-agent" : kind === "antigravity" ? "agy" : kind;

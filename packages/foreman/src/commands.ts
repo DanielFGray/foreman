@@ -766,8 +766,9 @@ const turnState = Argument.Literals("state", ["ended", "started"]).pipe(
  * never a person: the run is found by the role the launch put in the agent's
  * environment, and the command neither closes the run nor moves the task.
  * Settle reads it to judge a stall from the agent instead of the screen.
+ * Refuses outside an agent's terminal, and a caller whose run the fence dropped.
  */
-const turn = Command.make("turn", { state: turnState, id }, (args) =>
+export const recordTurnState = (id: string, state: "ended" | "started") =>
   Effect.gen(function* () {
     const fromEnv = process.env[ROLE_ENV];
     if (!Schema.is(AgentRole)(fromEnv)) {
@@ -777,13 +778,16 @@ const turn = Command.make("turn", { state: turnState, id }, (args) =>
     }
     const caller = yield* callerRun;
     const records = yield* Records;
-    const at = args.state === "ended" ? new Date(yield* Clock.currentTimeMillis) : null;
-    const written = yield* records.recordTurn(args.id, fromEnv, at, caller);
+    const at = state === "ended" ? new Date(yield* Clock.currentTimeMillis) : null;
+    const written = yield* records.recordTurn(id, fromEnv, at, caller);
     if (written === "stale" && caller !== undefined) {
-      return yield* refuseFenced(args.id, "turn", caller, fromEnv);
+      return yield* refuseFenced(id, "turn", caller, fromEnv);
     }
-    yield* Console.log(`${args.id}: turn ${args.state} recorded on the ${fromEnv} run`);
-  }),
+    yield* Console.log(`${id}: turn ${state} recorded on the ${fromEnv} run`);
+  });
+
+const turn = Command.make("turn", { state: turnState, id }, (args) =>
+  recordTurnState(args.id, args.state),
 ).pipe(Command.withDescription("Record that your turn ended or started; a harness hook runs this"));
 
 const tokenFlag = (name: string, what: string) =>

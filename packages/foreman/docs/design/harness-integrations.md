@@ -180,9 +180,8 @@ while the run is open, and never closes the run or moves the task.
 
 Claude Code ships three hooks per launch (`Stop` -> `ended`, `StopFailure` ->
 `ended` plus an error line in the task log, `UserPromptSubmit` -> `started`, in
-`src/claude-turn-hook.ts`). For a harness with turn hooks (`reportsTurnEnd` in
-`src/harness.ts`), settle stalls a run on `turn_ended_at` past the grace only
-while hc reports the pane not working: hc's status comes from the agent's own
+`src/claude-turn-hook.ts`). Settle stalls a run only while hc reports the pane not working and the pane has
+been idle past the grace; a recorded `turn_ended_at` must be past it too: hc's status comes from the agent's own
 terminal codes, and `Stop` fires while background work runs. opencode and codex
 wait until their turn-start events are verified.
 
