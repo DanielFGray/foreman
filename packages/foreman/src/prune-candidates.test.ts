@@ -27,6 +27,7 @@ const item = (id: string, over: Partial<Item> = {}): Item =>
     definitionOfDone: Option.none(),
     createdAt: daysAgo(100),
     updatedAt: daysAgo(100),
+    closedAt: Option.none(),
     lastActivityAt: daysAgo(100),
     ...over,
   });

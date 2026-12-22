@@ -54,7 +54,8 @@ run of foreman's and reopens it.
 
 ### The issue as an `Item`
 
-Field mapping: `itemOf` in `src/github-tracker.ts`.
+Field mapping: `itemOf` in `src/github-tracker.ts`. `closedAt` is the
+issue's `closedAt` while it is closed.
 
 ### Status
 
@@ -74,17 +75,18 @@ A tick reads each project's issues with one GraphQL query (section 5).
 `lookup` reads the issue from the snapshot when the tick holds it, else with a
 GraphQL query for that one issue.
 
-| Method                  | `gh` and GraphQL                                                                                                                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lookup(id)`            | the tick's snapshot, else one GraphQL query for the issue. A missing issue answers `None`; any other failure is a `TrackerError`.                                                                                                                                   |
-| `dependencies(project)` | each issue's `blockedBy` nodes in the snapshot. An edge to an issue in another repo is kept as an outside edge, with that issue's status and repo, and names it `OWNER/NAME#n`; no reader looks that id up.                                                         |
-| `ready(project)`        | open issues with no `status` label, no assignee, type `task`, and no open `blockedBy`. `ready(undefined)` joins the ready issues of every GitHub project with the tasks store.                                                                                      |
-| `add(task)`             | `gh issue create -R <repo> --title … --body-file - --label …`; answers `<project>#<number>` from the URL it prints. Each label the repo lacks is made first.                                                                                                        |
-| `claim(id)`             | `gh issue edit <n> --add-label` for the `status` label `in_progress` and `--add-assignee @me`. On a closed issue, `gh issue reopen <n>` first.                                                                                                                      |
-| `label`, `unlabel`      | `gh issue edit <n> --add-label` / `--remove-label`. A label the repo lacks is made first with `gh label create <name> --force`.                                                                                                                                     |
-| `logs(id)`              | `gh issue view <n> --json comments`: the whole log. Each entry keeps the comment text as written and the author's login apart.                                                                                                                                      |
-| `recentLogs(id)`        | the latest comments the snapshot holds, with no call; an issue outside it has none. The dispatch-failure tally reads it for every task in a reading.                                                                                                                |
-| `refresh(project)`      | the project's GraphQL read (section 5). The dispatcher calls it for each project at the start of a reading. The snapshot holds until the next refresh or a write in that project. A failed read holds the project as `unreachable`. The tasks adapter does nothing. |
+| Method                              | `gh` and GraphQL                                                                                                                                                                                                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookup(id)`                        | the tick's snapshot, else one GraphQL query for the issue. A missing issue answers `None`; any other failure is a `TrackerError`.                                                                                                                                                                     |
+| `dependencies(project)`             | each issue's `blockedBy` nodes in the snapshot. An edge to an issue in another repo is kept as an outside edge, with that issue's status and repo, and names it `OWNER/NAME#n`; no reader looks that id up.                                                                                           |
+| `ready(project)`                    | open issues with no `status` label, no assignee, type `task`, and no open `blockedBy`. `ready(undefined)` joins the ready issues of every GitHub project with the tasks store.                                                                                                                        |
+| `add(task)`                         | `gh issue create -R <repo> --title … --body-file - --label …`; answers `<project>#<number>` from the URL it prints. Each label the repo lacks is made first.                                                                                                                                          |
+| `claim(id)`                         | `gh issue edit <n> --add-label` for the `status` label `in_progress` and `--add-assignee @me`. On a closed issue, `gh issue reopen <n>` first.                                                                                                                                                        |
+| `label`, `unlabel`                  | `gh issue edit <n> --add-label` / `--remove-label`. A label the repo lacks is made first with `gh label create <name> --force`.                                                                                                                                                                       |
+| `logs(id)`                          | `gh issue view <n> --json comments`: the whole log. Each entry keeps the comment text as written and the author's login apart.                                                                                                                                                                        |
+| `recentLogs(id)`                    | the latest comments the snapshot holds, with no call; an issue outside it has none. The dispatch-failure tally reads it for every task in a reading.                                                                                                                                                  |
+| `openOrClosedSince(project, since)` | the snapshot, joined with a paged query of its own for the closed issues updated since then (`filterBy: { since }`), less those closed before it. The snapshot stays as it was. With no project it reads every project, and one that fails fails the read, because `foreman burndown` counts with it. |
+| `refresh(project)`                  | the project's GraphQL read (section 5). The dispatcher calls it for each project at the start of a reading. The snapshot holds until the next refresh or a write in that project. A failed read holds the project as `unreachable`. The tasks adapter does nothing.                                   |
 
 Each move skips an issue that already has the status it leads to, as
 `TasksTracker.move` does. A move that failed half way is finished by the next
@@ -426,7 +428,8 @@ dispatcher has no person to ask, so the check runs at write time.
 
 ### The issue as an `Item`
 
-Field mapping: `itemOf` in `src/linear-tracker.ts`.
+Field mapping: `itemOf` in `src/linear-tracker.ts`. `closedAt` is the
+issue's `completedAt` or `canceledAt`, by the type of its state.
 
 The branch is `foreman/<project>#ENG-42`, which `git check-ref-format` accepts.
 
@@ -477,14 +480,15 @@ blocker in another project is kept as an outside edge, with its state and team k
 
 ### Method by method
 
-| Method                          | Linear                                                                                                               |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `lookup(id)`                    | `issue(id: "<identifier>")`; `null` answers `None`.                                                                  |
-| `logs(id)`                      | `comments(last: 250)` for the issue, oldest first. Each entry keeps the text as written and the author's name apart. |
-| `recentLogs(id)`                | the latest 10 comments the snapshot holds, oldest first, with no query; an issue outside it has none.                |
-| `list`, `dependencies`, `ready` | the tick's read, as for GitHub. `ready` takes `unstarted` tasks with no assignee and no incomplete blocker.          |
-| `claim(id)`                     | `issueUpdate` with the `started` state and the viewer as assignee, then the confirming read of section 1.            |
-| `label`, `unlabel`, `relabel`   | `issueUpdate` with `labelIds`; a label the team lacks is made with `issueLabelCreate`.                               |
+| Method                              | Linear                                                                                                                                              |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookup(id)`                        | `issue(id: "<identifier>")`; `null` answers `None`.                                                                                                 |
+| `logs(id)`                          | `comments(last: 250)` for the issue, oldest first. Each entry keeps the text as written and the author's name apart.                                |
+| `recentLogs(id)`                    | the latest 10 comments the snapshot holds, oldest first, with no query; an issue outside it has none.                                               |
+| `list`, `dependencies`, `ready`     | the tick's read, as for GitHub. `ready` takes `unstarted` tasks with no assignee and no incomplete blocker.                                         |
+| `openOrClosedSince(project, since)` | the snapshot, joined with a paged query of its own for the issues, archived ones included, whose `completedAt` or `canceledAt` is `since` or later. |
+| `claim(id)`                         | `issueUpdate` with the `started` state and the viewer as assignee, then the confirming read of section 1.                                           |
+| `label`, `unlabel`, `relabel`       | `issueUpdate` with `labelIds`; a label the team lacks is made with `issueLabelCreate`.                                                              |
 
 Each move skips an issue already in its target state, so a retry is safe. The
 records-first order of section 1 applies to Linear too.

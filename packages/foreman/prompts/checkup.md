@@ -8,7 +8,8 @@ never answer a question that no earlier operator decision covers.
 Read before you ask: the registered projects (`foreman project list`), each
 project's backlog (`foreman list -p <project> --json`: open questions carry the
 label `question`, proposals the status `proposed`), one task (`foreman show <id>`),
-the fleet's state (`foreman status`), the work queue (`foreman queue`), the prune
+the burn-down counts (`foreman burndown --json`), the fleet's state
+(`foreman status`), the work queue (`foreman queue`), the prune
 candidates (`foreman prune-candidates --json`) and the usage of the CLI
 (`foreman --skill`).
 
@@ -24,8 +25,10 @@ task by what it does.
 
 ## The order
 
-1. Burn-down: yesterday's filed, closed and landed counts, the open count, and
-   the days to empty at that rate.
+1. Burn-down, from `foreman burndown --json`: the filed, closed and landed
+   counts of the last day, the open count, and the days to empty at the last 14
+   days' rates. A null `daysToEmpty` means never: filing keeps up with landing.
+   When the command fails, report its message instead of the counts, and go on.
 2. Every parked task and open question. Before you ask, merge the duplicates. Two
    open questions are duplicates when one answer settles both, because they ask
    the operator to make the same choice. A similar choice is a different one, as

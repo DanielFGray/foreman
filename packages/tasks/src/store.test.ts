@@ -174,6 +174,26 @@ layer(SeededStore)("the seeded store", (it) => {
       }),
     );
 
+    it.effect("closedAt is set by a move into done or canceled and cleared on reopen", () =>
+      Effect.gen(function* () {
+        const tasks = yield* Tasks;
+        const add = (status: "open" | "done") =>
+          tasks.add({ title: `closure ${status}`, project: "closures", status });
+        const closedAt = (id: string) =>
+          tasks.require(id).pipe(Effect.map((item) => item.closedAt));
+        const done = yield* add("open");
+        const canceled = yield* add("open");
+        expect(yield* closedAt(done)).toEqual(Option.none());
+        yield* tasks.send(done, "done");
+        yield* tasks.send(canceled, "cancel");
+        expect(Option.isSome(yield* closedAt(done))).toBe(true);
+        expect(Option.isSome(yield* closedAt(canceled))).toBe(true);
+        yield* tasks.send(done, "open");
+        expect(yield* closedAt(done)).toEqual(Option.none());
+        expect(Option.isSome(yield* closedAt(yield* add("done")))).toBe(true);
+      }),
+    );
+
     it.effect("label and unlabel create the label in the item's project", () =>
       Effect.gen(function* () {
         const tasks = yield* Tasks;
@@ -330,6 +350,33 @@ describe("the migrator", () => {
             expect(tables).toContain("logs");
             expect(tables).toContain("deps");
             expect(tables).toContain("projects");
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("dates the closed items of an older store at their last change", () =>
+    withTempDir((made) =>
+      Effect.gen(function* () {
+        const path = join(made, "older.db");
+        const before = new Database(path);
+        before.exec(`
+        CREATE TABLE items (id TEXT PRIMARY KEY, project TEXT NOT NULL, type TEXT NOT NULL,
+          title TEXT NOT NULL, description TEXT, status TEXT NOT NULL, priority INTEGER,
+          parent_id TEXT, created_at DATETIME, updated_at DATETIME, definition_of_done TEXT);
+        INSERT INTO items (id, project, type, title, status, updated_at) VALUES
+          ('ts-done', 'p', 'task', 'd', 'done', '2026-01-02 03:04:05'),
+          ('ts-open', 'p', 'task', 'o', 'open', '2026-01-02 03:04:05');
+      `);
+        before.close();
+        yield* Effect.void.pipe(Effect.provide(connectionAt(path)));
+        yield* withReadonly(path, (sqlite) =>
+          Effect.sync(() => {
+            expect(sqlite.query("SELECT id, closed_at FROM items ORDER BY id").all()).toEqual([
+              { id: "ts-done", closed_at: "2026-01-02 03:04:05" },
+              { id: "ts-open", closed_at: null },
+            ]);
           }),
         );
       }),
