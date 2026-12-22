@@ -24,6 +24,7 @@ import {
   performKill,
   performOnboard,
   performPreview,
+  performOverrule,
   performCancel,
   performRelease,
   performRequeueFresh,
@@ -194,6 +195,10 @@ export const taskComplete = (input: { readonly id: string; readonly reason: stri
     performComplete(dispatcher, row, input.reason),
   );
 
+/** Reopen a question foreman answered from an earlier decision. */
+export const taskOverrule = (input: { readonly id: string }) =>
+  runAction("overrule", input.id, performOverrule);
+
 /** Start a fresh agent where a worker vanished. */
 export const taskRetry = (input: { readonly id: string }) =>
   runAction("retry", input.id, performRetry);
@@ -321,6 +326,8 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
           ),
         ),
       );
+    case "overrule":
+      return keyOnly(taskOverrule);
     case "retry":
       return keyOnly(taskRetry);
     case "release":
@@ -704,7 +711,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
     }
     if (named._tag === "NoBlocker") {
       return yield* new Refused({
-        detail: `no open task blocks ${args.id}, so ${args.name} would leave it ready at once. ${named.reason === "decision" ? `File the question first (foreman add "<question>" -p ${named.project} -l question), then run foreman blocks <question id> ${args.id}` : `Run foreman blocks <prerequisite id> ${args.id} first`}`,
+        detail: `no open task blocks ${args.id}, so ${args.name} would leave it ready at once. ${named.reason === "decision" ? `File the question first (foreman add "<question>" -p ${named.project} -l question), then run foreman blocks <question id> ${args.id}. A question that is already done has its answer on its log (foreman show <question id>): go on with it` : `Run foreman blocks <prerequisite id> ${args.id} first`}`,
       });
     }
     if (named._tag === "Conflicts") {

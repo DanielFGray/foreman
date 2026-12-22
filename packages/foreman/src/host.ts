@@ -12,6 +12,7 @@ import { Array as Arr, Context, Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import { fileURLToPath } from "node:url";
 import { settingsLayer, Settings } from "./config.ts";
+import { DecisionJudge } from "./decision-judge.ts";
 import { Dispatcher, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
 import { Fleet } from "./fleet.ts";
 import { HcFleet } from "./hc.ts";
@@ -68,6 +69,7 @@ const servicesOn = <QE, QR>(quota: Layer.Layer<Quota, QE, QR>) =>
       quota,
       Machine.Default,
       Repository.Default,
+      DecisionJudge.layer,
       Signals.live,
       logging(),
       telemetry.pipe(Layer.provide(settingsLayer)),
@@ -125,6 +127,7 @@ export const uiServicesOn = <E, R, QE, QR, SE, SR, LE, LR>(
     Prompts.Default,
     quota,
     Machine.Default,
+    DecisionJudge.layer,
     Registry.layerSql,
     ModelCatalog.Default,
   ).pipe(

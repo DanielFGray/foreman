@@ -52,7 +52,8 @@ export type DecisionKind =
   | "orphaned workspace"
   | "dispatch failed"
   | "exit gone"
-  | "landing returned";
+  | "landing returned"
+  | "answered from a decision";
 
 /**
  * Which kind of decision a row is, from the task's status.
@@ -72,15 +73,17 @@ export const decisionKind = (
 ): DecisionKind =>
   cause?._tag === "DispatchFailed"
     ? "dispatch failed"
-    : cause?._tag === "ExitGone"
-      ? "exit gone"
-      : cause?._tag === "LandingReturned"
-        ? "landing returned"
-        : reviewedBy(task) !== undefined
-          ? "reviewer vanished"
-          : task.status === "in_progress"
-            ? "author vanished"
-            : "orphaned workspace";
+    : cause?._tag === "Answered"
+      ? "answered from a decision"
+      : cause?._tag === "ExitGone"
+        ? "exit gone"
+        : cause?._tag === "LandingReturned"
+          ? "landing returned"
+          : reviewedBy(task) !== undefined
+            ? "reviewer vanished"
+            : task.status === "in_progress"
+              ? "author vanished"
+              : "orphaned workspace";
 
 /**
  * Whether an open review run has no live reviewer behind it, so it is stale.
@@ -213,6 +216,8 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   // The branch is approved but will not land. An agent can merge the trunk into
   // it, or the operator can drop the branch and start over or stop.
   "landing returned": ["intervene", "requeueFresh", "cancel"],
+  // The question is closed, so only taking the answer back is left.
+  "answered from a decision": ["overrule"],
 };
 
 /** The commands that are meaningful for this exact row, not just its column. */
@@ -276,6 +281,7 @@ export const actionsFor = (
       Match.when("onboard", () => row.project !== undefined && row.reason === "dirty"),
       Match.when("adopt", () => row.unreviewed !== undefined),
       Match.when("preview", () => row.preview !== undefined),
+      Match.when("overrule", () => row.task !== undefined),
       Match.exhaustive,
     ),
   );

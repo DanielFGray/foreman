@@ -27,4 +27,5 @@ edit the record that holds it.
 - Events: `docs/design/events.md`, `docs/design/reactive-dispatcher.md`.
 - Harnesses and agent rules: `docs/design/harness-integrations.md`.
 - The morning checkup: `docs/design/checkup.md`.
+- Answering a question from a recorded operator decision: `docs/design/chief-of-staff.md`.
 - Intake sessions, forked agent blocks and fan-out: `docs/design/intake.md`.

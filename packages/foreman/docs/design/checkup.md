@@ -38,6 +38,10 @@ A different version could rewrite the policy file with a different schema.
 
 While it is blocked on a question, the `needs-you` plugin lists it first.
 
+A question that an earlier answer covers is answered before the operator sees
+it, and the checkup reports it with the chance to overrule
+(`docs/design/chief-of-staff.md`).
+
 ## The burn-down
 
 The checkup opens with `foreman burndown --json` (`src/burndown.ts`), a read of

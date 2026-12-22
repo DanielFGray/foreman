@@ -20,6 +20,7 @@ export const ACTIONS_LIST = [
   "onboard",
   "adopt",
   "preview",
+  "overrule",
 ] as const;
 
 /** Something an operator does to one row. */
@@ -51,6 +52,7 @@ export const KEY_ONLY_ACTIONS = [
   "onboard",
   "adopt",
   "preview",
+  "overrule",
 ] as const satisfies ReadonlyArray<Action>;
 
 /**
@@ -58,6 +60,7 @@ export const KEY_ONLY_ACTIONS = [
  * page's button, so the operator reads the effect before choosing.
  */
 export const ACTION_HELP: Record<Action, string> = {
+  overrule: "Reopen a question foreman answered from your earlier decision",
   complete: "Close a queued task by hand, without a workspace or a landing",
   retry: "Start a fresh agent where a worker vanished",
   release:

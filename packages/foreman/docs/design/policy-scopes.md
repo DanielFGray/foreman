@@ -73,10 +73,11 @@ parent has no record of the caller that started it.
 | --- | --- |
 | `updatePolicy`: slots, mode, fallback, schedules, project registration | operator |
 | `updateQueue`: `foreman queue add`, `rm`, `move` | operator, checkup |
+| `foreman answer` (`docs/design/chief-of-staff.md`) | operator, checkup |
 
 Writes outside the policy file are gated where they start: `dispatch`,
 `add --dispatch`, `submit` and a protected-landing decision admit the operator
-only. The checkup's other grants (close a question, open or cancel a proposal,
+only, and `foreman answer` refuses a worker. The checkup's other grants (close a question, open or cancel a proposal,
 descend a park, merge a question, prune a batch) have no caller gate in foreman:
 they are task store writes through `tasks`, `foreman merge-question` and
 `foreman prune-cancel`, and `foreman descend` runs through the dispatcher's

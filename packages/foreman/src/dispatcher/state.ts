@@ -2,6 +2,7 @@ import {
   Context,
   Effect,
   type Exit,
+  FiberHandle,
   FiberMap,
   FileSystem,
   Option,
@@ -93,6 +94,8 @@ export interface DispatcherStateShape {
   readonly forgeStalled: Ref.Ref<ReadonlyMap<string, string>>;
   /** Each project's proving fiber and the results it handed back. */
   readonly proofs: Proofs;
+  /** The running check of open questions against recorded decisions, at most one. */
+  readonly checking: FiberHandle.FiberHandle<void>;
   /** Whether the accounts have been read at all yet. */
   readonly everProbed: Ref.Ref<boolean>;
   /** The queue that wakes the loop after a command. */
@@ -132,6 +135,7 @@ export const makeDispatcherState = Effect.gen(function* () {
     results: yield* Ref.make<ReadonlyMap<string, Proved>>(new Map()),
   };
   const everProbed = yield* Ref.make(false);
+  const checking = yield* FiberHandle.make<void>();
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
   return {
@@ -141,6 +145,7 @@ export const makeDispatcherState = Effect.gen(function* () {
     idleSince,
     forgeStalled,
     proofs,
+    checking,
     everProbed,
     wake,
     signedOut,

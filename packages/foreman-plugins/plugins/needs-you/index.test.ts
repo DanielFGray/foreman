@@ -100,7 +100,11 @@ describe("needs you", () => {
     Effect.gen(function* () {
       const view = {
         ...reading([]),
-        alerts: [alert({ scope: "task", key: "ts-2", project: "demo", text: "x" }), alert({})],
+        alerts: [
+          alert({ scope: "task", key: "ts-2", project: "demo", text: "x" }),
+          alert({}),
+          alert({ key: "ts-3", project: "demo", text: "y", actions: ["overrule"] }),
+        ],
       };
       const commands: Array<unknown> = [];
       const patches: Array<Op> = [];
@@ -124,7 +128,7 @@ describe("needs you", () => {
       yield* until(
         () =>
           patches.some(
-            (op) => op._tag === "Prop" && op.name === "title" && op.value === "needs you · 3",
+            (op) => op._tag === "Prop" && op.name === "title" && op.value === "needs you · 4",
           ) && patches.some((op) => op._tag === "Prop" && op.name === "figure" && op.value !== ""),
         "the rows and their title",
       );
@@ -135,7 +139,7 @@ describe("needs you", () => {
         return found?._tag === "Prop" ? found.value : undefined;
       };
       expect(patches).toContainEqual(
-        expect.objectContaining({ _tag: "Prop", name: "title", value: "needs you · 3" }),
+        expect.objectContaining({ _tag: "Prop", name: "title", value: "needs you · 4" }),
       );
       const lines = patches.flatMap((op) =>
         op._tag === "Create" && op.tag === "line" ? [op.id] : [],
@@ -143,20 +147,24 @@ describe("needs you", () => {
       expect(lines.map((id) => [prop(id, "mark"), prop(id, "text"), prop(id, "wrap")])).toEqual([
         ["status_blocked", "x · demo", true],
         ["status_blocked", "dispatcher stopped", true],
+        ["status_blocked", "y · demo", true],
         ["status_blocked", "blocked · t9", true],
       ]);
       // The terminal has waited since 1 ms after the epoch: its age is in days.
-      expect(prop(lines[2]!, "figure")).toEqual(expect.stringMatching(/^\d+d \d+h$/));
+      expect(prop(lines[3]!, "figure")).toEqual(expect.stringMatching(/^\d+d \d+h$/));
       expect(prop(lines[0]!, "figure")).toBe("");
       const listening = patches.flatMap((op) => (op._tag === "Listen" ? [op.id] : []));
-      expect(listening).toEqual([lines[0]!, lines[2]!]);
-      const buttons = [lines[0]!, lines[2]!];
+      expect(listening).toEqual([lines[0]!, lines[2]!, lines[3]!]);
+      const buttons = [lines[0]!, lines[3]!, lines[2]!];
       wire.event(buttons[0]!, "click", {});
       wire.event(buttons[1]!, "click", {});
-      yield* until(() => commands.length === 2, "both clicks' commands");
+      wire.event(buttons[2]!, "click", {});
+      yield* until(() => commands.length === 4, "every click's commands");
       expect(commands).toEqual([
         { _tag: "PanToTask", project: "demo", id: "ts-2" },
         { _tag: "FocusTerminal", address: "t9" },
+        { _tag: "PanTo", project: "demo" },
+        { _tag: "Select", selection: { _tag: "Task", id: "ts-3", project: "demo" } },
       ]);
       yield* Scope.close(scope, Exit.void);
     }),

@@ -72,6 +72,7 @@ import {
   taskRelease,
   taskRequeueFresh,
   taskRetry,
+  taskOverrule,
   taskTakeOver,
   taskUnassign,
 } from "./commands.ts";
@@ -647,6 +648,8 @@ const runRowAction = (id: string, action: RowAction) =>
         return yield* Effect.asVoid(taskKill({ id, reason: action.reason }));
       case "intervene":
         return yield* Effect.asVoid(taskIntervene({ id, how: action.how, rung: action.rung }));
+      case "overrule":
+        return yield* Effect.asVoid(taskOverrule({ id }));
       case "retry":
         return yield* Effect.asVoid(taskRetry({ id }));
       case "release":

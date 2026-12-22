@@ -38,6 +38,7 @@ import { makeReading } from "./reading.ts";
 import { makeRunActions } from "./run-actions.ts";
 import { makeSubmit } from "./submit.ts";
 import { makeWorkspaces } from "./workspaces.ts";
+import { makeDecisionAnswers } from "./decision-answers.ts";
 
 /**
  * The commands a dashboard, the CLI and a coordinator give the dispatcher.
@@ -54,6 +55,7 @@ export const makeCommands = Effect.gen(function* () {
   const paths = yield* Paths;
   const dispatcherState = yield* DispatcherState;
   const state = dispatcherState.fleet;
+  const decisionAnswers = yield* makeDecisionAnswers;
   const { commanded } = yield* makePolicyModule;
   const { clearFailure } = yield* makeFailures;
   const {
@@ -325,6 +327,9 @@ export const makeCommands = Effect.gen(function* () {
           yield* tracker.log(task.id, agentLog("author", rung, agent));
         }),
       ),
+
+    /** Reopens a question foreman answered from an earlier decision. */
+    overrule: (question: Item) => commanded(decisionAnswers.overrule(question.id)),
 
     /** Hands a task back to the queue and takes its workspace down. */
     release: (task: Item) =>

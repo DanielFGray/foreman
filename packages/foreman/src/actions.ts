@@ -48,6 +48,9 @@ export const performIntervene = (
 export const performRetry = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.task ? dispatcher.retry(row.task) : undefined;
 
+export const performOverrule = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
+  row.task ? dispatcher.overrule(row.task) : undefined;
+
 export const performRelease = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.task ? dispatcher.release(row.task) : undefined;
 

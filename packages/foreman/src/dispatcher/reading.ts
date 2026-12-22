@@ -29,6 +29,7 @@ import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
 import { dispatchFrom } from "./dispatch-plan.ts";
+import { makeDecisionAnswers } from "./decision-answers.ts";
 import type { Idleness } from "./idle.ts";
 
 /** The tick's ladder and reviewers, or why they cannot dispatch. */
@@ -62,6 +63,7 @@ export const makeReading = Effect.gen(function* () {
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
   const { readFailures } = yield* makeFailures;
+  const decisionAnswers = yield* makeDecisionAnswers;
 
   /** The tasks that can fail a dispatch, and their tally from the task logs. */
   const failuresOf = (observation: Observation) =>
@@ -423,6 +425,7 @@ export const makeReading = Effect.gen(function* () {
         ),
       );
       const failedDecisions = failureDecisions(failed, failedItems);
+      const answered = yield* decisionAnswers.rows(observation.projects, current.policy);
 
       // The GitHub repo of each project whose checkout is on GitHub, whatever
       // its tracker: the same read the pull-request landing makes, cached per
@@ -474,7 +477,7 @@ export const makeReading = Effect.gen(function* () {
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.
         landed: landedColumn(landed, now, settings.landedWindow),
-        decisions: [...current.decisions, ...failedDecisions],
+        decisions: [...current.decisions, ...failedDecisions, ...answered],
         repos,
         availableMemory: Option.getOrUndefined(availableMemory),
         power: Option.getOrUndefined(power),

@@ -14,9 +14,10 @@ import {
 import { Tracker, logText } from "./tracker.ts";
 import { projectList } from "./project-command.ts";
 import { mergeQuestion } from "./merge-question.ts";
+import { ANSWERED_LINE, DECISION_LINE, recordDecision } from "./decision-answer.ts";
 import { cancelPruneCandidate, idleDaysOf, readPruneBatch } from "./prune-candidates.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
-import { TASK_ENV } from "./fleet.ts";
+import { Fleet, TASK_ENV } from "./fleet.ts";
 import { policyPath, readPolicy, updateQueue } from "./policy-file.ts";
 import { addToQueue, moveInQueue, removeFromQueue } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
@@ -331,6 +332,10 @@ export const logCommand = Command.make("log", { id, message }, (args) =>
   Effect.gen(function* () {
     const text = yield* prose(args.message);
     if (text.trim() === "") return yield* new Refused({ detail: "the message is empty" });
+    // These lines are read as fact by the answer from a recorded decision.
+    if ([DECISION_LINE, ANSWERED_LINE].some((line) => text.trim().startsWith(line))) {
+      return yield* new Refused({ detail: "only `foreman answer` and foreman write this line" });
+    }
     const caller = yield* callerRun;
     if (caller === undefined || args.id !== process.env[TASK_ENV]) {
       return yield* (yield* Tracker).log(args.id, text.trim());
@@ -377,6 +382,30 @@ export const mergeQuestionCommand = Command.make("merge-question", { duplicate, 
 ).pipe(
   Command.withDescription(
     "Move a duplicate question's blocks edges to an open question and cancel it; after a failure, run it again",
+  ),
+);
+
+const question = Argument.String("question").pipe(
+  Argument.withDescription("The open question the operator answered"),
+);
+const answer = Argument.String("answer").pipe(
+  Argument.withDescription("The operator's answer, naming the choice; - reads stdin"),
+);
+
+export const answerCommand = Command.make("answer", { question, answer }, (args) =>
+  Effect.gen(function* () {
+    // What this records answers later questions, so an agent at work may not write it.
+    if ((yield* (yield* Fleet).callerRole) === "worker") {
+      return yield* new Refused({ detail: "only the operator or the checkup records an answer" });
+    }
+    const text = (yield* prose(args.answer)).trim().replace(/\s+/g, " ");
+    if (text === "") return yield* new Refused({ detail: "the answer is empty" });
+    yield* recordDecision(yield* Tracker, args.question, text);
+    yield* Console.log(`answered ${args.question}`);
+  }),
+).pipe(
+  Command.withDescription(
+    "Record the operator's answer to a question and close it; later questions that name the same choice are answered from it",
   ),
 );
 

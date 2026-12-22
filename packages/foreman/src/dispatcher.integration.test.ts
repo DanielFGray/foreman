@@ -28,7 +28,7 @@ import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { factoryOf } from "./factory.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
-import { statusReading, subcommands, taskRetry } from "./commands.ts";
+import { statusReading, subcommands, taskOverrule, taskRetry } from "./commands.ts";
 import { holdLock, lockPath } from "./serve-lock.ts";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
@@ -120,7 +120,8 @@ import { logCommand } from "./store-commands.ts";
 import { callerFleet } from "./fleet-fixture.ts";
 import type { withHeavySlot } from "./heavy-queue.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
-import { HANG_GUARD, quiet } from "./test-wait.ts";
+import { HANG_GUARD, quiet, waitFor } from "./test-wait.ts";
+import { DecisionJudge } from "./decision-judge.ts";
 
 const now = new Date();
 
@@ -599,7 +600,10 @@ class World {
         );
       }),
     blocked: (id) => Effect.sync(() => this.blockedNow(id)),
-    dependents: () => Effect.die("unused"),
+    dependents: (id) =>
+      Effect.sync(() =>
+        this.edges.filter((edge) => edge.dependsOn === id).map((edge) => edge.item),
+      ),
     unblock: () => Effect.die("unused"),
     ready: () => Effect.die("unused"),
     url: () => Effect.succeedNone,
@@ -641,8 +645,17 @@ class World {
       this.write("tracker.cancel", () =>
         this.update(id, (task) => ({ ...task, status: "canceled" })),
       ),
-    label: () => Effect.die("unused"),
-    unlabel: () => Effect.die("unused"),
+    label: (id, label) =>
+      this.write("tracker.label", () =>
+        this.update(id, (task) => ({ ...task, labels: [...task.labels, label] })),
+      ),
+    unlabel: (id, label) =>
+      this.write("tracker.unlabel", () =>
+        this.update(id, (task) => ({
+          ...task,
+          labels: task.labels.filter((one) => one !== label),
+        })),
+      ),
     relabel: () => Effect.die("unused"),
     edit: () => Effect.die("unused"),
     setPriority: () => Effect.die("unused"),
@@ -1336,6 +1349,7 @@ const layerFor = (
   signals: Layer.Layer<Signals> = Signals.silent,
   quota = quotaSpending([]),
   prompts: Layer.Layer<Prompts> = promptText,
+  judge: Layer.Layer<DecisionJudge> = noJudge,
 ) =>
   Layer.provideMerge(
     Dispatcher.Default,
@@ -1350,9 +1364,15 @@ const layerFor = (
       fakeMachine,
       Layer.merge(prompts, paths),
       signals,
+      judge,
       BunServices.layer,
     ),
   );
+
+/** For the tests with no recorded decision, which never reach the model. */
+const noJudge = Layer.succeed(DecisionJudge, {
+  judge: () => Effect.die("unused"),
+});
 
 const tick = (world: World) =>
   Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world)));
@@ -1417,6 +1437,124 @@ const logForRun = (world: World, id: string, run: number, note: string) =>
         }
       }),
   );
+
+describe("a question a recorded decision covers", () => {
+  it.live("is answered by a tick, shows as a decision row, and overrule reopens it", () =>
+    Effect.gen(function* () {
+      const decided = {
+        ...item("ts-decided", "done", ["question"]),
+        title: "Which database for release storage?",
+      };
+      const question = {
+        ...item("ts-asked", "open", ["question"]),
+        title: "What database holds release storage?",
+      };
+      const world = new World(decided);
+      world.tasks.set(question.id, question);
+      world.tasks.set("ts-waiter", item("ts-waiter", "open", []));
+      world.edges.push({ item: "ts-waiter", dependsOn: question.id });
+      world.logs.push([decided.id, "Operator decision: Use sqlite."]);
+      let asked = 0;
+      const judge = Layer.succeed(DecisionJudge, {
+        judge: () => Effect.sync(() => (asked++, { match: decided.id })),
+      });
+
+      const layers = () =>
+        layerFor(world, undefined, undefined, undefined, undefined, undefined, judge);
+
+      const rowOf = Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+          Effect.map((state) =>
+            rowsForView("attention", state).find((row) => row.key === question.id),
+          ),
+        ),
+      );
+      const row = yield* Effect.gen(function* () {
+        yield* rowOf;
+        yield* waitFor(
+          Effect.sync(() => world.tasks.get(question.id)?.status === "done"),
+          "the question to close",
+        );
+        return yield* rowOf;
+      }).pipe(Effect.provide(layers()));
+
+      expect(asked).toBe(1);
+      expect(row?.label).toContain("answered from a decision");
+      expect(row?.detail).toContain("answered from decision ts-decided");
+      expect(actionsFor("decisions", row)).toEqual(["overrule"]);
+
+      yield* taskOverrule({ id: question.id }).pipe(Effect.provide(layers()));
+      expect(world.tasks.get(question.id)).toMatchObject({ status: "open", labels: ["question"] });
+      expect(world.blockedNow("ts-waiter")).toBe(true);
+    }),
+  );
+
+  it.live("shows its row only while a task that waits for it is unfinished", () =>
+    Effect.gen(function* () {
+      const question = item("ts-asked", "done", ["question", "answered-from:ts-decided"]);
+      const world = new World(question);
+      const rows = Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+          Effect.map((state) =>
+            rowsForView("attention", state).filter((row) => row.key === question.id),
+          ),
+        ),
+      ).pipe(Effect.provide(layerFor(world)));
+
+      expect(yield* rows).toEqual([]);
+      world.edges.push({ item: "ts-waiter", dependsOn: question.id });
+      for (const status of ["done", "canceled"] as const) {
+        world.tasks.set("ts-waiter", item("ts-waiter", "open", []));
+        expect(yield* rows).toHaveLength(1);
+        world.tasks.set("ts-waiter", item("ts-waiter", status, []));
+        expect(yield* rows).toEqual([]);
+      }
+    }),
+  );
+
+  it.live("is not checked while its project is paused", () =>
+    Effect.gen(function* () {
+      const decided = {
+        ...item("ts-decided", "done", ["question"]),
+        title: "Which database for release storage?",
+      };
+      const question = {
+        ...item("ts-asked", "open", ["question"]),
+        title: "What database holds release storage?",
+      };
+      const world = new World(decided);
+      world.tasks.set(question.id, question);
+      world.logs.push([decided.id, "Operator decision: Use sqlite."]);
+      let asked = 0;
+      const judge = Layer.succeed(DecisionJudge, {
+        judge: () => Effect.sync(() => (asked++, { match: null })),
+      });
+      const layers = layerFor(world, undefined, undefined, undefined, undefined, undefined, judge);
+      const ticked = Dispatcher.use((dispatcher) => dispatcher.tick);
+
+      usePolicy({ projects: { test: { paused: true } } });
+      yield* Effect.gen(function* () {
+        yield* ticked;
+        // fixed wait: no event says that no check started
+        yield* Effect.sleep("100 millis");
+      }).pipe(Effect.provide(layers));
+      expect(asked).toBe(0);
+      expect(world.logs).toHaveLength(1);
+
+      // The same world, running: the check the pause held back is made.
+      usePolicy({ projects: { test: { paused: false } } });
+      yield* Effect.gen(function* () {
+        yield* ticked;
+        yield* waitFor(
+          Effect.sync(() => asked === 1),
+          "the question to be checked",
+        );
+      }).pipe(Effect.provide(layers));
+    }),
+  );
+});
 
 describe("an agent's writes for its run", () => {
   it.live(
@@ -5181,6 +5319,7 @@ describe("quota probing", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         // A rung whose login names its account is one the gate can ask about.
         seatsLayer([testRung("cheap", { harness: "opencode", model: "openai/gpt" })]),
         Layer.succeed(Fleet, world.fleet),
@@ -5252,6 +5391,7 @@ describe("a spent account and the reviewers", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seats,
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -6397,6 +6537,7 @@ describe("a usage wall", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(useLadder, useReviewers),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -6523,6 +6664,7 @@ describe("a usage wall", () => {
       const layer = Layer.provideMerge(
         Dispatcher.Default,
         Layer.mergeAll(
+          noJudge,
           seatsLayer(pooled, []),
           Layer.succeed(Fleet, world.fleet),
           Layer.succeed(Records, world.records),
@@ -6583,6 +6725,7 @@ describe("a usage wall", () => {
         Layer.provideMerge(
           Dispatcher.Default,
           Layer.mergeAll(
+            noJudge,
             seatsLayer(freeModels, reviewers),
             Layer.succeed(Fleet, current.fleet),
             Layer.succeed(Records, current.records),
@@ -8945,6 +9088,7 @@ describe("a reviewer that stops without naming an exit, and one that names retur
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(
           [
             testRung("low", { model: "a/low" }),
@@ -9411,6 +9555,7 @@ describe("a drawn pipeline", () => {
           Layer.provideMerge(
             Dispatcher.Default,
             Layer.mergeAll(
+              noJudge,
               seatsLayer([testRung("cheap"), testRung("dear", { level: 1 })]),
               Layer.succeed(Fleet, world.fleet),
               Layer.succeed(Records, world.records),
@@ -10172,6 +10317,7 @@ describe("foreman pipeline trace", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(ladder, reviewersOf(ladder)),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -10863,6 +11009,7 @@ describe("ladder levels", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(LEVELS),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -11832,6 +11979,7 @@ const ladderLayer = (world: World, ladder: Ladder) =>
   Layer.provideMerge(
     Dispatcher.Default,
     Layer.mergeAll(
+      noJudge,
       seatsLayer(ladder),
       Layer.succeed(Fleet, world.fleet),
       Layer.succeed(Records, world.records),
@@ -12080,6 +12228,7 @@ describe("the work queue and fallback", () => {
       const layer = Layer.provideMerge(
         Dispatcher.Default,
         Layer.mergeAll(
+          noJudge,
           seatsLayer(
             [
               testRung("cheap", { harness: "opencode", model: "openai/gpt" }),
