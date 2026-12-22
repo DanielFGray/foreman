@@ -38,6 +38,27 @@ A different version could rewrite the policy file with a different schema.
 
 While it is blocked on a question, the `needs-you` plugin lists it first.
 
+## Duplicate questions
+
+Several tasks can each file a question about one choice. The checkup merges them
+before it asks, so the operator decides once. The agent judges sameness, because
+the questions are worded by different authors and share few words, and a wrong
+merge gives a task an answer to another question. The rule is strict for that
+reason (`prompts/checkup.md`).
+
+`foreman merge-question <duplicate> <kept>` makes the writes
+(`src/merge-question.ts`). Each waiting task moves to the kept question and gets
+a log entry that names it, so its next agent finds the answer. The duplicate is
+canceled with a pointer. The writes are one transaction, and the store refuses a
+later block on a canceled question, so an agent cannot attach to the duplicate
+and go on unheld. The duplicate and the waiting tasks may be in other projects
+than the kept question. The command works for the tasks tracker only: the GitHub
+and Linear reads list one project's edges, so a move would release the tasks
+they miss.
+
+The merge happens at the checkup. A question that reaches the operator before
+then, from an agent's question tool, is not merged.
+
 ## The prune batch
 
 The batch is read, not remembered. `foreman prune-candidates` lists the
