@@ -22,6 +22,7 @@ edit the record that holds it.
 - Front ends, views and actions: `docs/design/front-ends.md`, `docs/web-ui.md`,
   `docs/factory.md`, `docs/attention.md`.
 - Plugins and panels: `docs/design/plugins.md`, `docs/design/panels.md`.
+- The floor pane: `docs/design/floor.md`.
 - Command and composite blocks: `docs/command-blocks.md`, `docs/composite-blocks.md`.
 - Trackers: `docs/issue-trackers.md`. Heavy runs: `docs/heavy.md`.
 - Events: `docs/design/events.md`, `docs/design/reactive-dispatcher.md`.

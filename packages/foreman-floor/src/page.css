@@ -1,0 +1,260 @@
+/* The colours are the program's own where it names them. */
+.foreman-floor {
+  --floor-line: var(--surface, #8886);
+  --floor-text: var(--text, CanvasText);
+  --floor-dim: var(--subtext, GrayText);
+  --floor-back: var(--mantle, Canvas);
+  --floor-on: var(--accent, Highlight);
+  --floor-bad: var(--red, #c0392b);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: var(--floor-text);
+}
+
+.foreman-floor .floor-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.foreman-floor .floor-strip button,
+.foreman-floor .floor-list button {
+  min-width: 24px;
+  padding: 1px 6px;
+}
+.foreman-floor .floor-stalls {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  color: var(--floor-dim);
+  scrollbar-width: none;
+}
+.foreman-floor .stall-working {
+  color: var(--floor-text);
+}
+.foreman-floor .stall-no-power,
+.foreman-floor .stall-output-full {
+  color: var(--floor-bad);
+}
+.foreman-floor .floor-note {
+  margin: 0;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--floor-bad);
+}
+.foreman-floor .floor-note:empty {
+  display: none;
+}
+
+/* `clip` and not `hidden`: a terminal that takes the keyboard must not scroll the floor to itself. */
+.foreman-floor .floor-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  contain: strict;
+}
+.foreman-floor .floor-view:focus-visible {
+  outline: 1px solid var(--floor-on);
+  outline-offset: -1px;
+}
+.foreman-floor .floor-world {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+/* One layer for the time of a move: the browser moves it and draws nothing again. */
+.foreman-floor .floor-world.moving {
+  will-change: transform;
+}
+.foreman-floor .floor-world.moving .floor-card {
+  pointer-events: none;
+}
+
+.foreman-floor .floor-wires {
+  position: absolute;
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+  fill: none;
+  stroke: var(--floor-dim);
+  pointer-events: none;
+}
+.foreman-floor .floor-wires .back {
+  stroke-dasharray: 4 3;
+  opacity: 0.6;
+}
+.foreman-floor .floor-wires .to-card {
+  stroke: var(--floor-on);
+  opacity: 0.6;
+}
+
+.foreman-floor .floor-block {
+  position: absolute;
+  --state: var(--floor-dim);
+}
+.foreman-floor .floor-roof {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--state);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--state) 18%, var(--floor-back));
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.foreman-floor .floor-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.foreman-floor .floor-wall {
+  display: none;
+}
+.foreman-floor .floor-tasks {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max(100%, 110px);
+  font-size: 9px;
+}
+.foreman-floor .floor-task {
+  overflow: hidden;
+  padding: 0 4px;
+  border-left: 2px solid var(--state);
+  background: var(--floor-back);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foreman-floor .floor-more {
+  color: var(--floor-dim);
+}
+
+.foreman-floor .state-running {
+  --state: var(--green, #1a7f37);
+}
+.foreman-floor .state-parked,
+.foreman-floor .state-gone {
+  --state: var(--floor-bad);
+}
+.foreman-floor .state-ended {
+  --state: var(--floor-on);
+}
+.foreman-floor .state-waiting,
+.foreman-floor .state-idle,
+.foreman-floor .state-blocked,
+.foreman-floor .state-landed,
+.foreman-floor .state-empty {
+  --state: var(--floor-dim);
+}
+
+/* From far off each block is a box as high as it is busy. */
+.foreman-floor .tilted,
+.foreman-floor .tilted .floor-line,
+.foreman-floor .tilted .floor-block {
+  transform-style: preserve-3d;
+}
+.foreman-floor .tilted .floor-tasks,
+.foreman-floor .tilted .floor-kind,
+.foreman-floor .tilted .floor-count {
+  display: none;
+}
+.foreman-floor .tilted .floor-roof {
+  border-radius: 0;
+  background: color-mix(in srgb, var(--state) 60%, var(--floor-back));
+  transform: translateZ(var(--rise));
+}
+.foreman-floor .tilted .floor-wall {
+  position: absolute;
+  display: block;
+}
+.foreman-floor .floor-wall.south {
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: var(--rise);
+  background: color-mix(in srgb, var(--state) 40%, var(--floor-back));
+  transform: rotateX(90deg);
+  transform-origin: top;
+}
+.foreman-floor .floor-wall.east {
+  top: 0;
+  left: 100%;
+  width: var(--rise);
+  height: 100%;
+  background: color-mix(in srgb, var(--state) 25%, var(--floor-back));
+  transform: rotateY(-90deg);
+  transform-origin: left;
+}
+
+.foreman-floor .floor-card {
+  position: absolute;
+  overflow: hidden;
+  border: 1px solid var(--floor-line);
+  border-radius: 6px;
+  background: var(--floor-back);
+}
+.foreman-floor .floor-card:focus-within {
+  border-color: var(--floor-on);
+}
+.foreman-floor .floor-card > header {
+  overflow: hidden;
+  height: 24px;
+  padding: 3px 8px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foreman-floor .floor-screen > * {
+  width: max-content;
+  transform-origin: 0 0;
+}
+
+.foreman-floor .floor-list {
+  position: absolute;
+  top: 30px;
+  right: 6px;
+  bottom: 6px;
+  width: min(360px, 80%);
+  overflow-y: auto;
+  border: 1px solid var(--floor-line);
+  border-radius: 6px;
+  background: var(--floor-back);
+  font-size: 12px;
+}
+.foreman-floor .floor-list header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: inherit;
+}
+.foreman-floor .floor-list ul {
+  margin: 0;
+  padding: 0 8px 8px;
+  list-style: none;
+}
+.foreman-floor .floor-list li {
+  padding: 2px 6px;
+  border-left: 2px solid var(--state);
+}

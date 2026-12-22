@@ -59,12 +59,10 @@ front end's own terminals, writes a plugin, and it appears while they work.
 - **Slots map to herdr places.** `hud.left`, `hud.right`, `hud.top` and
   `hud.bottom` dock on that edge of the herdr window; `hud.float` and `hud.overlay`
   are herdr overlays.
-- **The floor becomes a view.** Its tags name things (region, block, token,
-  belt, card), and the shared TypeScript view computes their positions. Herdr
-  draws them flat, beside the terminals, in place of its sidebar. The web page
-  draws them flat too, from
-  `projectFloor` in `packages/foreman/src/floor-view.ts`. Until herdr takes the
-  shared view, herdr keeps its factory mod.
+- **The floor becomes a pane.** A program that runs trellis plugins shows it from
+  `packages/foreman-floor` (`docs/design/floor.md`). It and the web page both
+  place the floor with `projectFloor` in `packages/foreman/src/floor-view.ts`.
+  Herdr keeps its factory mod.
 
 The design takes its plugin ideas from amux (a terminal multiplexer that
 foreman's author built before hc), and its rendering from `effect/ui`.

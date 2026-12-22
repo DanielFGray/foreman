@@ -5,6 +5,8 @@ node_modules
 out
 dist
 *.tgz
+# The packed dependency that package.json names by path.
+!vendor/trellis-*.tgz
 
 # code coverage
 coverage
