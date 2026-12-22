@@ -26,12 +26,11 @@ A run's world is made by `openWorld` (`packages/foreman/src/test-world.ts`):
   `PLAYWRIGHT_BROWSERS_PATH` names the operator's installed browsers
   (the operator's value, else `~/.cache/ms-playwright`), read before `HOME`
   moves. A run reads them and installs nothing.
-- **The operator's store variables are removed**: `FOREMAN_POLICY`,
-  `FOREMAN_PIPELINES`, `FOREMAN_DRAFTS`, `FOREMAN_COMMANDS`, `FOREMAN_CONFIG`,
-  `FOREMAN_FLOOR_LAYOUT` and `FOREMAN_STATE`. A dispatched agent carries them
-  from its operator, and a child of `foreman test-run` would otherwise read the
-  operator's stores. Vitest's global setup skips its own removal under
-  `test-run`, so the world's environment carries the removal for both entry points.
+- **The operator's store variables are removed** (`STORE_VARIABLES`). A
+  dispatched agent carries them from its operator, and a child of
+  `foreman test-run` would otherwise read the operator's stores. Vitest's
+  global setup opens no world under `test-run`, so the world's environment
+  carries the removal for both entry points.
 - **A git config of its own.** `GIT_CONFIG_GLOBAL` names a scratch config that
   holds only a test identity, and `GIT_CONFIG_NOSYSTEM` drops the system one.
   The operator's configs can run hooks on every commit, and a hook that cannot

@@ -10,6 +10,7 @@ import {
   closeWorld,
   dockerRemovalPlan,
   openWorld,
+  STORE_VARIABLES,
   withEnvironment,
   worldEnvironment,
 } from "./test-world.ts";
@@ -114,18 +115,9 @@ describe("worldEnvironment", () => {
       volumesBefore: null,
       browsers: "/b",
     };
-    const stores = [
-      "FOREMAN_POLICY",
-      "FOREMAN_PIPELINES",
-      "FOREMAN_DRAFTS",
-      "FOREMAN_COMMANDS",
-      "FOREMAN_CONFIG",
-      "FOREMAN_FLOOR_LAYOUT",
-      "FOREMAN_STATE",
-    ];
-    const inherited = Object.fromEntries(stores.map((key) => [key, `/operator/${key}`]));
+    const inherited = Object.fromEntries(STORE_VARIABLES.map((key) => [key, `/operator/${key}`]));
     const merged = withEnvironment(inherited, worldEnvironment(world));
-    for (const key of stores) expect(merged).not.toHaveProperty(key);
+    for (const key of STORE_VARIABLES) expect(merged).not.toHaveProperty(key);
   });
 
   test("removes the variables that point at the operator's own terminal", () => {
