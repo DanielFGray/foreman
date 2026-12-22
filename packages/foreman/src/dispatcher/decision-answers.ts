@@ -49,8 +49,9 @@ export const makeDecisionAnswers = Effect.gen(function* () {
     Effect.gen(function* () {
       // A paused project takes no step, though its rows are still read.
       const running = projects.filter((project) => !policy.projects[project.name]?.paused);
-      yield* Effect.forEach(yield* questionsIn(running, policy), (questions) =>
-        Effect.gen(function* () {
+      yield* Effect.forEach(
+        yield* questionsIn(running, policy),
+        Effect.fnUntraced(function* (questions) {
           // Read once a project for the whole check, and only when a question needs it.
           const decisions = yield* Effect.cached(decisionsIn(tracker, questions));
           yield* Effect.forEach(questions.filter(isOpenQuestion), (question) =>
