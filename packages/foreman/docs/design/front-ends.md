@@ -94,10 +94,11 @@ Agents read, log and file tasks with `foreman show <id>`, `foreman log <id> -`,
 `foreman list -p <project>` and `foreman add`, which route through
 `ProjectTracker`. A worker files but
 never dispatches: starting agents is the operator's, so `foreman dispatch` and
-`foreman add --dispatch` refuse a caller whose hc terminal, or a terminal it
-was started from, is not the operator (`Fleet.callerRole`), and `add` refuses before it files. `foreman policy`,
-`schedule` and `project` writes refuse every caller but the operator; `foreman
-queue add|rm|move` also admits the checkup (`docs/design/policy-scopes.md`, "Writes").
+`foreman add --dispatch` refuse every caller but the operator
+(`Fleet.callerRole`), and `add` refuses before it files. `foreman policy`,
+`schedule` and `project` writes refuse the same callers;
+`foreman queue add|rm|move` also admits the checkup
+(`docs/design/policy-scopes.md`, "Writes").
 
 `foreman --skill` prints `src/skill.md`, read at runtime like the prompts, so
 the usage an agent reads ships with the binary it describes.

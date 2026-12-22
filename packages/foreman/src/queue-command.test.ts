@@ -50,8 +50,8 @@ const storeLayer = Registry.layerSql.pipe(
 );
 
 /**
- * The command's services over the suite's store. A test picks the caller, a
- * fleet worker or not, so these are built per run.
+ * The command's services over the suite's store. A test picks the caller's
+ * role, so these are built per run.
  */
 const services = (role: CallerRole) =>
   Records.layer.pipe(

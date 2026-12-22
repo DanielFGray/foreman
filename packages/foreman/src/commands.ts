@@ -379,11 +379,11 @@ const dispatch = Command.make("dispatch", { id, rung }, (args) =>
 /** The part of the dispatcher that starts one queued task's author. */
 export type Dispatching = Pick<Dispatcher["Service"], "read" | "state" | "author">;
 
-/** The part of the fleet that says whether the caller is one of its workers. */
+/** The part of the fleet that says which party the caller acts for. */
 export type Caller = Pick<Fleet["Service"], "callerRole">;
 
 /**
- * Starts a queued task's author, unless the caller is a fleet worker.
+ * Starts a queued task's author, for the operator only.
  * `foreman dispatch` runs this; `foreman add --dispatch` makes the same check
  * before it files, then starts the author through `startAuthor`.
  */
