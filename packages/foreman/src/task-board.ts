@@ -1,7 +1,7 @@
 /**
  * The task board: what a front end shows and does with one project's tasks,
- * over foreman's own ports. The plugin host provides it to plugins as the
- * `Tracker` plugin service (`packages/foreman-plugins/src/foreman-tracker.ts`),
+ * over foreman's own ports. The plugin `foreman-tracker` provides it as the
+ * `Tracker` service (`packages/foreman-plugins/plugins/foreman-tracker`),
  * so a plugin never reads `~/.tasks` or runs a tracker's CLI.
  *
  * Every read and write goes through `ProjectTracker`, which routes by project

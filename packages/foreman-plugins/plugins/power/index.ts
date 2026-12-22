@@ -1,36 +1,33 @@
 /**
- * power: RAM as power, from foreman's factory reading (`power`). In slot
- * `hud.top`, a RAM meter (the share in use, used of total beside it) and a
- * button with the CPU, load and "no power" while the machine is under memory
- * pressure; a RAM figure on each terminal's card
- * with the processes behind it on hover, and a panel the button opens: the RAM
- * history at its levels, the leftover processes in checkouts, and what each
- * project line, task and terminal holds.
+ * power: RAM as power, from foreman's factory reading (`power`). The top strip
+ * has a RAM meter (the share in use, used of total beside it) with the CPU, the
+ * load and "no power" while the machine is under memory pressure. A panel in
+ * the right dock, open on demand, has the RAM history at its levels, the
+ * leftover processes in checkouts, and what each project line, task and
+ * terminal holds.
  *
  * Every rule (the thresholds, the sizes' text, the ranking, the pressure
  * states, the command that ends a leftover) is the herdr floor's own, shared
- * through `foreman-herdr/power-rules`. The panel shows facts: ending a
- * an orphan leftover is an action on the command card (`Offers`), on its task
- * when its folder is a task's worktree, else on its project. It asks for a
- * second click, and the command signals a pid only while it still carries the
- * name it was read with.
+ * through `foreman-herdr/power-rules`. The panel shows facts: ending an orphan
+ * leftover is an action on the command card (`Offers`), on its task when its
+ * folder is a task's worktree, else on its project. It asks for a second click,
+ * and the command signals a pid only while it still carries the name it was
+ * read with.
  */
-import { Effect, Option, Schema, Stream, SubscriptionRef } from "effect";
-import * as Command from "effect/ui/Command";
+import { Clock, Effect, Schema, Stream } from "effect";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
 import { killCommand } from "foreman-herdr/power-rules";
 import { Power, type PowerLeftover } from "foreman/power-view";
+import { definePlugin } from "trellis";
+import { component, panel, Panels } from "trellis/panels";
 import { Factory } from "../../src/foreman-client.ts";
-import { definePlugin } from "../../src/plugin-host.ts";
-import { viewOf } from "../../src/views.ts";
-import { component } from "../../src/vocabulary.ts";
-import { Offers, said, type Offer } from "../command-card/offers.ts";
+import { Offers, said, type Offer } from "../../src/offers.ts";
+import type { Selectable } from "../../src/selection.ts";
 import {
   GRAPH_H,
   GRAPH_W,
-  cardFigures,
   consumerLine,
   graphShapes,
   leftoverLines,
@@ -86,115 +83,113 @@ export const endLeftover = (
 };
 
 /**
- * The command-card offers to end leftovers: one per orphan (its folder was
- * removed, so nothing will use it) with a project, on its task when its folder
- * was a task's worktree, else on its project. A heavy run ends by itself, and
- * only its owner can say a running leftover is done, so neither is offered.
+ * The offers to end the leftovers of `selected`: one per orphan (its folder was
+ * removed, so nothing will use it), on its task when its folder was a task's
+ * worktree, else on its project. A heavy run ends by itself, and only its owner
+ * can say a running leftover is done, so neither is offered.
  */
 export const leftoverOffers = (
   power: typeof Power.Type | null,
+  selected: Selectable,
   run: RunProgram,
 ): ReadonlyArray<Offer> =>
-  (power?.leftovers ?? []).flatMap((one): ReadonlyArray<Offer> =>
-    one.project === null || one.kind !== "orphan"
-      ? []
-      : [
-          {
-            key: `power:${one.pid}`,
-            label: `end ${one.name} ${one.pid}`,
-            target:
-              one.task === null
-                ? { _tag: "Project", name: one.project }
-                : { _tag: "Task", id: one.task, project: one.project },
-            confirm: true,
-            needsNotes: false,
-            disabled: false,
-            run: () => endLeftover(run, one).pipe(Effect.map(said)),
-          },
-        ],
-  );
+  (power?.leftovers ?? [])
+    .filter(
+      (one) =>
+        one.kind === "orphan" &&
+        (selected._tag === "Task"
+          ? one.task === selected.id
+          : one.task === null && one.project === selected.name),
+    )
+    .map((one) => ({
+      key: `power:${one.pid}`,
+      label: `end ${one.name} ${one.pid}`,
+      confirm: true,
+      needsNotes: false,
+      disabled: false,
+      run: () => endLeftover(run, one).pipe(Effect.map(said)),
+    }));
 
-const Message = UiSchema.TaggedEnum({
-  Reading: {
-    power: Schema.NullOr(Power),
-    available: Schema.NullOr(Schema.Finite),
-    at: Schema.Finite,
-  },
-  Open: { open: Schema.Boolean },
-  Toggle: {},
-  Level: { index: Schema.Int },
-  Settled: {},
-});
+const Reading = {
+  power: Schema.NullOr(Power),
+  available: Schema.NullOr(Schema.Finite),
+  at: Schema.Finite,
+};
+const NO_READING = { power: null, available: null, at: 0 };
 
-/**
- * The view: `open` is the panel's state, shared by every client and by the
- * palette's command.
- */
-export const PowerView = (sources: {
-  readonly factory: Stream.Stream<FactoryView>;
-  readonly open: SubscriptionRef.SubscriptionRef<boolean>;
-}) => {
-  const Flip = Command.make("Flip", { args: {} }, () =>
-    SubscriptionRef.update(sources.open, (open) => !open).pipe(
-      // The flip reaches the view through the shared state's `Open`.
-      Effect.map(() => Message.Settled()),
+const readings = (factory: Stream.Stream<FactoryView>) =>
+  factory.pipe(
+    Stream.mapEffect((view) =>
+      Effect.map(Clock.currentTimeMillis, (at) => ({
+        power: view.power,
+        available: view.availableMemory,
+        at,
+      })),
     ),
+    // A reading that stops flowing is the plugin deactivating, not a failure to show.
+    Stream.catchCause(() => Stream.empty),
   );
-  return component({
-    name: "Power",
+
+const MeterMessage = UiSchema.TaggedEnum({ Reading });
+
+/** The machine's meter: the RAM in use, the CPU and the load. */
+export const PowerMeter = (factory: Stream.Stream<FactoryView>) =>
+  component({
+    name: "PowerMeter",
     props: Schema.Struct({}),
-    model: Schema.Struct({
-      power: Schema.NullOr(Power),
-      available: Schema.NullOr(Schema.Finite),
-      at: Schema.Finite,
-      open: Schema.Boolean,
-      level: Schema.Int,
-    }),
-    message: Message,
+    model: Schema.Struct(Reading),
+    message: MeterMessage,
     events: Schema.Never,
   }).make({
-    init: () => ({
-      power: null,
-      available: null,
-      at: 0,
-      open: false,
-      level: 0,
-    }),
+    init: () => NO_READING,
     update: ($, message) =>
-      Message.match(message, {
-        Reading: ({ power, available, at }) => $.evolve({ power, available, at }),
-        Open: ({ open }) => $.evolve({ open }),
-        Toggle: () => $.run(Flip.make({})),
-        Level: ({ index }) => $.evolve({ level: index }),
-        Settled: () => $.model,
-      }),
+      MeterMessage.match(message, { Reading: (reading) => $.evolve(reading) }),
     subscriptions: () => [
-      Subscription.make(
-        "factory",
-        sources.factory.pipe(
-          Stream.map((view) =>
-            Message.Reading({
-              power: view.power,
-              available: view.availableMemory,
-              at: Date.now(),
-            }),
-          ),
-          // A reading that stops flowing is the plugin deactivating, not a failure to show.
-          Stream.catchCause(() => Stream.empty),
-        ),
-      ),
-      Subscription.make(
-        "open",
-        SubscriptionRef.changes(sources.open).pipe(Stream.map((open) => Message.Open({ open }))),
-      ),
+      Subscription.make("factory", readings(factory).pipe(Stream.map(MeterMessage.Reading))),
     ],
     view: (h, model) => {
       const meter = machineMeter(model.power, model.available);
-      const power = model.power;
-      const figures = cardFigures(power).map((figure) =>
-        h.badge().address(figure.address).text(figure.text).role(figure.role).tip(figure.tip),
-      );
+      if (meter === null) return h.text("power: no reading").role("muted");
+      return h
+        .row(
+          h
+            .meter()
+            .label("ram")
+            .value(meter.used)
+            .figure(meter.figure)
+            .role(meter.role)
+            .wide(true)
+            .tip(meter.tip.join("\n")),
+          h.text(meter.line),
+        )
+        .gap(12);
+    },
+  });
 
+const PanelMessage = UiSchema.TaggedEnum({ Reading, Level: { index: Schema.Int } });
+
+/** What holds the machine's RAM, and its history. */
+export const PowerPanel = (factory: Stream.Stream<FactoryView>) =>
+  component({
+    name: "PowerPanel",
+    props: Schema.Struct({}),
+    model: Schema.Struct({ ...Reading, level: Schema.Int }),
+    message: PanelMessage,
+    events: Schema.Never,
+  }).make({
+    init: () => ({ ...NO_READING, level: 0 }),
+    update: ($, message) =>
+      PanelMessage.match(message, {
+        Reading: (reading) => $.evolve(reading),
+        Level: ({ index }) => $.evolve({ level: index }),
+      }),
+    subscriptions: () => [
+      Subscription.make("factory", readings(factory).pipe(Stream.map(PanelMessage.Reading))),
+    ],
+    view: (h, model) => {
+      const power = model.power;
+      const meter = machineMeter(power, model.available);
+      if (power === null || meter === null) return h.text("power: no reading").role("muted");
       const leftoverRow = (one: Leftover) =>
         h.stack(leftoverLines(one).map((line) => h.text(line)));
       const section = <T extends Consumer>(
@@ -209,82 +204,61 @@ export const PowerView = (sources: {
               rows.rows.map((row) => h.text(line(row))),
               rows.more > 0 ? h.text(`${rows.more} more`) : null,
             );
-      const panel = (power: typeof Power.Type, tip: ReadonlyArray<string>, state: string) => {
-        const rows = panelRows(power, model.at);
-        return h
-          .panel(
-            tip.map((line) => h.text(line)),
-            h
-              .select()
-              .options(levelNames(power))
-              .selected(model.level)
-              .on("select", (event) => Message.Level({ index: event.index })),
-            h.shapes().size(GRAPH_W, GRAPH_H).shapes(graphShapes(power, model.level)),
-            rows.leftovers.length === 0 && rows.hidden === 0
-              ? h.text("nothing runs without a terminal")
+      const rows = panelRows(power, model.at);
+      return h
+        .panel(
+          meter.tip.map((line) => h.text(line)),
+          h
+            .select()
+            .options(levelNames(power))
+            .selected(model.level)
+            .on("select", (event) => PanelMessage.Level({ index: event.index })),
+          h.shapes().size(GRAPH_W, GRAPH_H).shapes(graphShapes(power, model.level)),
+          rows.leftovers.length === 0 && rows.hidden === 0
+            ? h.text("nothing runs without a terminal")
+            : h.stack(
+                h.text("no input"),
+                rows.leftovers.map(leftoverRow),
+                rows.hidden > 0 ? h.text(`${rows.hidden} more under the minimum size`) : null,
+              ),
+          section("lines", rows.lines, (row) => consumerLine(row)),
+          section("tasks", rows.tasks, (row) => consumerLine(row)),
+          section("terminals", rows.terminals, (row) =>
+            consumerLine(row, `${row.task ?? row.project ?? row.name}  ${row.name}`),
+          ),
+          rows.kills === null
+            ? h.text("killed for memory: kernel log unreadable")
+            : rows.kills.length === 0
+              ? null
               : h.stack(
-                  h.text("no input"),
-                  rows.leftovers.map(leftoverRow),
-                  rows.hidden > 0 ? h.text(`${rows.hidden} more under the minimum size`) : null,
+                  h.text("killed for memory"),
+                  rows.kills.map((kill) => h.text(kill.line)),
                 ),
-            section("lines", rows.lines, (row) => consumerLine(row)),
-            section("tasks", rows.tasks, (row) => consumerLine(row)),
-            section("terminals", rows.terminals, (row) =>
-              consumerLine(row, `${row.task ?? row.project ?? row.name}  ${row.name}`),
-            ),
-            rows.kills === null
-              ? h.text("killed for memory: kernel log unreadable")
-              : rows.kills.length === 0
-                ? null
-                : h.stack(
-                    h.text("killed for memory"),
-                    rows.kills.map((kill) => h.text(kill.line)),
-                  ),
-          )
-          .title(`power: ${state === "ok" ? "grid steady" : state}`)
-          .gap(6);
-      };
-
-      return h.stack(
-        meter === null
-          ? h.text("power: no reading").role("muted")
-          : h
-              .row(
-                h
-                  .meter()
-                  .label("ram")
-                  .value(meter.used)
-                  .figure(meter.figure)
-                  .role(meter.role)
-                  .wide(true)
-                  .tip(meter.tip.join("\n")),
-                h.button().on("click", Message.Toggle()).children(meter.line),
-              )
-              .gap(12),
-        figures,
-        model.open && power !== null && meter !== null
-          ? panel(power, meter.tip, meter.state)
-          : null,
-      );
+        )
+        .title(`power: ${meter.state === "ok" ? "grid steady" : meter.state}`)
+        .gap(6);
     },
   });
-};
 
 /** The plugin; `run` ends a leftover, and a test passes one that touches no process. */
 export const powerPlugin = (run: RunProgram = runOnThisMachine) =>
   definePlugin({
     id: "power",
-    inject: { factory: Factory, offers: Offers },
-    activate: (context, { factory, offers }) =>
+    inject: { factory: Factory, offers: Offers, panels: Panels },
+    activate: ({ factory, offers, panels }) =>
       Effect.gen(function* () {
-        yield* offers.offer(factory.pipe(Stream.map((view) => leftoverOffers(view.power, run))));
-        const open = yield* SubscriptionRef.make(false);
-        yield* context.command({
-          id: "toggle",
-          title: "power: show or hide the RAM panel",
-          run: SubscriptionRef.update(open, (shown) => !shown).pipe(Effect.as(Option.none())),
-        });
-        yield* context.view(viewOf("power", "hud.top", "Power", PowerView({ factory, open })));
+        yield* offers.add((selected) =>
+          factory.pipe(Stream.map((view) => leftoverOffers(view.power, selected, run))),
+        );
+        yield* panels.add(
+          panel({ name: "meter", slot: "top", title: "Memory" }, PowerMeter(factory)),
+        );
+        yield* panels.add(
+          panel(
+            { name: "panel", slot: "right", title: "Power", onDemand: true },
+            PowerPanel(factory),
+          ),
+        );
       }),
   });
 

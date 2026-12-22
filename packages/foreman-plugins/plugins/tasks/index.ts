@@ -3,13 +3,12 @@
  *
  * Both views read one set of tasks (the task graph the fleet publishes), one
  * filter (`state.ts`) and one selection, so switching view keeps what the
- * operator searched for and picked. The panel shows the camera's project and
- * the projects the operator pins; with neither it shows every project.
+ * operator searched for and picked. The panel shows the project the operator
+ * selected last and the projects they pin; with neither it shows every project.
  *
- * A row or a node only selects: it asks the canvas to select the task
- * (`Select`), and the canvas's selection is the one selection, so a dot on the
- * floor highlights its row and a row opens the same detail panel
- * (`../task-detail`) that a dot does. The panel writes only to add a task,
+ * A row or a node only selects the task (`src/selection.ts`), and that opens
+ * the detail panel (`../task-detail`). A task selected anywhere else highlights
+ * its row here. The panel writes only to add a task,
  * through the `Tracker` service (`foreman-tracker`).
  */
 import { Effect, Option, Schema as S, Stream, SubscriptionRef } from "effect";
@@ -17,12 +16,12 @@ import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { TaskBoard } from "foreman/task-board";
+import { definePlugin } from "trellis";
+import { component, panel, Panels } from "trellis/panels";
+import type { Tags } from "trellis/panels/vocabulary";
+import { Tracker } from "../../src/boards.ts";
 import { Graph, TaskGraphs } from "../../src/foreman-client.ts";
-import { Tracker } from "../../src/foreman-tracker.ts";
-import { definePlugin } from "../../src/plugin-host.ts";
-import { Select, viewFor, type CanvasSink } from "../../src/views.ts";
-import { component, type Tags } from "../../src/vocabulary.ts";
-import { Panels } from "../top-bar/panels.ts";
+import { Selectable, Selection, selectOn, type Selected } from "../../src/selection.ts";
 import { drawing, height, layout, short, width } from "./layout.ts";
 import {
   NO_FILTER,
@@ -42,13 +41,9 @@ const Filter = S.Struct({
   done: S.Boolean,
 });
 const Point = S.Struct({ x: S.Finite, y: S.Finite });
-const Room = S.Struct({ w: S.Finite, h: S.Finite });
 const Mode = S.Literals(["list", "graph"]);
 const Message = UiSchema.TaggedEnum({
-  Visible: { open: S.Boolean },
-  Room: { room: Room },
   Projects: { projects: S.Array(S.String) },
-  Focused: { project: S.NullOr(S.String) },
   Graph: { graph: Graph },
   Show: { mode: Mode },
   Lanes: {},
@@ -57,8 +52,8 @@ const Message = UiSchema.TaggedEnum({
   Pan: { offset: Point },
   Pick: { id: S.String },
   PickRow: { index: S.Int },
-  /** The canvas's selection changed: the task selected, or null. */
-  Selected: { id: S.NullOr(S.String) },
+  /** The selection changed. */
+  Selected: { selection: S.NullOr(Selectable) },
   Noted: { note: S.String, created: S.Boolean },
   Failed: { reason: S.String },
   NewTitle: { value: S.String },
@@ -66,21 +61,19 @@ const Message = UiSchema.TaggedEnum({
 });
 
 const Model = S.Struct({
-  open: S.Boolean,
-  room: Room,
   mode: Mode,
   /** The graph's lanes: false draws epic lanes, true the dependency depths. */
   priority: S.Boolean,
   graph: Graph,
   /** The registered projects. */
   projects: S.Array(S.String),
-  /** What the camera last settled on, whether or not it is a registered project. */
+  /** The project selected last, until nothing is selected. */
   focus: S.NullOr(S.String),
-  /** The projects the operator keeps in view, whatever the camera does. */
+  /** The projects the operator keeps in view, whatever is selected. */
   pinned: S.Array(S.String),
   filter: Filter,
   offset: Point,
-  /** The task the canvas has selected, whichever view or dot selected it. */
+  /** The selected task, whichever panel selected it. */
   selected: S.NullOr(S.String),
   busy: S.Boolean,
   newTitle: S.String,
@@ -91,23 +84,14 @@ type Model = typeof Model.Type;
 
 type Board = Pick<TaskBoard["Service"], "projects" | "create">;
 
-/** The room a panel assumes until its canvas says how much it has. */
-const firstRoom = { w: 420, h: 640 };
 const origin = { x: 0, y: 0 };
-/**
- * The panel over `board` and the fleet's task `graph`, following `focus` and
- * `selection` and lying out to `room`. It draws only while `open`, which the
- * top bar's button flips. All are injected so a test needs neither a canvas
- * nor the fleet.
- */
+/** The panel over `board` and the fleet's task `graph`; a pick sets `selection`. */
 export function Tasks(
   graph: Stream.Stream<typeof Graph.Type, string>,
   board: Board,
-  focus: CanvasSink["focus"],
-  selection: CanvasSink["selection"],
-  room: CanvasSink["room"],
-  open: SubscriptionRef.SubscriptionRef<boolean>,
+  selection: Selected,
 ) {
+  const Select = selectOn(selection);
   const failed = Effect.match({
     onSuccess: (message: typeof Message.Type) => message,
     onFailure: (error: { readonly message: string }) => Message.Failed({ reason: error.message }),
@@ -134,8 +118,6 @@ export function Tasks(
       selected: null,
       busy: false,
       note: "",
-      open: false,
-      room: firstRoom,
       mode: "list",
       priority: false,
       graph: [],
@@ -150,7 +132,7 @@ export function Tasks(
     update: ($, msg) => {
       const m = $.model;
       const scope = scopeOf(m.focus, m.pinned, m.projects);
-      /** Ask the canvas to select `id`; its answer comes back as `Selected`. */
+      /** Select `id`; the change comes back as `Selected`. */
       const pick = (id: string) => {
         const task = m.graph.find((candidate) => candidate.id === id);
         return task === undefined
@@ -158,17 +140,14 @@ export function Tasks(
           : $.run(Select.make({ selection: { _tag: "Task", id, project: task.project } }));
       };
       return Message.match(msg, {
-        Visible: ({ open }) =>
-          open === m.open
-            ? m
-            : open
-              ? $.evolve({ open: true, error: "" })
-              : $.evolve({ open: false, graph: [] }),
-        Room: ({ room }) => (room.w === m.room.w && room.h === m.room.h ? m : $.evolve({ room })),
         Projects: ({ projects }) => $.evolve({ projects }),
-        Focused: ({ project }) => $.evolve({ focus: project, offset: origin }),
         Graph: ({ graph }) => $.evolve({ graph }),
-        Selected: ({ id }) => (id === m.selected ? m : $.evolve({ selected: id })),
+        Selected: ({ selection }) =>
+          selection === null
+            ? $.evolve({ selected: null, focus: null })
+            : selection._tag === "Task"
+              ? $.evolve({ selected: selection.id })
+              : $.evolve({ selected: null, focus: selection.name, offset: origin }),
         Show: ({ mode }) => (mode === m.mode ? m : $.evolve({ mode })),
         Lanes: () => $.evolve({ priority: !m.priority, offset: origin }),
         Filter: ({ filter }) => $.evolve({ filter, offset: origin }),
@@ -203,33 +182,11 @@ export function Tasks(
         },
       });
     },
-    subscriptions: ({ model }) => [
-      Subscription.make(
-        "open",
-        SubscriptionRef.changes(open).pipe(Stream.map((open) => Message.Visible({ open }))),
-      ),
-      Subscription.make(
-        "room",
-        room.pipe(
-          Stream.flatMap((room) =>
-            Option.match(room, {
-              onNone: () => Stream.empty,
-              onSome: (room) => Stream.make(Message.Room({ room })),
-            }),
-          ),
-        ),
-      ),
+    subscriptions: () => [
       Subscription.make(
         "selection",
-        selection.pipe(
-          Stream.map((selected) =>
-            Message.Selected({
-              id: Option.match(selected, {
-                onNone: () => null,
-                onSome: (value) => (value._tag === "Task" ? value.id : null),
-              }),
-            }),
-          ),
+        SubscriptionRef.changes(selection).pipe(
+          Stream.map((selected) => Message.Selected({ selection: Option.getOrNull(selected) })),
         ),
       ),
       Subscription.make(
@@ -240,22 +197,14 @@ export function Tasks(
         ),
       ),
       Subscription.make(
-        "focus",
-        focus.pipe(
-          Stream.map((project) => Message.Focused({ project: Option.getOrNull(project) })),
+        "graph",
+        graph.pipe(
+          Stream.map((graph) => Message.Graph({ graph })),
+          Stream.catch((reason) => Stream.make(Message.Failed({ reason }))),
         ),
       ),
-      model.open &&
-        Subscription.make(
-          "graph",
-          graph.pipe(
-            Stream.map((graph) => Message.Graph({ graph })),
-            Stream.catch((reason) => Stream.make(Message.Failed({ reason }))),
-          ),
-        ),
     ],
     view: (h, m) => {
-      if (!m.open) return h.stack();
       const scope = scopeOf(m.focus, m.pinned, m.projects);
       return h
         .panel()
@@ -278,7 +227,7 @@ type TaskTags = Tags<typeof Message.Type>;
 const button = (h: TaskTags, title: string, message: typeof Message.Type, disabled = false) =>
   h.button().disabled(disabled).on("click", message).children(title);
 
-/** The names the project picker offers after its two fixed entries: the camera's project first. */
+/** The names the project picker offers after its two fixed entries: the selected project first. */
 const pickable = (m: Model): ReadonlyArray<string> =>
   [...new Set([...(m.focus === null ? [] : [m.focus]), ...m.projects])].filter((name) =>
     m.projects.includes(name),
@@ -307,7 +256,7 @@ function scopeRow(h: TaskTags, m: Model, scope: ReadonlyArray<string>) {
           "All projects",
           ...names.map(
             (name) =>
-              `${m.pinned.includes(name) ? "− " : "+ "}${short(name, 16)}${name === m.focus ? " (camera)" : ""}`,
+              `${m.pinned.includes(name) ? "− " : "+ "}${short(name, 16)}${name === m.focus ? " (selected)" : ""}`,
           ),
         ])
         .selected(0)
@@ -401,11 +350,10 @@ function listView(h: TaskTags, m: Model, scope: ReadonlyArray<string>) {
     .gap(8);
 }
 
-/** The drawing, panned and laid out to the panel's room. */
+/** The drawing, panned. */
 function graphView(h: TaskTags, m: Model, scope: ReadonlyArray<string>) {
   const tree = layout(m.graph, scope, m.filter, m.priority);
-  const size = width(m.room.w);
-  const draw = drawing(tree, size, m.offset, m.priority);
+  const draw = drawing(tree, width, m.offset, m.priority);
   const pan = (x: number, y: number) =>
     Message.Pan({ offset: { x: m.offset.x + x, y: m.offset.y + y } });
   return h
@@ -413,7 +361,7 @@ function graphView(h: TaskTags, m: Model, scope: ReadonlyArray<string>) {
       h
         .row(
           button(h, m.priority ? "Epic lanes" : "Priority", Message.Lanes()),
-          h.text(m.priority ? "Priority" : "Epic lanes").role("token_landed"),
+          h.text(m.priority ? "Priority" : "Epic lanes").role("muted"),
           h.text(
             `${tree.nodes.size} tasks   /   ${tree.ready.length} ready   /   ${tree.links.length} links`,
           ),
@@ -421,7 +369,7 @@ function graphView(h: TaskTags, m: Model, scope: ReadonlyArray<string>) {
         .gap(16),
       h
         .shapes()
-        .size(size, height)
+        .size(width, height)
         .shapes(draw.shapes)
         .on("press", (event) => {
           const task = draw.at(event);
@@ -429,10 +377,10 @@ function graphView(h: TaskTags, m: Model, scope: ReadonlyArray<string>) {
         }),
       h
         .row(
-          button(h, "←", pan(-size / 2, 0)),
+          button(h, "←", pan(-width / 2, 0)),
           button(h, "↑", pan(0, -height / 2)),
           button(h, "↓", pan(0, height / 2)),
-          button(h, "→", pan(size / 2, 0)),
+          button(h, "→", pan(width / 2, 0)),
           button(h, "Center", Message.Pan({ offset: origin })),
           h
             .select()
@@ -454,20 +402,12 @@ function graphView(h: TaskTags, m: Model, scope: ReadonlyArray<string>) {
 
 export default definePlugin({
   id: "tasks",
-  inject: { graph: TaskGraphs, board: Tracker, panels: Panels },
-  activate: (context, { graph, board, panels }) =>
-    Effect.gen(function* () {
-      // Open from the start: the panel replaces the always-shown task list.
-      const open = yield* SubscriptionRef.make(true);
-      yield* context.view(
-        viewFor(
-          "tasks",
-          "hud.float",
-          "Tasks",
-          (canvas) => Tasks(graph, board, canvas.focus, canvas.selection, canvas.room, open),
-          SubscriptionRef.set(open, false),
-        ),
-      );
-      yield* panels.list({ key: "tasks", label: "tasks", open });
-    }),
+  inject: { graph: TaskGraphs, board: Tracker, selection: Selection, panels: Panels },
+  activate: ({ graph, board, selection, panels }) =>
+    panels.add(
+      panel(
+        { name: "tasks", slot: "float", title: "Tasks", onDemand: true },
+        Tasks(graph, board, selection),
+      ),
+    ),
 });

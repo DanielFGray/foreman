@@ -1,4 +1,5 @@
-import type { Shape } from "../../src/vocabulary.ts";
+import type { Shape } from "trellis/panels/vocabulary";
+import { taskRole } from "../../src/roles.ts";
 import { matching, statusOf, type Filter, type Task } from "./state.ts";
 
 export const height = 440;
@@ -6,10 +7,8 @@ const w = 174,
   h = 46,
   step = 206,
   row = 58;
-/** The least width the drawing is laid out in, whatever room the panel has. */
-const leastWidth = 240;
-/** The width the drawing and the text boxes take in a room `room` wide. */
-export const width = (room: number) => Math.max(leastWidth, Math.floor(room));
+/** The drawing's width; a narrower page scales it down. */
+export const width = 560;
 type Point = { x: number; y: number };
 type Node = Point & { task: Task };
 export const summary = (t: Task) =>
@@ -123,7 +122,7 @@ export function drawing(
     ) + offset[axis];
   const left = start("x", width - w),
     top = start("y", height - h);
-  const shapes: Shape[] = [{ _tag: "Rect", x: 0, y: 0, w: width, h: height, fill: "floor" }];
+  const shapes: Shape[] = [{ _tag: "Rect", x: 0, y: 0, w: width, h: height, fill: "mantle" }];
   const text = (x: number, y: number, text: string, fill: string, size = 13) =>
     shapes.push({ _tag: "Text", x, y, text, fill, size });
   const hits: Node[] = [];
@@ -131,7 +130,7 @@ export function drawing(
     const y = label.y - top;
     if (y < -24 || y >= height) continue;
     shapes.push({ _tag: "Rect", x: 0, y, w: width, h: 23, fill: "surface" });
-    text(10, y + 2, short(label.text, Math.floor(width / 10)), "label", 14);
+    text(10, y + 2, short(label.text, Math.floor(width / 10)), "text", 14);
   }
   shapes.push(...connections(tree.links, { left, top, width }, priority));
   for (const node of tree.nodes.values()) {
@@ -140,7 +139,7 @@ export function drawing(
       y = node.y - top;
     if (x + w < 0 || y + h < 0 || x >= width || y >= height) continue;
     hits.push({ ...node, x, y });
-    const role = t.dispatch ? "token_running" : (roles[t.status] ?? "label");
+    const role = t.dispatch ? "accent" : (roles[t.status] ?? "muted");
     const counts = summary(t);
     const badge = t.dispatch ? "#" + t.dispatch.position : statusOf(t);
     shapes.push({
@@ -153,7 +152,7 @@ export function drawing(
       stroke: role,
       tip: [t.title, statusOf(t), counts].filter(Boolean).join("\n"),
     });
-    text(x + 7, y + 4, short(t.title, 20), "text_bright");
+    text(x + 7, y + 4, short(t.title, 20), "text");
     text(x + 7, y + 24, short(`${badge}  P${t.priority}  ${counts || t.project}`, 22), role, 12);
   }
   if (!tree.nodes.size) text(18, 18, "No matching tasks", "muted", 16);
@@ -207,7 +206,7 @@ function connections(
 }
 
 const roles: Partial<Record<Task["status"], string>> = {
-  blocked: "token_blocked",
-  in_progress: "token_waiting",
-  done: "token_landed",
+  blocked: taskRole("blocked"),
+  in_progress: taskRole("running"),
+  done: taskRole("landed"),
 };

@@ -32,7 +32,6 @@
     "./policy-file": "./src/policy-file.ts",
     "./models-board": "./src/models-board.ts",
     "./ui-serialization": "./src/ui-serialization.ts",
-    "./plugin-status": "./src/plugin-status.ts",
     "./alerts": "./src/alerts.ts",
     "./paths": "./src/paths.ts",
     "./harness": "./src/harness.ts",
@@ -50,7 +49,6 @@
     "./scratch-store": "./src/scratch-store.ts",
     "./tracker": "./src/tracker.ts",
     "./test-wait": "./src/test-wait.ts",
-    "./plugin-status-contract": "./src/plugin-status-contract.ts",
     "./floor-view": "./src/floor-view.ts"
   },
   "scripts": {

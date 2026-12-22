@@ -4,10 +4,6 @@
 [Unit]
 Description=foreman dispatcher
 After=default.target
-# The plugin host is its own unit (see foreman-plugins.service). Wants= starts
-# it with serve but does not stop it when serve restarts. A unit that is not
-# linked is ignored without an error: install both (see the README).
-Wants=foreman-plugins.service
 
 [Service]
 # A login shell gives the service the PATH the operator's shell has, so it

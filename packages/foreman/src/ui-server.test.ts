@@ -1573,8 +1573,8 @@ layer(uiStore, { excludeTestServices: true })((it) => {
 
 /**
  * A loopback port no process listens on now. The tests that start a real server
- * take one, because the fixed ports near 7341 are the live UI server's and the
- * plugin host's, and a client sent there talks to them instead.
+ * take one, because the fixed port 7341 is the live UI server's, and a client sent
+ * there talks to it instead.
  */
 function freePort(): number {
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });

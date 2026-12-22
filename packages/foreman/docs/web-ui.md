@@ -9,8 +9,7 @@ The **web UI** is foreman's UI server and the clients of its contract.
   - the **status page** (default view): the fleet, the rows that need the
     operator with their actions, and one line per project;
   - the **Factory `#floor` view** (`#floor` or `#floor?project=<name>`): one
-    project's floor from `projectFloor` with live terminal cards beside the
-    plugin HUD (`packages/foreman-ui/src/plugin/hud.ts`).
+    project's floor from `projectFloor` with live terminal cards.
 
 The operator's primary screen is herdr-app; the web app serves a browser for
 either the status page (such as on a phone) or the `#floor` view. The pipeline,
@@ -23,7 +22,7 @@ CLI, as before.
 
 - **web app / status page**: the browser program in `packages/foreman-ui`,
   whose default view is the status page and whose `#floor` hash route shows
-  one project's floor beside the plugin HUD.
+  one project's floor.
 - **factory floor**: the herdr-app mod in `packages/foreman-herdr/factory/`.
 - **UI server**: the HTTP and WebSocket server inside `foreman serve` that
   serves the page and answers its calls.
@@ -282,8 +281,8 @@ The status page shows the whole fleet, in the order the operator acts on it
   once for permission. Each connection starts with the first completed
   reading. Later readings alert for each new landing and when the idle fleet
   row first appears or its reason changes. The dashboard
-  uses `alerts.notifications` and `alerts.sounds` from `options.json` beside
-  `plugins.json`. Both default to true. Browser audio depends on permission
+  uses `alerts.notifications` and `alerts.sounds` from foreman's
+  `options.json`. Both default to true. Browser audio depends on permission
   to play sound on the page.
 - **Row actions.** Each row shows a button for each action its `actions`
   lists. An action that takes only the key runs on a tap, except `release`

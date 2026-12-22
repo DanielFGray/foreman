@@ -58,7 +58,7 @@ test("the list and the graph read one filter: the same tasks, the epics aside", 
   expect([...layout(sample, studio, filter, false).nodes.keys()]).toContain("ep1");
 });
 
-test("the panel shows the camera's project and the pinned ones, only when they are known", () => {
+test("the panel shows the selected project and the pinned ones, only when they are known", () => {
   const known = ["Studio", "Hosting", "Other"];
   expect(scopeOf(null, [], known)).toEqual([]);
   expect(scopeOf("Studio", [], known)).toEqual(["Studio"]);

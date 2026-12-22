@@ -1,8 +1,7 @@
 /**
  * production: what each kind of step turned out over a range, what each model
  * spent doing it, the runs that failed, and each block's rate: the herdr
- * floor's production tab, as an overlay (slot `hud.overlay`). Alt+P or the
- * command palette's "production" shows and hides it, and Escape hides it.
+ * floor's production tab, as an overlay that Alt+P opens and closes.
  *
  * It asks `foreman serve` for the `Production` reading when it opens, again
  * when a range, launcher or project filter changes, and every minute while it
@@ -12,16 +11,15 @@
  * Pick rows to draw their lines; the production and consumption sides each
  * have their own scale.
  */
-import { Duration, Effect, Option, Schema, Stream, SubscriptionRef } from "effect";
+import { Duration, Effect, Schema, Stream } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { INITIAL_PICKS, toggled } from "foreman-herdr/chart-rules";
 import { ProductionQuery, ProductionView } from "foreman/production-view";
+import { definePlugin } from "trellis";
+import { component, panel, Panels } from "trellis/panels";
 import { Production, type AskProduction } from "../../src/foreman-client.ts";
-import { definePlugin } from "../../src/plugin-host.ts";
-import { viewOf } from "../../src/views.ts";
-import { component } from "../../src/vocabulary.ts";
 import {
   GRAPH_H,
   GRAPH_W,
@@ -43,13 +41,12 @@ import {
   type Row,
 } from "./state.ts";
 
-/** How often an open tab asks again. */
+/** How often an open panel asks again. */
 export const REFRESH = Duration.minutes(1);
 
 const Measure = Schema.Literals(MEASURES);
 
 const Message = UiSchema.TaggedEnum({
-  Open: { open: Schema.Boolean },
   Tick: {},
   Range: { index: Schema.Int },
   Launcher: { index: Schema.Int },
@@ -61,39 +58,25 @@ const Message = UiSchema.TaggedEnum({
     view: Schema.NullOr(ProductionView),
     failed: Schema.NullOr(Schema.String),
   },
-  Close: {},
-  Flip: {},
-  Settled: {},
 });
 
-/** The tab, over `ask` (the `Production` call) and `open` (shown or hidden, shared by every client). */
-export const ProductionTab = (sources: {
-  readonly ask: AskProduction;
-  readonly open: SubscriptionRef.SubscriptionRef<boolean>;
-}) => {
+/** The panel over `askProduction`, the `Production` call. */
+export const ProductionPanel = (askProduction: AskProduction) => {
   const Fetch = Command.make(
     "Fetch",
     { args: { ask: Schema.Int, query: ProductionQuery } },
     ({ ask, query }) =>
-      sources.ask(query).pipe(
+      askProduction(query).pipe(
         Effect.match({
           onSuccess: (view) => Message.Answered({ ask, view, failed: null }),
           onFailure: (failed) => Message.Answered({ ask, view: null, failed }),
         }),
       ),
   );
-  const Toggle = Command.make("Toggle", { args: {} }, () =>
-    SubscriptionRef.update(sources.open, (open) => !open).pipe(Effect.map(() => Message.Settled())),
-  );
-  const Hide = Command.make("Hide", { args: {} }, () =>
-    SubscriptionRef.set(sources.open, false).pipe(Effect.map(() => Message.Settled())),
-  );
-
   return component({
     name: "Production",
     props: Schema.Struct({}),
     model: Schema.Struct({
-      open: Schema.Boolean,
       view: Schema.NullOr(ProductionView),
       failed: Schema.NullOr(Schema.String),
       query: ProductionQuery,
@@ -106,7 +89,6 @@ export const ProductionTab = (sources: {
     events: Schema.Never,
   }).make({
     init: () => ({
-      open: false,
       view: null,
       failed: null,
       query: { range: "24h", launcher: "all", project: null },
@@ -121,13 +103,7 @@ export const ProductionTab = (sources: {
         return $.evolve({ query, ask }).run(Fetch.make({ ask, query }));
       };
       return Message.match(message, {
-        Open: ({ open }) =>
-          open === $.model.open
-            ? $.model
-            : open
-              ? askAgain($.model.query).evolve({ open })
-              : $.evolve({ open }),
-        Tick: () => ($.model.open ? askAgain($.model.query) : $.model),
+        Tick: () => askAgain($.model.query),
         Range: ({ index }) => {
           const range = RANGES[index];
           return range === undefined ? $.model : askAgain({ ...$.model.query, range });
@@ -153,21 +129,13 @@ export const ProductionTab = (sources: {
             : view === null
               ? $.evolve({ failed })
               : $.evolve({ view, failed: null }),
-        Close: () => $.run(Hide.make({})),
-        Flip: () => $.run(Toggle.make({})),
-        Settled: () => $.model,
       });
     },
     subscriptions: () => [
-      Subscription.make(
-        "open",
-        SubscriptionRef.changes(sources.open).pipe(Stream.map((open) => Message.Open({ open }))),
-      ),
+      // The first tick comes at once.
       Subscription.make("refresh", Stream.tick(REFRESH).pipe(Stream.map(() => Message.Tick()))),
     ],
     view: (h, model) => {
-      const toggle = h.key().chord("alt+p").on("press", Message.Flip());
-      if (!model.open) return toggle;
       const picked = new Set(model.picked);
       const view = model.view;
       const { production, consumption } = rowsOf(view, model.measure);
@@ -178,26 +146,30 @@ export const ProductionTab = (sources: {
         selected: number,
         send: (index: number) => typeof Message.Type,
       ) =>
-        h.row(
-          h.text(label),
-          h
-            .select()
-            .options(options)
-            .selected(selected)
-            .on("select", (event) => send(event.index)),
-        );
+        h
+          .row(
+            h.text(label),
+            h
+              .select()
+              .options(options)
+              .selected(selected)
+              .on("select", (event) => send(event.index)),
+          )
+          .gap(8);
       const listRow = (row: Row) =>
-        h.row(
-          h
-            .shapes()
-            .size(10, 10)
-            .shapes([{ _tag: "Rect", x: 0, y: 0, w: 10, h: 10, fill: rowRole(row.key) }]),
-          h
-            .button()
-            .on("click", Message.Pick({ key: row.key }))
-            .children(rowText(row, picked.has(row.key))),
-          h.shapes().size(SPARK_W, SPARK_H).shapes(sparkShapes(row)),
-        );
+        h
+          .row(
+            h
+              .shapes()
+              .size(10, 10)
+              .shapes([{ _tag: "Rect", x: 0, y: 0, w: 10, h: 10, fill: rowRole(row.key) }]),
+            h
+              .button()
+              .on("click", Message.Pick({ key: row.key }))
+              .children(rowText(row, picked.has(row.key))),
+            h.shapes().size(SPARK_W, SPARK_H).shapes(sparkShapes(row)),
+          )
+          .gap(6);
       const list = (title: string, rows: ReadonlyArray<Row>) =>
         h.stack(
           h.text(title),
@@ -209,8 +181,6 @@ export const ProductionTab = (sources: {
 
       return h
         .panel(
-          toggle,
-          h.key().chord("escape").on("press", Message.Close()),
           filter("range", RANGES, RANGES.indexOf(model.query.range), (index) =>
             Message.Range({ index }),
           ),
@@ -264,20 +234,21 @@ export const ProductionTab = (sources: {
   });
 };
 
-/** The plugin; it is active while the host is connected to `foreman serve`. */
+/** The plugin; it is active while foreman's connection is up. */
 export default definePlugin({
   id: "production",
-  inject: { ask: Production },
-  activate: (context, { ask }) =>
-    Effect.gen(function* () {
-      const open = yield* SubscriptionRef.make(false);
-      yield* context.command({
-        id: "toggle",
-        title: "production: show or hide the tab",
-        run: SubscriptionRef.update(open, (shown) => !shown).pipe(Effect.as(Option.none())),
-      });
-      yield* context.view(
-        viewOf("production", "hud.overlay", "Production", ProductionTab({ ask, open })),
-      );
-    }),
+  inject: { ask: Production, panels: Panels },
+  activate: ({ ask, panels }) =>
+    panels.add(
+      panel(
+        {
+          name: "production",
+          slot: "overlay",
+          title: "Production",
+          onDemand: true,
+          chord: "alt+p",
+        },
+        ProductionPanel(ask),
+      ),
+    ),
 });

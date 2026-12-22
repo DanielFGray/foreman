@@ -1,24 +1,23 @@
 /**
- * alert-feed: what happened in the fleet, newest first, in slot `hud.right`.
+ * alert-feed: what happened in the fleet, newest first, in the right dock.
  * It reads the contract's `Events` stream (the `FleetEvents` service of
  * `foreman-client`): dispatches, decisions, returns, landings, parks and
  * walls. A row is one line: the time, the kind in its colour, what happened
  * and then the task's title (a narrow list cuts the title first), and the
- * task's id; it flies to the task's dot.
- * Answers live on the command card.
+ * task's id. A click selects the task.
  *
  * An event names its task by id only, so the title comes from the factory
  * reading's tokens; a task that is not on the floor shows what happened alone.
  */
-import { Effect, Schema, Stream } from "effect";
+import { Schema, Stream } from "effect";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
 import { type EventKind, FleetEvent } from "foreman/fleet-events";
 import { Factory, FleetEvents } from "../../src/foreman-client.ts";
-import { definePlugin } from "../../src/plugin-host.ts";
-import { PanToTask, viewOf } from "../../src/views.ts";
-import { component } from "../../src/vocabulary.ts";
+import { definePlugin } from "trellis";
+import { component, panel, Panels } from "trellis/panels";
+import { Selection, selectOn, type Selected } from "../../src/selection.ts";
 
 /** How many of the newest events the feed keeps. */
 export const FEED_LENGTH = 20;
@@ -33,8 +32,8 @@ export const withEvent = (
     .slice(0, FEED_LENGTH);
 
 /**
- * The colour role of each kind: a landing and a park in their tokens'
- * colours, a return as blocked work, a wall as a wait; a dispatch and a
+ * The colour role of each kind: a landing as done well, a park as a
+ * warning, a return as blocked work, a wall as a wait; a dispatch and a
  * decision in the body's colour, since the event does not say which exit
  * was named.
  */
@@ -42,8 +41,8 @@ export const KIND_ROLE = {
   dispatched: "",
   decided: "",
   returned: "status_blocked",
-  landed: "token_landed",
-  parked: "token_parked",
+  landed: "ok",
+  parked: "warning",
   wall: "status_working",
 } as const satisfies Record<EventKind, string>;
 
@@ -84,12 +83,14 @@ const Message = UiSchema.TaggedEnum({
   Clicked: { project: Schema.String, task: Schema.String },
 });
 
-/** The feed, fed by `events`, with titles from the factory `readings`. */
+/** The feed, fed by `events`, with titles from the factory `readings`; a click sets `selection`. */
 export const AlertFeed = (
   events: Stream.Stream<FleetEvent, string>,
   readings: Stream.Stream<FactoryView, string>,
-) =>
-  component({
+  selection: Selected,
+) => {
+  const Select = selectOn(selection);
+  return component({
     name: "AlertFeed",
     props: Schema.Struct({}),
     model: Schema.Struct({
@@ -105,7 +106,8 @@ export const AlertFeed = (
         Arrived: ({ event }) => $.evolve({ events: withEvent($.model.events, event) }),
         Read: ({ titles }) =>
           $.evolve({ titles: keptTitles($.model.titles, titles, $.model.events) }),
-        Clicked: ({ project, task }) => $.run(PanToTask.make({ project, id: task })),
+        Clicked: ({ project, task }) =>
+          $.run(Select.make({ selection: { _tag: "Task", id: task, project } })),
       }),
     subscriptions: () => [
       Subscription.make(
@@ -146,12 +148,16 @@ export const AlertFeed = (
         )
         .gap(2),
   });
+};
 
 export default definePlugin({
   id: "alert-feed",
-  inject: { events: FleetEvents, factory: Factory },
-  activate: (context, { events, factory }) =>
-    context
-      .view(viewOf("feed", "hud.right", "Events", AlertFeed(events, factory)))
-      .pipe(Effect.asVoid),
+  inject: { events: FleetEvents, factory: Factory, selection: Selection, panels: Panels },
+  activate: ({ events, factory, selection, panels }) =>
+    panels.add(
+      panel(
+        { name: "feed", slot: "right", title: "Events", onDemand: true },
+        AlertFeed(events, factory, selection),
+      ),
+    ),
 });

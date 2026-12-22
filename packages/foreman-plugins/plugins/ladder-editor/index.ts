@@ -1,7 +1,6 @@
 /**
- * ladder-editor: the model ladder by level and the reviewers, in a panel in
- * slot `hud.right`, docked there only while open. The "ladder" button in the
- * top bar, or the palette command "ladder: open editor", opens it.
+ * ladder-editor: the model ladder by level and the reviewers, in a panel in the
+ * right dock, open on demand.
  *
  * The list shows each level cheapest first, with its rungs (state, author on
  * or off, thinking level, model), then the reviewers. Select a rung to
@@ -20,16 +19,14 @@
  * Thinking levels are free text, as on the command line: blank or `none`
  * passes no flag, so the harness's own default applies.
  */
-import { Effect, Match, Option, Schema, Stream, SubscriptionRef } from "effect";
+import { Effect, Match, Option, Schema, Stream } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { LadderView, type LadderBoard } from "foreman/ladder-board";
-import { Panels } from "../top-bar/panels.ts";
-import { definePlugin } from "../../src/plugin-host.ts";
-import { LadderEditor } from "../../src/foreman-ladder.ts";
-import { viewOf } from "../../src/views.ts";
-import { component } from "../../src/vocabulary.ts";
+import { definePlugin } from "trellis";
+import { component, panel, Panels } from "trellis/panels";
+import { LadderEditor } from "../../src/boards.ts";
 import {
   Edit,
   Selection,
@@ -46,7 +43,6 @@ import {
 type Editor = LadderBoard["Service"];
 
 const Message = UiSchema.TaggedEnum({
-  Visible: { open: Schema.Boolean },
   Loaded: { view: LadderView, note: Schema.String },
   Failed: { reason: Schema.String },
   Picked: { index: Schema.Int },
@@ -57,24 +53,12 @@ const Message = UiSchema.TaggedEnum({
   Edit: { edit: Edit },
 });
 
-/** The panel over `editor`; `open` is shared by the button and the palette command. */
-export const LadderEditorPanel = (options: {
-  readonly editor: Editor;
-  readonly open: SubscriptionRef.SubscriptionRef<boolean>;
-}) => {
-  const { editor } = options;
-
+/** The panel over `editor`. It reads the ladder when a page opens it. */
+export const LadderEditorPanel = (editor: Editor) => {
   const failed = Effect.match({
     onSuccess: (message: typeof Message.Type) => message,
     onFailure: (error: { readonly detail: string }) => Message.Failed({ reason: error.detail }),
   });
-
-  const Load = Command.make("Load", { args: {} }, () =>
-    editor.read.pipe(
-      Effect.map((view) => Message.Loaded({ view, note: "" })),
-      failed,
-    ),
-  );
 
   /** One write, through the service method it names, then the ladder read anew. */
   const apply = (edit: Edit) =>
@@ -113,7 +97,6 @@ export const LadderEditorPanel = (options: {
     name: "LadderEditor",
     props: Schema.Struct({}),
     model: Schema.Struct({
-      open: Schema.Boolean,
       view: Schema.NullOr(LadderView),
       selection: Schema.NullOr(Selection),
       /** The thinking input: the selected seat's level, or the one a new seat starts at. */
@@ -130,7 +113,6 @@ export const LadderEditorPanel = (options: {
     events: Schema.Never,
   }).make({
     init: () => ({
-      open: false,
       view: null,
       selection: null,
       thinking: "",
@@ -142,8 +124,6 @@ export const LadderEditorPanel = (options: {
     update: ($, message) => {
       const model = $.model;
       return Message.match(message, {
-        Visible: ({ open }) =>
-          open && !model.open ? $.evolve({ open }).run(Load.make({})) : $.evolve({ open }),
         Loaded: ({ view, note }) =>
           $.evolve({
             view,
@@ -174,13 +154,19 @@ export const LadderEditorPanel = (options: {
     },
     subscriptions: () => [
       Subscription.make(
-        "open",
-        SubscriptionRef.changes(options.open).pipe(Stream.map((open) => Message.Visible({ open }))),
+        "ladder",
+        Stream.fromEffect(
+          editor.read.pipe(
+            Effect.map((view) => Message.Loaded({ view, note: "" })),
+            failed,
+          ),
+        ),
       ),
     ],
     view: (h, model) => {
       const view = model.view;
-      if (!model.open || view === null) return h.stack();
+      if (view === null)
+        return h.text(model.note === "" ? "reading the ladder…" : model.note).role("muted");
 
       const rows = rowsOf(view);
       const levels = levelsOf(view);
@@ -314,23 +300,11 @@ export const LadderEditorPanel = (options: {
 export default definePlugin({
   id: "ladder-editor",
   inject: { editor: LadderEditor, panels: Panels },
-  activate: (context, { editor, panels }) =>
-    Effect.gen(function* () {
-      const open = yield* SubscriptionRef.make(false);
-      yield* context.command({
-        id: "open",
-        title: "ladder: open editor",
-        run: SubscriptionRef.set(open, true).pipe(Effect.as(Option.none())),
-      });
-      yield* context.view(
-        viewOf(
-          "ladder-editor",
-          "hud.right",
-          "Ladder",
-          LadderEditorPanel({ editor, open }),
-          SubscriptionRef.set(open, false),
-        ),
-      );
-      yield* panels.list({ key: "ladder-editor", label: "ladder", open });
-    }),
+  activate: ({ editor, panels }) =>
+    panels.add(
+      panel(
+        { name: "editor", slot: "right", title: "Ladder", onDemand: true },
+        LadderEditorPanel(editor),
+      ),
+    ),
 });

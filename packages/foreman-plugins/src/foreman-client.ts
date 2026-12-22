@@ -1,14 +1,13 @@
 /**
- * Foreman as a service: the plugin that owns the plugin host's connection to
- * `foreman serve`'s UI contract (`packages/foreman/docs/design/plugins.md`,
- * "Foreman as services").
+ * The services that ride one connection to `foreman serve`'s UI contract, and
+ * the connection itself (`packages/foreman/docs/design/plugins.md`, "Foreman as
+ * services"). The `foreman-client` plugin provides them.
  *
- * While the connection is up, the `Factory` service holds a stream of foreman's
- * factory reading. When the connection drops the plugin withdraws the service,
- * so every plugin that injects it deactivates; it connects again with backoff
- * and provides the service again. The `TaskActions`, `FleetEvents` and other
- * services ride the same connection and lifetime. serve restarts after every foreman commit
- * that lands, so a drop is the ordinary case.
+ * While the connection is up, `Factory` holds a stream of foreman's factory
+ * reading. When it drops, the plugin withdraws every service here, so each
+ * plugin that injects one deactivates; it connects again with backoff and
+ * provides them again. serve restarts after every foreman commit that lands, so
+ * a drop is the ordinary case.
  */
 import { BunSocket } from "@effect/platform-bun";
 import {
@@ -29,7 +28,7 @@ import type { FleetEvent } from "foreman/fleet-events";
 import type { Policy } from "foreman/policy";
 import type { ProductionQuery, ProductionView } from "foreman/production-view";
 import { type RowAction, TaskGraph, UiContract } from "foreman/ui-contract";
-import { definePlugin, pluginService } from "./plugin-host.ts";
+import { service } from "trellis";
 
 /** foreman serve's UI contract socket, as its default listener serves it. */
 export const DEFAULT_SERVE_URL = "ws://127.0.0.1:7341/rpc";
@@ -38,25 +37,24 @@ export const DEFAULT_SERVE_URL = "ws://127.0.0.1:7341/rpc";
  * Foreman's factory reading: the latest value at once, then each change. The
  * stream stays open for as long as the service is provided.
  */
-export const Factory = pluginService<Stream.Stream<FactoryView>>("foreman/Factory");
+export const Factory = service<Stream.Stream<FactoryView>>("foreman/Factory");
 
 export const Graph = TaskGraph.successSchema.success;
-export const TaskGraphs =
-  pluginService<Stream.Stream<typeof Graph.Type, string>>("foreman/TaskGraphs");
+export const TaskGraphs = service<Stream.Stream<typeof Graph.Type, string>>("foreman/TaskGraphs");
 
 /**
  * What happened in the fleet (the contract's `Events`): each subscription
  * gets the newest events at once, oldest first, then every later one. The
  * failure is its reason in words.
  */
-export const FleetEvents = pluginService<Stream.Stream<FleetEvent, string>>("foreman/FleetEvents");
+export const FleetEvents = service<Stream.Stream<FleetEvent, string>>("foreman/FleetEvents");
 
 /**
  * The policy the dispatcher decides from (the `policy` of the contract's
  * `Readings`): the latest at once, then each change. Read-only; the `Fleet`
  * service holds the verbs that write it.
  */
-export const FleetPolicy = pluginService<Stream.Stream<Policy, string>>("foreman/FleetPolicy");
+export const FleetPolicy = service<Stream.Stream<Policy, string>>("foreman/FleetPolicy");
 
 /** Asks `foreman serve` for the production reading under a query; the failure is its reason in words. */
 export type AskProduction = (query: ProductionQuery) => Effect.Effect<ProductionView, string>;
@@ -65,7 +63,7 @@ export type AskProduction = (query: ProductionQuery) => Effect.Effect<Production
  * The `Production` call of serve's UI contract, for as long as the connection
  * holds: what the closed runs and the landed tasks of a range turned out.
  */
-export const Production = pluginService<AskProduction>("foreman/Production");
+export const Production = service<AskProduction>("foreman/Production");
 
 /** A row action did not run: foreman refused it, failed it, or did not answer. */
 export class TaskActionFailed extends Schema.TaggedError<TaskActionFailed>()("TaskActionFailed", {
@@ -84,7 +82,7 @@ export interface TaskActionRunner {
   readonly run: (id: string, action: RowAction) => Effect.Effect<void, TaskActionFailed>;
 }
 
-export const TaskActions = pluginService<TaskActionRunner>("foreman/TaskActions");
+export const TaskActions = service<TaskActionRunner>("foreman/TaskActions");
 
 /**
  * The policy verbs the operator's own click may send: pause or resume the
@@ -98,7 +96,7 @@ export interface FleetControl {
   readonly setSlots: (count: number) => Effect.Effect<void, TaskActionFailed>;
 }
 
-export const Fleet = pluginService<FleetControl>("foreman/Fleet");
+export const Fleet = service<FleetControl>("foreman/Fleet");
 
 /** What a connection to serve gives plugins while it holds. */
 interface Connection {
@@ -117,25 +115,6 @@ export interface ForemanClientOptions {
   readonly backoff?: Duration.Input;
   readonly maxBackoff?: Duration.Input;
 }
-
-export const foremanClient = (options: ForemanClientOptions = {}) =>
-  definePlugin({
-    id: "foreman-client",
-    provide: [Factory, TaskGraphs, FleetEvents, FleetPolicy, Production, TaskActions, Fleet],
-    activate: (context) =>
-      keepConnected(options, (connection) =>
-        context
-          .provide(Factory, connection.factory)
-          .pipe(
-            Effect.andThen(context.provide(TaskGraphs, connection.graph)),
-            Effect.andThen(context.provide(FleetEvents, connection.events)),
-            Effect.andThen(context.provide(FleetPolicy, connection.policy)),
-            Effect.andThen(context.provide(Production, connection.production)),
-            Effect.andThen(context.provide(TaskActions, connection.actions)),
-            Effect.andThen(context.provide(Fleet, connection.fleet)),
-          ),
-      ).pipe(Effect.forkScoped, Effect.asVoid),
-  });
 
 /**
  * Connect, serve `use` with the factory reading while the connection holds,
@@ -188,12 +167,24 @@ const connectOnce = <R>(
     const stream = SubscriptionRef.changes(latest).pipe(
       Stream.filter((view): view is FactoryView => view !== undefined),
     );
+    // A read of the whole graph takes serve a second or more, and each pick of a
+    // task follows it. So one subscription serves every panel, and outlives the
+    // gap between two picks.
+    const graph = yield* client.TaskGraph({ projects: [] }).pipe(
+      Stream.mapError((error) => error.message),
+      Stream.share({
+        capacity: 1,
+        strategy: "sliding",
+        replay: 1,
+        idleTimeToLive: "5 minutes",
+      }),
+    );
     // The service is provided in a scope that ends with the connection.
     yield* Effect.raceFirst(
       Effect.scoped(
         use({
           factory: stream,
-          graph: client.TaskGraph({ projects: [] }).pipe(Stream.mapError((error) => error.message)),
+          graph,
           events: client.Events().pipe(Stream.mapError((error) => error.message)),
           policy: client.Readings().pipe(
             Stream.map((reading) => reading.policy),

@@ -2,30 +2,24 @@
  * What the power plugin draws, as plain values. The rules that grade RAM (the
  * thresholds, the sizes' text, the ranking, the grid state) are the herdr
  * floor's own (`packages/foreman-herdr/factory/power.js`, imported through `foreman-herdr/power-rules`),
- * so the floor and the canvas never disagree; this file only maps their
- * answers to the canvas's colour roles, the meter's parts and shapes.
+ * so the floor and the panels never disagree; this file only maps their
+ * answers to colour roles, the meter's parts and shapes.
  */
 import { seriesPoints } from "foreman-herdr/chart-rules";
-import { levelName, meterOf, panelOf, powerBadges } from "foreman-herdr/power-rules";
+import { levelName, meterOf, panelOf } from "foreman-herdr/power-rules";
 import type { Power } from "foreman/power-view";
-import type { Shape } from "../../src/vocabulary.ts";
+import type { Shape } from "trellis/panels/vocabulary";
 
 /** The graph's size, in drawing units. */
 export const GRAPH_W = 290;
 export const GRAPH_H = 64;
-
-/** The colour role of a tone (`toneOf`) and of a grid state (`gridState`). */
-export const toneRole = (tone: string): string =>
-  tone === "hot" ? "status_blocked" : tone === "warm" ? "status_idle" : "muted";
-export const stateRole = (state: string): string =>
-  state === "blackout" ? "status_blocked" : state === "brownout" ? "status_idle" : "muted";
 
 /**
  * The machine meter, null while nothing says what is used: `line` (CPU, "no
  * power" while the machine is under memory pressure, load), the RAM meter's
  * fraction in use, figure and fill role, the grid state, and the tip lines.
  * The fill wears the grid state's role while the machine is under pressure;
- * while it is steady the plugin names none, and the canvas colours it by the
+ * while it is steady the plugin names none, and the page colours it by the
  * fraction in use.
  */
 export const machineMeter = (power: Power | null, available: number | null) => {
@@ -42,29 +36,6 @@ export const machineMeter = (power: Power | null, available: number | null) => {
     state,
     tip: (meter.tip as string).split("\n"),
   };
-};
-
-/** One card's figure: address, text, colour role and the hover text. */
-export interface CardFigure {
-  readonly address: string;
-  readonly text: string;
-  readonly role: string;
-  readonly tip: string;
-}
-
-/** A figure for each terminal that holds RAM, in the order the reading lists them. */
-export const cardFigures = (power: Power | null): ReadonlyArray<CardFigure> => {
-  if (power === null) return [];
-  const badges = powerBadges(power).terminals as Map<
-    string,
-    { text: string; tone: string; tip: string }
-  >;
-  return [...badges].map(([address, badge]) => ({
-    address,
-    text: badge.text,
-    role: toneRole(badge.tone),
-    tip: badge.tip,
-  }));
 };
 
 /** The names of the history levels, in the reading's order. */
@@ -84,11 +55,11 @@ export const graphShapes = (power: Power, level: number): ReadonlyArray<Shape> =
     width: 1.5,
   });
   return [
-    { _tag: "Rect", x: 0, y: GRAPH_H - 1, w: GRAPH_W, h: 1, fill: "border" },
+    { _tag: "Rect", x: 0, y: GRAPH_H - 1, w: GRAPH_W, h: 1, fill: "surface" },
     line(
       points.map((p) => p.used),
       power.machine.total,
-      "cyan",
+      "accent",
     ),
     line(
       points.map((p) => p.some),
@@ -98,7 +69,7 @@ export const graphShapes = (power: Power, level: number): ReadonlyArray<Shape> =
   ];
 };
 
-/** What the panel lists, capped to `ROWS` per section: the canvas has no scrolling container yet. */
+/** What the panel lists, capped to `ROWS` per section: a panel stands beside other work. */
 export const ROWS = 8;
 
 export const panelRows = (power: Power, now: number) => {

@@ -4,13 +4,14 @@
  * The rules are the herdr floor's (packages/foreman-herdr/factory/card.js): a status light, the
  * task count, a belt of task counts per step, the counts of what needs the
  * operator, and the RAM the project holds. They are here, pure, so a test can
- * read them without a canvas or a connection.
+ * read them without a page or a connection.
  */
 import type { FactoryBox, FactoryToken } from "foreman/factory-view";
 import type { Power } from "foreman/power-view";
 
 /** A project's status light, as a machine on a factory floor shows one. */
-export type Light = "alert" | "unbuilt" | "working" | "waiting" | "idle";
+export const LIGHTS = ["alert", "unbuilt", "working", "waiting", "idle"] as const;
+export type Light = (typeof LIGHTS)[number];
 
 /** The states of a task, in the order the herdr floor names them. The first
  * state a step has decides the colour of its count. */
@@ -23,18 +24,6 @@ export const STATE_ORDER = [
   "idle",
   "gone",
 ] as const;
-
-/** The colour role of a task's state, in the canvas's theme. */
-export const STATE_ROLE: Readonly<Record<string, string>> = {
-  blocked: "token_blocked",
-  running: "token_running",
-  waiting: "token_waiting",
-  parked: "token_parked",
-  ended: "token_ended",
-  idle: "token_idle",
-  gone: "token_gone",
-  landed: "token_landed",
-};
 
 /** One step of a project's belt: the tasks at it, and what state they are in. */
 export interface Step {
@@ -112,7 +101,7 @@ export const lightOf = (
   return "idle";
 };
 
-/** The colour role a light wears, in the canvas's theme. */
+/** The colour role a light wears, for the page to paint. */
 export const LIGHT_ROLE: Readonly<Record<Light, string>> = {
   alert: "status_blocked",
   working: "status_working",

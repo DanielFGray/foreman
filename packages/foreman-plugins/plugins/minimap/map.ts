@@ -2,11 +2,30 @@
  * The minimap's geometry: the floor and the camera's view, fitted into a
  * `WIDTH` by `HEIGHT` drawing, and the way back from a point of the drawing to
  * a point of the world. Pure.
+ *
+ * No plugin draws it yet: the floor and its camera are the 3D floor's, which
+ * does not publish them to other plugins.
  */
 import { Option } from "effect";
-import type { Rect } from "../../src/contract.ts";
-import type { CameraView, FloorView } from "../../src/views.ts";
-import type { Shape } from "../../src/vocabulary.ts";
+import type { Shape } from "trellis/panels/vocabulary";
+
+interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Where each project and each terminal's card stands on the floor. */
+export interface FloorView {
+  readonly projects: ReadonlyArray<{ readonly name: string; readonly rect: Rect }>;
+  readonly cards: ReadonlyArray<{ readonly address: string; readonly rect: Rect }>;
+}
+
+/** The part of the floor the camera shows. */
+export interface CameraView {
+  readonly view: Rect;
+}
 
 export const WIDTH = 220;
 export const HEIGHT = 140;
@@ -68,8 +87,8 @@ export const shapesOf = (
       ...floor.projects.map((project): Shape => ({
         _tag: "Rect",
         ...place(fit, project.rect),
-        fill: "block_other",
-        stroke: "border",
+        fill: "mantle",
+        stroke: "muted",
       })),
       ...floor.cards.map((card): Shape => ({
         _tag: "Rect",
@@ -79,7 +98,7 @@ export const shapesOf = (
       ...Option.match(camera, {
         onNone: () => [],
         onSome: (c): ReadonlyArray<Shape> => [
-          { _tag: "Rect", ...place(fit, c.view), stroke: "text_bright" },
+          { _tag: "Rect", ...place(fit, c.view), stroke: "accent" },
         ],
       }),
     ],

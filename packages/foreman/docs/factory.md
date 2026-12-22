@@ -128,7 +128,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
   project checkout or a foreman worktree, with their size, project, task, age
   and kind: `orphan` (its folder was removed, so ending it is safe), `heavy` (a
   heavy run that holds a slot, or a child of one: it ends by itself) or
-  `running` (anything else, such as a service or the plugin host: only its
+  `running` (anything else, such as a service or a dev server: only its
   owner can say it is done); they count in their project's and task's totals.
   **Machine** gives the total RAM (with `availableMemory` beside it), the memory pressure averages
   (`some` and `full` over 10 s, the brownout signal), the load average, and

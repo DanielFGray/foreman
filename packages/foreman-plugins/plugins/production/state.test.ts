@@ -31,9 +31,9 @@ describe("the filters", () => {
 });
 
 describe("rowRole", () => {
-  test("is stable per key and names a canvas colour role", () => {
+  test("is stable per key and names a series colour", () => {
     expect(rowRole("step:landed")).toBe(rowRole("step:landed"));
-    expect(rowRole("step:landed")).toMatch(/^(bright_)?(red|green|yellow|blue|magenta|cyan)$/);
+    expect(rowRole("step:landed")).toMatch(/^series_[1-6]$/);
   });
 });
 

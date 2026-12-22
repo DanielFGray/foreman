@@ -2,37 +2,10 @@ import { describe, expect, test } from "@effect/vitest";
 import { Schema } from "effect";
 import { POWER as FIXTURE } from "foreman-herdr/power-fixture";
 import { Power } from "foreman/power-view";
-import {
-  GRAPH_H,
-  GRAPH_W,
-  ROWS,
-  cardFigures,
-  graphShapes,
-  machineMeter,
-  panelRows,
-} from "./state.ts";
+import { GRAPH_H, GRAPH_W, ROWS, graphShapes, machineMeter, panelRows } from "./state.ts";
 
 const GiB = 1024 ** 3;
 const POWER = Schema.decodeUnknownSync(Power)(FIXTURE);
-
-describe("cardFigures", () => {
-  test("a terminal holding more than a quarter of the machine is hot, a tenth warm, the rest quiet", () => {
-    const roles = Object.fromEntries(
-      cardFigures(POWER).map((figure) => [figure.address, figure.role]),
-    );
-    const total = POWER.machine.total;
-    for (const terminal of POWER.terminals) {
-      const share = terminal.pss / total;
-      expect(roles[terminal.address]).toBe(
-        share >= 0.25 ? "status_blocked" : share >= 0.1 ? "status_idle" : "muted",
-      );
-    }
-  });
-
-  test("no reading gives no figures", () => {
-    expect(cardFigures(null)).toEqual([]);
-  });
-});
 
 describe("machineMeter", () => {
   test("is null until both the machine and the free memory are read", () => {

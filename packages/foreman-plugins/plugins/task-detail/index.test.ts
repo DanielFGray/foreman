@@ -8,13 +8,12 @@ import { idleFleet } from "foreman/idle-fleet";
 import { noQuota } from "foreman/offline-host";
 import { seedLadder, testLoginsLayer } from "foreman/scratch-store";
 import { TaskBoard } from "foreman/task-board";
-import type { CanvasCommand, Op, Selectable } from "../../src/contract.ts";
 import type { Graph } from "../../src/foreman-client.ts";
-import { NO_CANVAS, viewFor } from "../../src/views.ts";
-import { makeWireHost, type WireNode } from "../../src/wire-host.ts";
+import { drawn } from "../../src/panel-fixture.ts";
+import type { Selectable } from "../../src/selection.ts";
 import { sample } from "../tasks/sample.ts";
 import { TaskDetail } from "./index.ts";
-import { statusOffers, supportsOf } from "./offers.ts";
+import { statusOffers, supportOf } from "./offers.ts";
 
 /** One task board over a scratch world with the ladder seeded, for the whole file. */
 const boardLayer = ScratchWorld.with("demo", (world) =>
@@ -44,85 +43,37 @@ const token = (key: string): FactoryToken => ({
 
 const picked = (id: string) => Option.some<Selectable>({ _tag: "Task", id, project: "demo" });
 
-/**
- * The panel drawn to a wire host, driven by the canvas's selection and the
- * fleet's graph. The view stays until the test's scope closes.
- */
+/** The panel on a page, driven by the selection and the fleet's graph. */
 const mounted = (options: {
   readonly board: Board;
   readonly tokens?: ReadonlyArray<FactoryToken>;
 }) =>
   Effect.gen(function* () {
-    const ops: Array<Op> = [];
-    const commands: Array<CanvasCommand> = [];
-    const wire = makeWireHost((patch) => ops.push(...patch));
     const selection = yield* SubscriptionRef.make(Option.none<Selectable>());
     const graph = yield* SubscriptionRef.make<typeof Graph.Type>([]);
-    const open = yield* SubscriptionRef.make(true);
-    yield* viewFor(
-      "task-detail",
-      "hud.right",
-      "Task",
-      (canvas) =>
-        TaskDetail(options.board, {
-          selection: canvas.selection,
-          graph: SubscriptionRef.changes(graph),
-          factory: Stream.make({ boxes: [{ tokens: options.tokens ?? [] }] }),
-          open,
-          logEvery: "30 millis",
-        }),
-      SubscriptionRef.set(open, false),
-    ).mount(wire, {
-      ...NO_CANVAS,
-      selection: SubscriptionRef.changes(selection),
-      command: (command) => Effect.sync(() => void commands.push(command)),
-    });
-    const nodes = (node: WireNode = wire.root): Array<WireNode> => [
-      node,
-      ...node.children.flatMap((child) => nodes(child)),
-    ];
-    const prop = (id: number, name: string) =>
-      ops
-        .flatMap((op) => (op._tag === "Prop" && op.id === id && op.name === name ? [op.value] : []))
-        .at(-1);
-    const textOf = (node: WireNode) => {
-      const child = node.children[0]?.id;
-      const op = ops.findLast((o) => (o._tag === "Text" || o._tag === "SetText") && o.id === child);
-      return op !== undefined && "text" in op ? op.text : undefined;
-    };
-    const texts = () =>
-      ops.flatMap((op) => (op._tag === "Text" || op._tag === "SetText" ? op.text.split("\n") : []));
-    const button = (title: string) =>
-      nodes().find((node) => node.tag === "button" && textOf(node) === title);
-    const field = (tag: "input" | "textarea", placeholder: string) =>
-      nodes().find((node) => node.tag === tag && prop(node.id, "placeholder") === placeholder);
-    const send = (node: WireNode | undefined, event: string, payload: unknown) => {
-      expect(node).toBeDefined();
-      expect(wire.event(node!.id, event, payload)).toBe(true);
-    };
-    const click = (title: string) =>
-      until(() => button(title) !== undefined).pipe(
-        Effect.andThen(Effect.sync(() => send(button(title), "click", {}))),
-      );
+    const page = yield* drawn(
+      TaskDetail(options.board, {
+        selection,
+        graph: SubscriptionRef.changes(graph),
+        factory: Stream.make({ boxes: [{ tokens: options.tokens ?? [] }] }),
+        logEvery: "30 millis",
+      }),
+    );
+    const field = (placeholder: string) =>
+      page
+        .elements()
+        .find(
+          ({ tag, props }) =>
+            (tag === "input" || tag === "textarea") && props["placeholder"] === placeholder,
+        );
     return {
-      commands,
+      ...page,
       selection,
-      graph,
-      prop,
-      texts,
-      button,
       field,
-      send,
-      click,
-      select: (title: string) =>
-        nodes().find(
-          (node) =>
-            node.tag === "select" &&
-            (prop(node.id, "options") as ReadonlyArray<string> | undefined)?.[0] === title,
-        ),
-      select_: (node: WireNode | undefined, index: number) => send(node, "select", { index }),
-      /** What the frame's close button runs. */
-      close: SubscriptionRef.set(open, false),
+      type: (placeholder: string, value: string, event = "change") =>
+        expect(field(placeholder)?.send(event, { value })).toBe(true),
+      pickPriority: (index: number) =>
+        expect(page.elements("select")[0]?.send("select", { index })).toBe(true),
       pick: (id: string) => SubscriptionRef.set(selection, picked(id)),
       publish: (value: typeof Graph.Type) => SubscriptionRef.set(graph, value),
     };
@@ -143,27 +94,25 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
       const id = yield* createTask(board, "write the docs");
       const panel = yield* mounted({ board, tokens: [token(id)] });
 
-      // A card is not a task: nothing is drawn.
+      // A project is not a task: nothing is drawn.
       yield* SubscriptionRef.set(
         panel.selection,
-        Option.some<Selectable>({ _tag: "Card", address: "t1" }),
+        Option.some<Selectable>({ _tag: "Project", name: "demo" }),
       );
-      expect(panel.texts()).not.toContain("title");
+      expect(panel.texts()).toEqual([]);
 
       yield* panel.pick(id);
-      yield* until(() => panel.field("input", "title") !== undefined);
-      yield* until(
-        () => panel.prop(panel.field("input", "title")!.id, "value") === "write the docs",
-      );
+      yield* until(() => panel.field("title") !== undefined);
+      yield* until(() => panel.field("title")?.props["value"] === "write the docs");
       // The floor's step and time in step stand beside the tracker's status.
       yield* until(() => panel.texts().some((line) => line.includes("step author · 2m")));
       // Nothing differs yet, so there is nothing to save.
-      expect(panel.button("save title")).toBeUndefined();
+      expect(panel.hasButton("save title")).toBe(false);
 
       // A text field saves on its own, and only its own.
-      panel.send(panel.field("input", "title"), "change", { value: "write the manual" });
-      panel.send(panel.field("textarea", "description"), "change", { value: "not yet saved" });
-      yield* until(() => panel.button("save title") !== undefined);
+      panel.type("title", "write the manual");
+      panel.type("description", "not yet saved");
+      yield* until(() => panel.hasButton("save title"));
       yield* panel.click("save title");
       yield* until(() => panel.texts().includes("saved title"));
       expect((yield* board.tasks("demo"))[0]).toMatchObject({
@@ -171,19 +120,15 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
         description: "",
       });
       // The description's edit is still the operator's, with its own buttons.
-      expect(panel.button("save description")).toBeDefined();
+      expect(panel.hasButton("save description")).toBe(true);
       yield* panel.click("revert description");
-      yield* until(() => panel.button("save description") === undefined);
+      yield* until(() => !panel.hasButton("save description"));
 
       // Labels save on Enter; the priority saves when it is picked.
-      panel.send(panel.field("input", "labels, comma separated"), "change", {
-        value: "docs, urgent, docs",
-      });
-      panel.send(panel.field("input", "labels, comma separated"), "submit", {
-        value: "docs, urgent, docs",
-      });
+      panel.type("labels, comma separated", "docs, urgent, docs");
+      panel.type("labels, comma separated", "docs, urgent, docs", "submit");
       yield* until(() => panel.texts().includes("saved labels"));
-      panel.select_(panel.select("1 high"), 0);
+      panel.pickPriority(0);
       yield* until(() => panel.texts().includes("saved priority"));
       expect((yield* board.tasks("demo"))[0]).toMatchObject({
         priority: 1,
@@ -192,17 +137,11 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
 
       // The panel shows facts: the status moves and the dispatch are the command card's.
       for (const title of ["dispatch", "propose", "open", "start", "done", "cancel", "draft"]) {
-        expect(panel.button(title)).toBeUndefined();
+        expect(panel.hasButton(title)).toBe(false);
       }
 
-      // Fly to the task, then close from the frame: the panel draws nothing until a task is picked.
-      yield* panel.click("Fly to task");
-      yield* until(() => panel.commands.length === 1);
-      expect(panel.commands).toEqual([{ _tag: "PanToTask", project: "demo", id }]);
-      yield* panel.close;
-      yield* until(() => panel.button("Fly to task") === undefined);
-      yield* panel.pick(id);
-      yield* until(() => panel.button("Fly to task") !== undefined);
+      yield* SubscriptionRef.set(panel.selection, Option.none());
+      yield* until(() => panel.texts().length === 0);
     }),
   );
 
@@ -219,16 +158,9 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
         const id = yield* createTask(board, "offered moves");
         const offersNow = (tracker: TaskBoard["Service"] = board) =>
           Effect.gen(function* () {
-            const nodes = (yield* board.tasks("demo"))
-              .filter((task) => task.id === id)
-              .map((task) => ({
-                ...sample[0]!,
-                id: task.id,
-                project: task.project,
-                status: task.status,
-              }));
-            const supports = yield* supportsOf(tracker, nodes);
-            return statusOffers(nodes, supports, tracker);
+            const task = (yield* board.tasks("demo")).find((one) => one.id === id)!;
+            const supports = yield* supportOf(tracker);
+            return statusOffers(task, yield* supports("demo"), tracker);
           });
         const named = (label: string) =>
           Effect.map(offersNow(), (offers) => offers.find((o) => o.label === label)!);
@@ -260,9 +192,8 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
         ...board,
         supports: () => Effect.succeed({ fields: ["labels"], moves: ["open", "start"] }),
       };
-      const node = { ...sample[0]!, id, project: "demo", status: "open" as const };
-      const supports = yield* supportsOf(narrow, [node]);
-      const offers = statusOffers([node], supports, narrow);
+      const supports = yield* supportOf(narrow);
+      const offers = statusOffers({ id, status: "open" }, yield* supports("demo"), narrow);
       expect(Object.fromEntries(offers.map((offer) => [offer.label, offer.disabled]))).toEqual({
         "status: start": false,
         "status: done": true,
@@ -284,14 +215,11 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
       };
       const panel = yield* mounted({ board: narrow });
       yield* panel.pick(id);
-      yield* until(() => panel.field("input", "title") !== undefined);
-      const title = () => panel.field("input", "title")!;
-      yield* until(() => panel.prop(title().id, "disabled") === true);
+      yield* until(() => panel.field("title") !== undefined);
+      yield* until(() => panel.field("title")?.props["disabled"] === true);
       expect(panel.texts()).toContain("the demo tracker cannot change the title");
       expect(panel.texts()).toContain("the demo tracker cannot change the priority");
-      expect(panel.prop(panel.field("input", "labels, comma separated")!.id, "disabled")).toBe(
-        false,
-      );
+      expect(panel.field("labels, comma separated")?.props["disabled"]).toBe(false);
     }),
   );
 
@@ -323,10 +251,7 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
         yield* panel.publish([node]);
         yield* board.edit(id, { title: "renamed elsewhere" });
         yield* panel.publish([{ ...node, title: "renamed elsewhere" }]);
-        yield* until(
-          () =>
-            panel.prop(panel.field("input", "title")?.id ?? -1, "value") === "renamed elsewhere",
-        );
+        yield* until(() => panel.field("title")?.props["value"] === "renamed elsewhere");
       }),
   );
 
@@ -353,14 +278,14 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
       };
       const panel = yield* mounted({ board: slow });
       yield* panel.pick(id);
-      yield* until(() => panel.field("input", "title") !== undefined);
+      yield* until(() => panel.field("title") !== undefined);
       const node = { ...sample[1]!, id, project: "demo", epic: null, title: "before" };
       yield* panel.publish([node]);
       // The graph says the task changed: the second read starts, and its answer is late.
       yield* panel.publish([{ ...node, title: "changed" }]);
       yield* until(() => reads === 2);
 
-      panel.send(panel.field("input", "title"), "change", { value: "after" });
+      panel.type("title", "after");
       yield* panel.click("save title");
       yield* until(() => panel.texts().includes("saved title"));
       // Once the late answer has arrived, the title is still the saved one.
@@ -368,7 +293,7 @@ layer(boardLayer, { excludeTestServices: true })("the task detail panel", (it) =
       yield* until(() => delivered);
       // fixed wait: the late answer changes nothing when it is ignored, so no event says it was handled.
       yield* Effect.sleep("300 millis");
-      expect(panel.prop(panel.field("input", "title")!.id, "value")).toBe("after");
+      expect(panel.field("title")?.props["value"]).toBe("after");
     }),
   );
 });

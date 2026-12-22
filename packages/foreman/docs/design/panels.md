@@ -1,8 +1,11 @@
 # Panels: dock, stack, tab, float and floor panels
 
-Status: proposed. This record states the rules for moving HUD panels. Parts of
-it are not built: the rules are the target. The clients that draw the floor
-must apply these rules; the record names no client's code.
+Status: proposed, and applied by no client. foreman's panels stand in the
+window of the program that runs them (`plugins.md`), which places each by its
+trellis slot and keeps what is open. The rules below are for a client of
+foreman's own that lets the operator move panels. Where they name a plugin
+host, a `hud.` slot or a close handler, they describe the client's own design,
+not the plugins of today.
 
 ## Units
 

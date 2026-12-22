@@ -2,9 +2,8 @@
  * What the production plugin draws, as plain values. The rules (which rows
  * the lists hold, their numbers, the graph's scale and series, the colour a row
  * keeps, the detail lines) are the herdr floor's own (`packages/foreman-herdr/factory/chart.js`,
- * imported through `foreman-herdr/chart-rules`), so the floor and the canvas show
- * the same figures. This file maps their answers to the canvas's colour roles
- * and to shapes.
+ * imported through `foreman-herdr/chart-rules`), so the floor and the panel show
+ * the same figures. This file maps their answers to colour roles and to shapes.
  */
 import {
   colorName,
@@ -19,7 +18,7 @@ import {
   timeLabel,
 } from "foreman-herdr/chart-rules";
 import type { ProductionView } from "foreman/production-view";
-import type { Shape } from "../../src/vocabulary.ts";
+import type { Shape } from "trellis/panels/vocabulary";
 
 // The floor's lists (`chart.js`) are the same as the contract's; a test holds them together.
 export { LAUNCHERS, RANGES } from "foreman/production-view";
@@ -29,31 +28,16 @@ export const GRAPH_W = 640;
 export const GRAPH_H = 160;
 export const SPARK_W = 90;
 export const SPARK_H = 18;
-/** Rows past this many are counted, not listed: the canvas has no scrolling container yet. */
+/** Rows past this many are counted, not listed. */
 export const LIST_ROWS = 12;
 
-const ANSI_ROLES = [
-  "black",
-  "red",
-  "green",
-  "yellow",
-  "blue",
-  "magenta",
-  "cyan",
-  "white",
-  "bright_black",
-  "bright_red",
-  "bright_green",
-  "bright_yellow",
-  "bright_blue",
-  "bright_magenta",
-  "bright_cyan",
-  "bright_white",
-] as const;
-
-/** The canvas colour role of a row key: the floor's hue index, named by the canvas's ANSI roles. */
+/**
+ * The colour role of a row key: one of the page's six series colours. The
+ * floor's rule gives each key a hue that it keeps; the page has fewer.
+ */
 export const rowRole = (key: string): string =>
-  ANSI_ROLES[Number((colorName(key) as string).slice("ansi".length))] ?? "text";
+  `series_${(Number(String(colorName(key)).slice("ansi".length)) % SERIES) + 1}`;
+const SERIES = 6;
 
 export interface Row {
   readonly key: string;
@@ -117,8 +101,8 @@ export const graphShapes = (
     x += 24 + line.name.length * 7;
   }
   shapes.push(
-    { _tag: "Rect", x: 0, y: TOP, w: 1, h: GRAPH_H, fill: "border" },
-    { _tag: "Rect", x: 0, y: TOP + GRAPH_H, w: GRAPH_W, h: 1, fill: "border" },
+    { _tag: "Rect", x: 0, y: TOP, w: 1, h: GRAPH_H, fill: "surface" },
+    { _tag: "Rect", x: 0, y: TOP + GRAPH_H, w: GRAPH_W, h: 1, fill: "surface" },
   );
   for (const line of lines)
     shapes.push({

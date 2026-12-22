@@ -54,16 +54,14 @@ describe("a question answered from a decision", () => {
     const view = factoryOf(publishedOf(state, Option.none()), []);
     expect(view.boxes.flatMap((box) => box.tokens)).toEqual([]);
 
-    expect(needsYou(view, []).map((row) => row.fly)).toEqual([
-      { _tag: "Unplaced", project: "demo", id: "ts-asked" },
+    expect(needsYou(view, []).map((row) => row.goal)).toEqual([
+      { _tag: "Task", project: "demo", id: "ts-asked" },
     ]);
     const sent: Array<[string, RowAction]> = [];
-    const offers = offersOf(view, {
+    const offers = offersOf(view, "ts-asked", {
       run: (id, action) => Effect.sync(() => void sent.push([id, action])),
     });
-    expect(offers.map((offer) => [offer.label, offer.target])).toEqual([
-      ["overrule", { _tag: "Task", id: "ts-asked", project: "demo" }],
-    ]);
+    expect(offers.map((offer) => offer.label)).toEqual(["overrule"]);
     Effect.runSync(offers[0]!.run(""));
     expect(sent).toEqual([["ts-asked", { _tag: "overrule" }]]);
   });

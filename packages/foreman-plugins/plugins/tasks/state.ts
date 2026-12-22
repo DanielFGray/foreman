@@ -11,7 +11,7 @@ export type Task = (typeof Graph.Type)[number];
 /**
  * The one filter both views use. An empty string matches everything, and
  * `done: false` hides finished tasks. The projects a view shows are not part
- * of it: they come from the camera and the operator's pins (`scopeOf`).
+ * of it: they come from the selection and the operator's pins (`scopeOf`).
  */
 export interface Filter {
   readonly query: string;
@@ -35,7 +35,7 @@ export const NO_FILTER: Filter = {
 export const statusOf = (task: Task): string => (task.dispatch ? "ready" : task.status);
 
 /**
- * The projects the panel shows: the camera's project first, then the pinned
+ * The projects the panel shows: the selected project first, then the pinned
  * ones, each only when it is a known project. Empty means every project.
  */
 export const scopeOf = (

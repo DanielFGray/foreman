@@ -18,7 +18,7 @@ const FIXED_WAIT = [
 /** A limit shorter than the hang guard is a budget the test can lose under load. */
 const SHORT_LIMIT = /"(\d+)\s+(millis|seconds?)"|Duration\.(seconds|millis)\((\d+)\)/g;
 const hasShortLimit = (line: string) =>
-  /\b(?:timeout|timeoutOption|timeoutOrElse|fetchPluginStatus)\b/.test(line) &&
+  /\b(?:timeout|timeoutOption|timeoutOrElse)\b/.test(line) &&
   [...line.matchAll(SHORT_LIMIT)].some((match) => {
     const amount = Number(match[1] ?? match[4]);
     const unit = match[2] ?? match[3];

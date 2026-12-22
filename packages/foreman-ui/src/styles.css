@@ -302,7 +302,7 @@ section.dash-section h2 {
 
 .floor-page {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 20rem;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   padding: 1rem;
   min-height: 100vh;
@@ -357,99 +357,6 @@ section.dash-section h2 {
   white-space: nowrap;
 }
 
-.hud {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.hud-view {
-  border: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.hud-view > header {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.25rem 0.5rem;
-  border-bottom: 1px solid var(--border);
-  font-weight: 600;
-}
-
-.hud-body {
-  padding: 0.5rem;
-}
-
-.plugin-layout {
-  gap: 0.25rem;
-}
-
-.plugin-line {
-  display: flex;
-  gap: 0.5rem;
-  align-items: baseline;
-}
-
-.plugin-line .line-subject,
-.plugin-line .line-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.plugin-meter .meter-track {
-  display: inline-block;
-  width: 6rem;
-  height: 0.5rem;
-  background: var(--border);
-  vertical-align: middle;
-}
-
-.plugin-meter .meter-fill {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-}
-
-.plugin-dot {
-  display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--muted);
-}
-
-.plugin-chip {
-  display: inline-block;
-  border: 1px solid var(--border);
-  padding: 0 0.4rem;
-}
-
-.plugin-list li.selected {
-  font-weight: 600;
-}
-
-.role-ok,
-.fill-ok {
-  color: var(--ok);
-}
-
-.role-danger,
-.fill-danger {
-  color: var(--danger);
-}
-
-.plugin-meter .role-ok,
-.plugin-dot.role-ok {
-  background: var(--ok);
-}
-
-.plugin-meter .role-danger,
-.plugin-dot.role-danger {
-  background: var(--danger);
-}
-
 .floor-token .floor-card {
   margin-top: 0.25rem;
 }
@@ -465,7 +372,7 @@ section.dash-section h2 {
   border-radius: 0;
 }
 
-/* The floor's region can be wider than its column: it scrolls there, not over the HUD. */
+/* The floor's region can be wider than its column: it scrolls there, not the page. */
 .floor-page > * {
   min-width: 0;
   max-width: 100%;

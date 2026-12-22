@@ -1,6 +1,6 @@
 /**
  * Measures the web floor page against a fixture UI server: cold start to the
- * first drawn block, reload to the same (no plugin host: the HUD is not drawn), and frame times during a scripted
+ * first drawn block, reload to the same, and frame times during a scripted
  * scroll sweep of the floor. Each figure comes with the 1-minute load average
  * and the CPU seconds (user + sys) of this process and its children.
  *
