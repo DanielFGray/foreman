@@ -1,10 +1,3 @@
-/**
- * Burn-down numbers for a checkup: tasks filed, closed (done or canceled) and
- * landed in the last day, the open count, and days to empty from the last 14
- * days' landing and filing rates.
- *
- * Reads the tracker and the run ledger only; `burndown` is the pure fold.
- */
 import { DateTime, Effect, Option, Schema as S } from "effect";
 import type { Item, RunRecord } from "tasks";
 import { HOUR_MS, landedTaskIds } from "./production.ts";
@@ -14,7 +7,6 @@ import { Tracker } from "./tracker.ts";
 export const DAY_MS = 24 * HOUR_MS;
 export const RATE_WINDOW_DAYS = 14;
 
-/** Statuses counted as open work left to drain. */
 const OPEN_STATUSES: ReadonlySet<Item["status"]> = new Set(["open", "in_progress", "blocked"]);
 
 export const BurndownDay = S.Struct({
@@ -28,9 +20,7 @@ export const BurndownWindow = S.Struct({
   days: S.Int,
   filed: S.Int,
   landed: S.Int,
-  /** Tasks filed per day over the window. */
   filingRate: S.Finite,
-  /** Tasks landed per day over the window. */
   landingRate: S.Finite,
   /** `landingRate - filingRate`; positive when the backlog is draining. */
   netRate: S.Finite,
@@ -107,7 +97,6 @@ export const burndown = (
   };
 };
 
-/** Lines `foreman burndown` prints for a human or checkup reader. */
 export const burndownLines = (reading: Burndown): string[] => {
   const rate = (value: number) => value.toFixed(2);
   const drain = reading.daysToEmpty === null ? "never" : reading.daysToEmpty.toFixed(1);

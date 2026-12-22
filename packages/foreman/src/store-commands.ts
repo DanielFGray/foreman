@@ -402,14 +402,10 @@ const notes = Flag.Boolean("notes").pipe(
 
 const projectWithAlias = Flag.String("project").pipe(
   Flag.withAlias("p"),
-  Flag.withDescription("One project; without it, every registered project"),
+  Flag.withDescription("Limit the report to one project. Defaults to all projects."),
   Flag.optional,
 );
 
-/**
- * Burn-down numbers from the tracker and run ledger: filed, closed and landed
- * in the last day, open count, and days to empty from the last 14 days' rates.
- */
 export const burndownCommand = Command.make(
   "burndown",
   { project: projectWithAlias, json },
