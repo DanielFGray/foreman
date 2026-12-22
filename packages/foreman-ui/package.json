@@ -19,12 +19,10 @@
     "@xterm/xterm": "^6.0.0",
     "effect": "4.2.0",
     "foreman": "workspace:*",
-    "foreman-plugins": "workspace:*",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "scheduler": "0.27.0",
-    "tasks": "workspace:*",
-    "trellis": "file:../../vendor/trellis-0.0.1.tgz"
+    "tasks": "workspace:*"
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",

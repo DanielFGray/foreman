@@ -5,6 +5,8 @@ node_modules
 out
 dist
 *.tgz
+# The packed copy of trellis that the packages install.
+!vendor/*.tgz
 
 # code coverage
 coverage

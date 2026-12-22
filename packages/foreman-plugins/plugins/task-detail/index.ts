@@ -1,21 +1,20 @@
 /**
- * task-detail: the selected task's detail panel, docked on the right while a
- * task is selected. It follows the canvas's selection (`canvas.selection`), so
- * a row of the tasks list, a node of its graph and a dot on the floor open the
+ * task-detail: the selected task's detail panel, in the right dock while a
+ * task is selected. It follows the one selection (`src/selection.ts`), so a row
+ * of the tasks list, a node of its graph, an alert and a palette entry open the
  * same panel, and it draws nothing while the selection is not a task.
  *
  * Every field the project's tracker supports is edited where it stands and
  * saved on its own: a text field shows its own save and revert buttons once it
  * differs from the task, and the priority saves when picked. A field the
- * tracker cannot change is greyed out, and the panel says why. The log is read every few seconds while the task is selected (a GitHub or
- * Linear project reads it over the network, so the period is not shorter), and
- * the task is read again when the fleet's graph says it changed.
+ * tracker cannot change is greyed out, and the panel says why. The log is read
+ * every few seconds while the task is selected (a GitHub or Linear project
+ * reads it over the network, so the period is not shorter), and the task is
+ * read again when the fleet's graph says it changed.
  *
  * Every action on a task (the status moves, dispatch, and a running task's
  * kill, reject and intervene) is a command-card button: this plugin offers
- * them (`offers.ts`) and draws none.
- * The frame's close button hides the panel (the plugin's own open state); the
- * canvas's selection stays, and the next task picked shows the panel again.
+ * them (`offers.ts`) and draws none. The card's "deselect" closes this panel.
  */
 import { Clock, type Duration, Effect, Option, Schema as S, Stream, SubscriptionRef } from "effect";
 import * as Command from "effect/ui/Command";
@@ -24,14 +23,15 @@ import * as UiSchema from "effect/ui/UiSchema";
 import { FactoryToken } from "foreman/factory-view";
 import { BoardTask, type TaskBoard } from "foreman/task-board";
 import { logText, Support } from "foreman/tracker";
+import { definePlugin } from "trellis";
+import { component, panel, Panels } from "trellis/panels";
+import type { Tags } from "trellis/panels/vocabulary";
 import { elapsedText } from "../../src/duration.ts";
 import { Factory, Graph, TaskActions, TaskGraphs } from "../../src/foreman-client.ts";
-import { Tracker } from "../../src/foreman-tracker.ts";
-import { definePlugin } from "../../src/plugin-host.ts";
-import { PanToTask, viewFor, type CanvasSink } from "../../src/views.ts";
-import { component, type Tags } from "../../src/vocabulary.ts";
-import { Offers } from "../command-card/offers.ts";
-import { offersOf, statusOffers, supportsOf } from "./offers.ts";
+import { Tracker } from "../../src/boards.ts";
+import { Offers } from "../../src/offers.ts";
+import { Selection, type Selected } from "../../src/selection.ts";
+import { NO_SUPPORT, offersOf, statusOffers, supportOf } from "./offers.ts";
 import {
   PRIORITIES,
   TEXT_FIELDS,
@@ -59,7 +59,7 @@ const Detail = S.Struct({
 });
 
 const Message = UiSchema.TaggedEnum({
-  /** The canvas's selection changed: the task selected, or null. */
+  /** The selection changed: the task selected, or null. */
   Selected: { selection: S.NullOr(Picked) },
   /** The fleet's task graph changed. */
   Graph: { graph: Graph },
@@ -73,9 +73,6 @@ const Message = UiSchema.TaggedEnum({
   Save: { field: Field },
   Revert: { field: Field },
   PickPriority: { index: S.Int },
-  Fly: {},
-  /** The frame's close button hid the panel, or a pick showed it again. */
-  Visible: { open: S.Boolean },
 });
 
 const EditsSchema = S.Struct({
@@ -86,7 +83,6 @@ const EditsSchema = S.Struct({
 });
 
 const Model = S.Struct({
-  open: S.Boolean,
   selection: S.NullOr(Picked),
   detail: S.NullOr(Detail),
   edits: EditsSchema,
@@ -119,18 +115,16 @@ const cleared = {
 /**
  * The panel over `board`, following `sources.selection`, and reading the
  * fleet's task `graph` and `factory` reading. All are injected so a test needs
- * neither a canvas nor the fleet.
+ * no fleet.
  */
 export function TaskDetail(
   board: Board,
   sources: {
-    readonly selection: CanvasSink["selection"];
+    readonly selection: Selected;
     readonly graph: Stream.Stream<typeof Graph.Type, string>;
     readonly factory: Stream.Stream<{
       readonly boxes: ReadonlyArray<{ readonly tokens: ReadonlyArray<FactoryToken> }>;
     }>;
-    /** Whether the panel shows: the frame's close button sets it false, and a pick sets it true. */
-    readonly open: SubscriptionRef.SubscriptionRef<boolean>;
     /** How often the log is read again; a test shortens it. */
     readonly logEvery?: Duration.Input;
   },
@@ -187,10 +181,6 @@ export function TaskDetail(
       ),
   );
 
-  const Show = Command.make("TaskDetailShow", { args: {} }, () =>
-    SubscriptionRef.set(sources.open, true).pipe(Effect.as(Message.Visible({ open: true }))),
-  );
-
   return component({
     name: "TaskDetail",
     props: S.Struct({}),
@@ -198,7 +188,7 @@ export function TaskDetail(
     message: Message,
     events: S.Never,
   }).make({
-    init: () => ({ ...cleared, open: true, selection: null, tokens: [], now: 0, reads: 0 }),
+    init: () => ({ ...cleared, selection: null, tokens: [], now: 0, reads: 0 }),
     update: ($, msg) => {
       const m = $.model;
       const detail = m.detail;
@@ -208,16 +198,12 @@ export function TaskDetail(
       const next = m.reads + 1;
       return Message.match(msg, {
         Selected: ({ selection }) => {
-          // A task picked while the panel is hidden shows it again.
-          const shown = selection !== null && !m.open;
-          if (selection?.id === m.selection?.id) return shown ? $.run(Show.make({})) : m;
-          if (selection === null) return $.evolve({ selection, reads: next, ...cleared });
-          const loading = $.evolve({ selection, reads: next, ...cleared }).run(
-            Load.make({ id: selection.id, project: selection.project, read: next }),
-          );
-          return shown ? loading.run(Show.make({})) : loading;
+          if (selection?.id === m.selection?.id) return m;
+          const changed = $.evolve({ selection, reads: next, ...cleared });
+          return selection === null
+            ? changed
+            : changed.run(Load.make({ id: selection.id, project: selection.project, read: next }));
         },
-        Visible: ({ open }) => $.evolve({ open }),
         Graph: ({ graph }) => {
           const node = graph.find((task) => task.id === m.selection?.id);
           // A write in flight reads the task itself when it ends, so its own change is not read twice.
@@ -274,16 +260,12 @@ export function TaskDetail(
                   read: next,
                 }),
               ),
-        Fly: () =>
-          detail === null
-            ? m
-            : $.run(PanToTask.make({ project: detail.task.project, id: detail.task.id })),
       });
     },
     subscriptions: ({ model }) => [
       Subscription.make(
         "selection",
-        sources.selection.pipe(
+        SubscriptionRef.changes(sources.selection).pipe(
           Stream.map((selected) =>
             Message.Selected({
               selection: Option.match(selected, {
@@ -293,7 +275,6 @@ export function TaskDetail(
               }),
             }),
           ),
-          Stream.catchCause(() => Stream.empty),
         ),
       ),
       Subscription.make(
@@ -310,12 +291,7 @@ export function TaskDetail(
           Stream.map((now) => Message.Ticked({ now })),
         ),
       ),
-      Subscription.make(
-        "open",
-        SubscriptionRef.changes(sources.open).pipe(Stream.map((open) => Message.Visible({ open }))),
-      ),
       model.selection !== null &&
-        model.open &&
         Subscription.make(
           "graph",
           sources.graph.pipe(
@@ -324,7 +300,6 @@ export function TaskDetail(
           ),
         ),
       model.selection !== null &&
-        model.open &&
         Subscription.make("log", model.selection.id, (id) =>
           Stream.tick(sources.logEvery ?? LOG_EVERY).pipe(
             Stream.mapEffect(() =>
@@ -346,7 +321,7 @@ export function TaskDetail(
         ),
     ],
     view: (h, m) => {
-      if (m.selection === null || !m.open) return h.stack();
+      if (m.selection === null) return h.stack();
       const task = m.detail?.task;
       const support = m.detail?.support;
       const token = m.tokens.find((candidate) => candidate.key === m.selection?.id);
@@ -355,7 +330,6 @@ export function TaskDetail(
         .title(`task ${m.selection.id}`)
         .gap(8)
         .children(
-          h.row(button(h, "Fly to task", Message.Fly(), task === undefined)).gap(12),
           task === undefined
             ? h.text(m.note === "" ? "reading the task…" : m.note).role("muted")
             : h.text(
@@ -464,30 +438,44 @@ export default definePlugin({
     factory: Factory,
     actions: TaskActions,
     offers: Offers,
+    selection: Selection,
+    panels: Panels,
   },
-  activate: (context, { board, graph, factory, actions, offers }) =>
+  activate: ({ board, graph, factory, actions, offers, selection, panels }) =>
     Effect.gen(function* () {
       // Every action on a task is a command-card button, not this panel's: a running task's
       // row actions, and the status moves and dispatch of any task.
-      yield* offers.offer(factory.pipe(Stream.map((view) => offersOf(view, actions))));
-      yield* offers.offer(
-        graph.pipe(
-          Stream.mapEffect((nodes) =>
-            supportsOf(board, nodes).pipe(
-              Effect.map((supports) => statusOffers(nodes, supports, board)),
-            ),
-          ),
-          Stream.catchCause(() => Stream.empty),
-        ),
+      const supports = yield* supportOf(board);
+      yield* offers.add((selected) =>
+        selected._tag === "Task"
+          ? factory.pipe(Stream.map((view) => offersOf(view, selected.id, actions)))
+          : Stream.empty,
       );
-      const open = yield* SubscriptionRef.make(true);
-      yield* context.view(
-        viewFor(
-          "task-detail",
-          "hud.right",
-          "Task",
-          (canvas) => TaskDetail(board, { selection: canvas.selection, graph, factory, open }),
-          SubscriptionRef.set(open, false),
+      yield* offers.add((selected) =>
+        selected._tag === "Task"
+          ? graph.pipe(
+              Stream.map((nodes) => nodes.find((node) => node.id === selected.id)?.status),
+              Stream.changes,
+              Stream.switchMap((status) =>
+                status === undefined
+                  ? Stream.succeed([])
+                  : Stream.succeed(NO_SUPPORT).pipe(
+                      // Greyed until the tracker says what it can do, which can take seconds.
+                      Stream.concat(Stream.fromEffect(supports(selected.project))),
+                      Stream.map((support) =>
+                        statusOffers({ id: selected.id, status }, support, board),
+                      ),
+                    ),
+              ),
+              // A graph that stops flowing is the plugin deactivating.
+              Stream.catchCause(() => Stream.empty),
+            )
+          : Stream.empty,
+      );
+      yield* panels.add(
+        panel(
+          { name: "detail", slot: "right", title: "Task" },
+          TaskDetail(board, { selection, graph, factory }),
         ),
       );
     }),

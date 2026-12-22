@@ -1,8 +1,4 @@
-import { Effect, Stream, SubscriptionRef } from "effect";
-import { Factory } from "../../src/foreman-client.ts";
-import { definePlugin, type PluginHost } from "../../src/plugin-host.ts";
 import type { FactoryToken, FactoryView } from "foreman/factory-view";
-import { HANG_GUARD } from "foreman/test-wait";
 
 export const token = (over: Partial<FactoryToken> = {}): FactoryToken => ({
   key: "ts-1",
@@ -55,24 +51,5 @@ export const reading = (boxes: ReadonlyArray<ReturnType<typeof boxOf>>): Factory
   meters: [],
   heavy: { slots: 1, running: [], waiting: [], commands: [] },
 });
-
-/** Connect a factory and wait until the dashboard registers its project card. */
-export const connectFactory = (host: PluginHost) =>
-  Effect.gen(function* () {
-    const factory = Stream.make(reading([boxOf("demo", [token({})])]));
-    const provider = definePlugin({
-      id: "provider",
-      provide: [Factory],
-      activate: (context) => context.provide(Factory, factory),
-    });
-    const before = yield* SubscriptionRef.get(host.views);
-    yield* host.load(provider);
-    yield* SubscriptionRef.changes(host.views).pipe(
-      Stream.filter((views) => views.length > before.length),
-      Stream.runHead,
-      Effect.timeout(HANG_GUARD),
-    );
-    return provider.id;
-  });
 
 const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

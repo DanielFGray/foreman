@@ -1,8 +1,8 @@
 /**
  * The ladder board: what a front end shows and does with the registry's
- * ladder and reviewers, over foreman's own verbs. The plugin host provides it
- * to plugins as the `LadderEditor` plugin service
- * (`packages/foreman-plugins/src/foreman-ladder.ts`), so a plugin never opens
+ * ladder and reviewers, over foreman's own verbs. The plugin `foreman-ladder`
+ * provides it as the `LadderEditor` service
+ * (`packages/foreman-plugins/plugins/foreman-ladder`), so a panel never opens
  * the task store.
  *
  * Every write is one of the exported verbs of `foreman ladder` and

@@ -1,7 +1,6 @@
 /**
  * The floor page against the fixture UI server: the registered project's
- * region draws its blocks from the TypeScript floor view, and the page
- * stays up while no plugin host is running (the HUD waits).
+ * region draws its blocks from the TypeScript floor view.
  */
 import { RegistryProvider } from "@effect/atom-react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -38,7 +37,6 @@ const mountFloor = (project: string) => {
   root = createRoot(host);
   const inputs = {
     rpcUrl: `ws://127.0.0.1:${uiPort}/rpc`,
-    pluginUrl: "ws://127.0.0.1:1/rpc",
     termUrl: "ws://127.0.0.1:1/term",
     reload: () => {},
   };
@@ -56,7 +54,6 @@ describe("the floor page", () => {
     mountFloor("amux");
     await expect.element(page.getByTestId("floor")).toHaveAttribute("data-project", "amux");
     await expect.element(page.getByTestId("floor-block").first()).toBeInTheDocument();
-    await expect.element(page.getByTestId("hud")).toBeInTheDocument();
   });
 
   it("says why each of the five stages and each slot stands still", async () => {

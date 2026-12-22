@@ -28,7 +28,7 @@ rules. The moves no `RunEvent` covers are listed under "Not in the table" in
 writes a project's tasks through `ProjectTracker`, says which fields and status
 moves each project's tracker supports (from the adapter's own methods), and
 dispatches through `dispatchQueued`, as `foreman dispatch` does. The plugin
-host provides it to plugins as the Tracker service.
+`foreman-tracker` provides it to plugins as the Tracker service.
 
 `Repository` (`src/repository.ts`) answers what foreman needs to know about a
 project's git checkout.

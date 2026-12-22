@@ -2,23 +2,22 @@
  * open-terminal: start a shell, or an agent in one of foreman's harnesses, in
  * a project.
  *
- * Select a project on the floor (click its header): the command card offers
- * "open <program>" for each program. The palette offers the same, as "open
- * <program> in <project>". The program starts as a plain hc terminal in the
- * project's herdr-app tab, so herdr-app shows it too, and the canvas flies to
- * its card once the card exists (the `Attach` Command). It is not a foreman
+ * The command card offers "open <program>" for each program while a project is
+ * selected, and the palette offers the same as "open <program> in <project>".
+ * The program starts as a plain hc terminal in the project's herdr-app tab, so
+ * herdr-app shows it too, and the page that asked opens it. It is not a foreman
  * dispatch: no task, no policy, no `fm.*` label.
  *
  * The projects come from foreman's factory reading, so the plugin is active
- * only while the host is connected to `foreman serve`. The programs are read
- * once, when the plugin activates, from `foreman ladder --json`.
+ * only while foreman's connection is up. The programs are read once from
+ * `foreman ladder --json`.
  */
 import { Effect, Option, Schema, Stream } from "effect";
 import type { FactoryView } from "foreman/factory-view";
+import { definePlugin } from "trellis";
+import { Palette, type PaletteEntry } from "trellis/palette";
 import { Factory } from "../../src/foreman-client.ts";
-import type { CanvasCommand } from "../../src/contract.ts";
-import { definePlugin, type PluginContext } from "../../src/plugin-host.ts";
-import { Offers, type Offer } from "../command-card/offers.ts";
+import { Offers, type Offer } from "../../src/offers.ts";
 import { openTerminal, readHarnesses, type Program } from "./terminals.ts";
 
 export const Project = Schema.Struct({ project: Schema.String, directory: Schema.String });
@@ -28,43 +27,68 @@ export type Project = typeof Project.Type;
 export const projectsOf = (view: FactoryView): ReadonlyArray<Project> =>
   view.boxes.map(({ project, directory }) => ({ project, directory }));
 
-/**
- * One offer per project and program: "open <program>" while the project is
- * selected. It opens the terminal and asks the canvas to `Attach` its card.
- */
+/** One offer per program for `project`: "open <program>". It opens the terminal, also on the page that asked. */
 export const openOffers = (
-  projects: ReadonlyArray<Project>,
+  project: Project,
   programs: ReadonlyArray<Program>,
   open: typeof openTerminal,
 ): ReadonlyArray<Offer> =>
+  programs.map((program) => ({
+    key: `open-terminal:${program.name}`,
+    label: `open ${program.name}`,
+    confirm: false,
+    needsNotes: false,
+    disabled: false,
+    run: () =>
+      opening(project, program, open).pipe(
+        Effect.map((address) => ({
+          note: `opened ${program.name} in ${project.project}`,
+          terminal: Option.some(address),
+        })),
+      ),
+  }));
+
+/** One palette entry per project and program. A terminal that does not start is logged, and none opens. */
+export const openEntries = (
+  projects: ReadonlyArray<Project>,
+  programs: ReadonlyArray<Program>,
+  open: typeof openTerminal,
+): ReadonlyArray<PaletteEntry> =>
   projects.flatMap((project) =>
-    programs.map((program): Offer => ({
-      key: `open-terminal:${project.project}:${program.name}`,
-      label: `open ${program.name}`,
-      target: { _tag: "Project", name: project.project },
-      confirm: false,
-      needsNotes: false,
-      disabled: false,
-      run: () =>
-        opening(project, program, open).pipe(
-          Effect.map((address) => ({
-            note: `opened ${program.name} in ${project.project}`,
-            then: { _tag: "Attach", address } as const,
-          })),
-        ),
+    programs.map((program): PaletteEntry => ({
+      name: `open:${project.project}:${program.name}`,
+      title: `open ${program.name} in ${project.project}`,
+      detail: "terminal",
+      run: opening(project, program, open).pipe(
+        Effect.tapError((reason) => Effect.logWarning(reason)),
+        Effect.option,
+      ),
     })),
   );
 
 export default definePlugin({
   id: "open-terminal",
-  inject: { factory: Factory, offers: Offers },
-  activate: (context, { factory, offers }) =>
+  inject: { factory: Factory, offers: Offers, palette: Palette },
+  activate: ({ factory, offers, palette }) =>
     Effect.gen(function* () {
-      const programs = yield* Effect.promise(() => readHarnesses());
-      yield* offers.offer(
-        factory.pipe(Stream.map((view) => openOffers(projectsOf(view), programs, openTerminal))),
+      // foreman can take seconds to answer, so the offers wait for it and the activation does not.
+      const programs = yield* Effect.cached(Effect.promise(() => readHarnesses()));
+      const offered = <A>(
+        make: (projects: ReadonlyArray<Project>, programs: ReadonlyArray<Program>) => A,
+      ) =>
+        Stream.fromEffect(programs).pipe(
+          Stream.flatMap((all) => factory.pipe(Stream.map((view) => make(projectsOf(view), all)))),
+          // A reading that stops flowing is the plugin deactivating.
+          Stream.catchCause(() => Stream.empty),
+        );
+      yield* offers.add((selected) =>
+        offered((projects, all) =>
+          projects
+            .filter(({ project }) => selected._tag === "Project" && project === selected.name)
+            .flatMap((project) => openOffers(project, all, openTerminal)),
+        ),
       );
-      yield* offerCommands(context, factory, programs, openTerminal).pipe(Effect.forkScoped);
+      yield* palette.add(offered((projects, all) => openEntries(projects, all, openTerminal)));
     }),
 });
 
@@ -75,44 +99,4 @@ const opening = (project: Project, program: Program, open: typeof openTerminal) 
       (error) =>
         `could not open ${program.name}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
     ),
-  );
-
-/**
- * One command per program and project ("open shell in demo"), for the command
- * palette. They follow the factory reading: a project that joins or leaves
- * adds or drops its commands. A command opens the terminal and answers the
- * `Attach` Command, so the canvas flies to its card.
- */
-export const offerCommands = (
-  context: Pick<PluginContext, "command">,
-  factory: Stream.Stream<FactoryView>,
-  programs: ReadonlyArray<Program>,
-  open: typeof openTerminal,
-) =>
-  factory.pipe(
-    Stream.map(projectsOf),
-    Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
-    // A new reading drops the commands of the last one: the switch closes their scope.
-    Stream.switchMap((projects) =>
-      Stream.fromEffect(
-        Effect.forEach(
-          projects.flatMap((project) => programs.map((program) => ({ project, program }))),
-          ({ project, program }) =>
-            context.command({
-              id: `open:${project.project}:${program.name}`,
-              title: `open ${program.name} in ${project.project}`,
-              run: opening(project, program, open).pipe(
-                Effect.map((address) => Option.some<CanvasCommand>({ _tag: "Attach", address })),
-                // A terminal that did not start is logged, not a crash here.
-                Effect.tapError((reason) => Effect.logWarning(reason)),
-                Effect.orElseSucceed(() => Option.none<CanvasCommand>()),
-              ),
-            }),
-          { discard: true },
-        ).pipe(Effect.andThen(Effect.never)),
-      ).pipe(Stream.scoped),
-    ),
-    Stream.runDrain,
-    Effect.tapCause((cause) => Effect.logWarning("open-terminal commands stopped", cause)),
-    Effect.ignoreCause,
   );

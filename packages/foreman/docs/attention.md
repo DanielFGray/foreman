@@ -72,7 +72,7 @@ items by the rules above and returns problems in the order of the readings.
 
 ## Not in this design
 
-- The terminal source. `packages/foreman-plugins/plugins/agent-attention` already
+- The terminal source. `packages/foreman-plugins/plugins/waiting` already
   reads hc terminals into `blocked` and `done` rows. It keeps its own shape until
   it is adapted to this item.
 - The `attention` view (`rowsForView` in `src/view.ts`), shown as Needs you in

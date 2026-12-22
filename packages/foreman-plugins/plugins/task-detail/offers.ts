@@ -4,14 +4,14 @@
  * as a `TaskAction` call. Any task, running or not, has its status moves and
  * its dispatch, which are the tracker's writes: `statusOffers`.
  */
-import { Effect, Option, Schema } from "effect";
+import { Cache, Duration, Exit, Effect, Option, Schema } from "effect";
 import type { FactoryView } from "foreman/factory-view";
 import { movesFrom, type TaskBoard } from "foreman/task-board";
 import type { Support } from "foreman/tracker";
 import { RowAction } from "foreman/ui-contract";
 import { INTERVENTIONS } from "foreman/view-names";
 import type { Graph, TaskActionRunner } from "../../src/foreman-client.ts";
-import { said, type Offer } from "../command-card/offers.ts";
+import { said, type Offer } from "../../src/offers.ts";
 
 /** One row action, as the herdr floor's action chips offer it. */
 export interface Choice {
@@ -74,16 +74,19 @@ export const choicesOf = (names: ReadonlyArray<string>, hold?: string): Readonly
   });
 
 /**
- * The command-card offers of every token on the floor, and of the alerts whose
- * actions no token carries: a protected hold, and an overrule of a closed
- * question. One per row action, run as a `TaskAction` call through `runner`.
+ * The row actions of the task `id`, from its token on the floor, and from the
+ * alerts whose actions no token carries: a protected hold, and an overrule of a
+ * closed question. Each runs as a `TaskAction` call through `runner`.
  */
-export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyArray<Offer> => {
-  const offers = (id: string, project: string, names: ReadonlyArray<string>, hold?: string) =>
+export const offersOf = (
+  view: FactoryView,
+  id: string,
+  runner: TaskActionRunner,
+): ReadonlyArray<Offer> => {
+  const offers = (names: ReadonlyArray<string>, hold?: string) =>
     choicesOf(names, hold).map((choice): Offer => ({
-      key: `task-detail:${id}:${choice.label}${hold === undefined ? "" : `:${hold}`}`,
+      key: `task-detail:${choice.label}${hold === undefined ? "" : `:${hold}`}`,
       label: choice.label,
-      target: { _tag: "Task", id, project },
       confirm: choice.confirm,
       needsNotes: choice.needsNotes,
       disabled: false,
@@ -99,13 +102,12 @@ export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyA
     }));
   return [
     ...view.boxes.flatMap((box) =>
-      box.tokens.flatMap((token) => offers(token.key, token.project, token.actions)),
+      box.tokens.flatMap((token) => (token.key === id ? offers(token.actions) : [])),
     ),
-    ...view.alerts.flatMap(({ scope, key, project, actions, protectedHold }) =>
-      key !== null &&
-      project !== null &&
+    ...view.alerts.flatMap(({ scope, key, actions, protectedHold }) =>
+      key === id &&
       (protectedHold !== undefined || (scope !== "task" && actions.includes("overrule")))
-        ? offers(key, project, actions, protectedHold)
+        ? offers(actions, protectedHold)
         : [],
     ),
   ];
@@ -115,65 +117,64 @@ export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyA
 export type StatusBoard = Pick<TaskBoard["Service"], "move" | "dispatch" | "hold">;
 
 /**
- * The status offers of every task in `graph`: one button per move its status
- * allows, greyed where its project's tracker (`supports`) cannot make it, and a
- * dispatch for a queued task. A dispatch past a step the policy holds asks
- * for a second click and says what it holds.
+ * The status offers of `task`: one button per move its status allows, greyed
+ * where its project's tracker cannot make it (`support`), and a dispatch while
+ * it is queued. A dispatch past a step the policy holds asks for a second click
+ * and says what it holds.
  */
 export const statusOffers = (
-  graph: typeof Graph.Type,
-  supports: ReadonlyMap<string, Support>,
+  task: Pick<(typeof Graph.Type)[number], "id" | "status">,
+  support: Support,
   board: StatusBoard,
-): ReadonlyArray<Offer> =>
-  graph.flatMap((task) => {
-    const target = { _tag: "Task", id: task.id, project: task.project } as const;
-    const moves = movesFrom(task.status).map((move): Offer => ({
-      key: `task-detail:${task.id}:status:${move}`,
-      label: `status: ${move}`,
-      target,
-      confirm: false,
-      needsNotes: false,
-      disabled: supports.get(task.project)?.moves.includes(move) !== true,
-      run: () =>
-        board.move(task.id, move).pipe(
-          Effect.as(said(`${task.id}: ${move}`)),
-          Effect.mapError((error) => error.message),
-        ),
-    }));
-    if (task.status !== "open") return moves;
-    const dispatch: Offer = {
-      key: `task-detail:${task.id}:dispatch`,
-      label: "dispatch",
-      target,
-      confirm: false,
-      needsNotes: false,
-      disabled: false,
-      warn: board.hold(task.id).pipe(
-        Effect.map((hold) =>
-          Option.match(hold, { onNone: () => null, onSome: (held) => `${held}; dispatch anyway?` }),
-        ),
+): ReadonlyArray<Offer> => {
+  const moves = movesFrom(task.status).map((move): Offer => ({
+    key: `task-detail:status:${move}`,
+    label: `status: ${move}`,
+    confirm: false,
+    needsNotes: false,
+    disabled: !support.moves.includes(move),
+    run: () =>
+      board.move(task.id, move).pipe(
+        Effect.as(said(`${task.id}: ${move}`)),
         Effect.mapError((error) => error.message),
       ),
-      run: () =>
-        board.dispatch(task.id).pipe(
-          Effect.map(({ rung }) => said(`dispatched ${task.id} on ${rung}`)),
-          Effect.mapError((error) => error.message),
-        ),
-    };
-    return [...moves, dispatch];
-  });
+  }));
+  if (task.status !== "open") return moves;
+  const dispatch: Offer = {
+    key: "task-detail:dispatch",
+    label: "dispatch",
+    confirm: false,
+    needsNotes: false,
+    disabled: false,
+    warn: board.hold(task.id).pipe(
+      Effect.map((hold) =>
+        Option.match(hold, { onNone: () => null, onSome: (held) => `${held}; dispatch anyway?` }),
+      ),
+      Effect.mapError((error) => error.message),
+    ),
+    run: () =>
+      board.dispatch(task.id).pipe(
+        Effect.map(({ rung }) => said(`dispatched ${task.id} on ${rung}`)),
+        Effect.mapError((error) => error.message),
+      ),
+  };
+  return [...moves, dispatch];
+};
+
+export const NO_SUPPORT: Support = { fields: [], moves: [] };
 
 /**
- * What each project in `graph` supports. A project whose tracker cannot be read
- * supports nothing, so its moves are greyed rather than missing.
+ * What each project's tracker supports, asked once per project. A tracker that
+ * cannot be read supports nothing, so its moves are greyed rather than missing,
+ * and it is asked again next time.
  */
-export const supportsOf = (
-  board: Pick<TaskBoard["Service"], "supports">,
-  graph: typeof Graph.Type,
-): Effect.Effect<ReadonlyMap<string, Support>> =>
-  Effect.forEach([...new Set(graph.map((task) => task.project))], (project) =>
-    board.supports(project).pipe(
-      Effect.orElseSucceed((): Support => ({ fields: [], moves: [] })),
-      Effect.map((support) => [project, support] as const),
+export const supportOf = (board: Pick<TaskBoard["Service"], "supports">) =>
+  Cache.makeWith(board.supports, {
+    capacity: 100,
+    timeToLive: (answer) => (Exit.isSuccess(answer) ? Duration.infinity : Duration.zero),
+  }).pipe(
+    Effect.map(
+      (answers) => (project: string) =>
+        Cache.get(answers, project).pipe(Effect.orElseSucceed(() => NO_SUPPORT)),
     ),
-  ).pipe(Effect.map((entries) => new Map(entries)));
+  );

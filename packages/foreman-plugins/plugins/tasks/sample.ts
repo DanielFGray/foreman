@@ -1,6 +1,6 @@
 import type { Task } from "./state.ts";
 
-/** A small release plan shared by the layout tests and the canvas display test. */
+/** A small release plan for the tests. */
 export const sample: { -readonly [K in keyof Task]: Task[K] }[] = [];
 function add(
   id: string,

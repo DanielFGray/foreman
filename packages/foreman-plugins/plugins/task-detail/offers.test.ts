@@ -2,10 +2,11 @@ import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Option, Schema } from "effect";
 import type { FactoryToken, FactoryView } from "foreman/factory-view";
 import { ACTIONS_LIST, INTERVENTIONS, commandName } from "foreman/view-names";
+import { BoardError } from "foreman/task-board";
 import { RowAction } from "foreman/ui-contract";
 import { choicesOf as herdrChoicesOf } from "foreman-herdr/actions";
-import { said } from "../command-card/offers.ts";
-import { choicesOf, offersOf } from "./offers.ts";
+import { said } from "../../src/offers.ts";
+import { choicesOf, offersOf, supportOf } from "./offers.ts";
 
 const encode = Schema.encodeSync(RowAction);
 const NOTES = "the findings";
@@ -115,7 +116,7 @@ describe("the task offers", () => {
           },
         ],
       };
-      const offers = offersOf(view, {
+      const offers = offersOf(view, "ts-1", {
         run: (id, action) => Effect.sync(() => void sent.push([id, action])),
       });
       expect(offers.map(({ label }) => label)).toEqual(["approve", "return"]);
@@ -127,19 +128,40 @@ describe("the task offers", () => {
   it.live("each row action is a command-card offer on its task, sent as TaskAction", () =>
     Effect.gen(function* () {
       const sent: Array<[string, RowAction]> = [];
-      const offers = offersOf(reading([token(["kill", "intervene"])]), {
+      const offers = offersOf(reading([token(["kill", "intervene"])]), "ts-1", {
         run: (id, action) => Effect.sync(() => void sent.push([id, action])),
       });
       expect(offers.map((offer) => [offer.label, offer.confirm, offer.needsNotes])).toEqual([
         ["kill", true, false],
         ...INTERVENTIONS.map((how) => [`intervene: ${how}`, false, false]),
       ]);
-      expect(
-        offers.every((offer) => offer.target._tag === "Task" && offer.target.id === "ts-1"),
-      ).toBe(true);
       expect(yield* offers[0]!.run("")).toEqual(said("kill ts-1"));
       expect(sent[0]).toEqual(["ts-1", { _tag: "kill", reason: Option.none() }]);
       expect(yield* offers[1]!.run("")).toEqual(said("intervene: continue ts-1"));
+    }),
+  );
+
+  test("another task's actions are not offered", () => {
+    const run = () => Effect.void;
+    expect(offersOf(reading([token(["kill"])]), "ts-2", { run })).toEqual([]);
+  });
+
+  it.effect("a tracker is asked once per project, and again after it could not be read", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = [];
+      const supports = yield* supportOf({
+        supports: (project) =>
+          Effect.suspend(() => {
+            asked.push(project);
+            return asked.length === 1
+              ? Effect.fail(new BoardError({ detail: "unreachable" }))
+              : Effect.succeed({ fields: [], moves: ["start" as const] });
+          }),
+      });
+      expect((yield* supports("demo")).moves).toEqual([]);
+      expect((yield* supports("demo")).moves).toEqual(["start"]);
+      expect((yield* supports("demo")).moves).toEqual(["start"]);
+      expect(asked).toEqual(["demo", "demo"]);
     }),
   );
 });

@@ -1,9 +1,7 @@
 /**
- * The floor, drawn in the page (docs/design/plugins.md, "The floor becomes a
- * view"): one project's region, its blocks and each task token at its block.
+ * The floor, drawn in the page (docs/web-ui.md): one project's region, its blocks and each task token at its block.
  * The positions come from `projectFloor`, which the page does not compute.
- * Above the region: each stage's and each slot's stall (`stalls.ts`). The
- * HUD beside it is the plugin host's views (`plugin/hud.ts`).
+ * Above the region: each stage's and each slot's stall (`stalls.ts`).
  */
 import { useAtomValue } from "@effect/atom-react";
 import { Effect, Stream } from "effect";

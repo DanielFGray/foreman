@@ -28,5 +28,5 @@
       }
     ]
   },
-  "include": ["src", "plugins", "trellis"]
+  "include": ["src", "plugins"]
 }

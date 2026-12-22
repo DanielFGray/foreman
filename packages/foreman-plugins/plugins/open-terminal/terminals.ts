@@ -117,7 +117,7 @@ export const runArgv = (
   "run",
   "--bg",
   "--json",
-  // The plugin host is no terminal's parent: the terminal must outlive it.
+  // The program that runs the plugins is no terminal's parent: the terminal must outlive it.
   "--no-parent",
   "--cwd",
   directory,

@@ -297,7 +297,7 @@ const DELETED_SUFFIX = " (deleted)";
  * Each leftover has a kind that says whether ending it is safe: `heavy` (a
  * heavy run or a child of one: it ends by itself), `orphan` (its folder was
  * removed, so nothing can use it) or `running` (anything else: a service, the
- * plugin host, a dev server; only its owner can say it is done).
+ * program the operator runs, a dev server; only its owner can say it is done).
  */
 export const leftoversOf = (
   table: ProcTable,

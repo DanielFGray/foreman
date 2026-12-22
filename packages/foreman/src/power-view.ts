@@ -74,7 +74,7 @@ export const PowerLeftover = S.Struct({
   /**
    * `orphan`: its folder was removed, so ending it is safe. `heavy`: a heavy
    * run or its child, which ends by itself. `running`: anything else (a
-   * service, the plugin host); only its owner can say it is done.
+   * service, a dev server); only its owner can say it is done.
    */
   kind: LeftoverKind,
   /** When the process started, or null when the machine's boot time is unknown. */

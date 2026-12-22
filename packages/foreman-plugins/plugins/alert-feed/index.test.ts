@@ -1,12 +1,11 @@
 import { describe, expect, it, test } from "@effect/vitest";
-import { Effect, Exit, Scope, Stream } from "effect";
-import type { FactoryView } from "foreman/factory-view";
+import { Effect, Equal, Option, Stream, SubscriptionRef } from "effect";
 import type { FleetEvent } from "foreman/fleet-events";
-import type { Op } from "../../src/contract.ts";
-import { NO_CANVAS, viewOf } from "../../src/views.ts";
-import { makeWireHost } from "../../src/wire-host.ts";
+import { drawn } from "../../src/panel-fixture.ts";
+import type { Selectable } from "../../src/selection.ts";
+import { boxOf, reading, token } from "../dashboard/fixtures.ts";
 import { AlertFeed, FEED_LENGTH, clock, keptTitles, withEvent } from "./index.ts";
-import { quiet } from "foreman/test-wait";
+import { until, waitFor } from "foreman/test-wait";
 
 const event = (id: number, over: Partial<FleetEvent> = {}): FleetEvent => ({
   id,
@@ -27,57 +26,38 @@ describe("the alert feed", () => {
     expect(events.at(-1)?.id).toBe(6);
   });
 
-  it.live(
-    "a row is one line: time, kind in its colour, title once, id apart; a click flies to its task",
-    () =>
-      Effect.gen(function* () {
-        const commands: Array<unknown> = [];
-        const ops: Array<Op> = [];
-        const wire = makeWireHost((sent) => ops.push(...sent));
-        const scope = Scope.makeUnsafe();
-        const reading = {
-          boxes: [{ tokens: [{ key: "ts-2", label: "Proving lock on break" }] }],
-        } as unknown as FactoryView;
-        yield* viewOf(
-          "alert-feed",
-          "hud.right",
-          "Alert feed",
-          AlertFeed(
-            Stream.make(
-              event(1, { kind: "dispatched", text: "to sonnet at author" }),
-              event(2, { text: "its work is in its target" }),
-            ),
-            Stream.make(reading),
+  it.live("a row is one line, newest first, and a click selects its task", () =>
+    Effect.gen(function* () {
+      const selection = yield* SubscriptionRef.make(Option.none<Selectable>());
+      const feed = yield* drawn(
+        AlertFeed(
+          Stream.make(
+            event(1, { kind: "dispatched", text: "to sonnet at author" }),
+            event(2, { text: "its work is in its target" }),
           ),
-        )
-          .mount(wire, { ...NO_CANVAS, command: (c) => Effect.sync(() => void commands.push(c)) })
-          .pipe(Effect.provideService(Scope.Scope, scope));
-        yield* quiet();
-        const lines = ops.flatMap((op) =>
-          op._tag === "Create" && op.tag === "line" ? [op.id] : [],
-        );
-        const prop = (id: number, name: string) => {
-          const found = ops.findLast(
-            (op) => op._tag === "Prop" && op.id === id && op.name === name,
-          );
-          return found?._tag === "Prop" ? found.value : undefined;
-        };
-        expect(lines).toHaveLength(2);
-        const [landed, dispatched] = lines as [number, number];
-        expect(prop(landed, "lead")).toBe(clock("2026-12-12T10:05:00Z"));
-        expect(prop(landed, "word")).toBe("landed");
-        expect(prop(landed, "role")).toBe("token_landed");
-        expect(prop(landed, "text")).toBe("its work is in its target · Proving lock on break");
-        expect(prop(landed, "detail")).toBe("ts-2");
+          Stream.make(
+            reading([boxOf("demo", [token({ key: "ts-2", label: "Proving lock on break" })])]),
+          ),
+          selection,
+        ),
+      );
+      const rows = () => feed.elements("line").map(({ props }) => props);
+      yield* until(() => String(rows()[0]?.["text"]).endsWith("Proving lock on break"));
+      expect(rows()).toMatchObject([
+        {
+          lead: clock("2026-12-12T10:05:00Z"),
+          word: "landed",
+          role: "ok",
+          text: "its work is in its target · Proving lock on break",
+          detail: "ts-2",
+        },
         // A task the reading does not name shows what happened alone.
-        expect(prop(dispatched, "text")).toBe("to sonnet at author");
-        expect(prop(dispatched, "role")).toBe("");
-        expect(ops.some((op) => op._tag === "Create" && op.tag === "button")).toBe(false);
-        wire.event(landed, "click", {});
-        yield* quiet();
-        expect(commands).toEqual([{ _tag: "PanToTask", project: "demo", id: "ts-2" }]);
-        yield* Scope.close(scope, Exit.void);
-      }),
+        { word: "dispatched", role: "", text: "to sonnet at author", detail: "ts-1" },
+      ]);
+      feed.elements("line")[0]?.send("click", {});
+      const task = Option.some({ _tag: "Task", project: "demo", id: "ts-2" });
+      yield* waitFor(Effect.map(SubscriptionRef.get(selection), (now) => Equal.equals(now, task)));
+    }),
   );
 
   test("a title stays while its task's events show, after the task leaves the floor", () => {
