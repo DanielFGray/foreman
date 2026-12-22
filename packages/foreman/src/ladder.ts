@@ -1,4 +1,4 @@
-import { Array as Arr, Order } from "effect";
+import { Array as Arr, Order, Schema as S } from "effect";
 import { spendsName, type Spends } from "./account.ts";
 
 /**
@@ -120,6 +120,30 @@ export const mayAuthor = (rung: Rung): boolean => rung.author;
 /** Whether this entry's room is described by the allowance of its account. */
 export const isMetered = (seat: Seat): boolean => !seat.unmetered;
 
+/** The quota scope a usage wall stops: a metered account or an unmetered workspace pool. */
+export const UsageWallScope = S.Union([
+  S.TaggedStruct("Account", { account: S.String }),
+  S.TaggedStruct("Workspace", { account: S.String }),
+]);
+export type UsageWallScope = typeof UsageWallScope.Type;
+
+export const usageWallScopeOf = (seat: Seat): UsageWallScope =>
+  seat.unmetered
+    ? { _tag: "Workspace", account: accountOf(seat) }
+    : { _tag: "Account", account: accountOf(seat) };
+
+/** The seats a recorded wall stops, matching the wall's actual scope. */
+export const seatsOnWall = (
+  seats: ReadonlyArray<Seat>,
+  scope: UsageWallScope,
+): ReadonlyArray<Seat> =>
+  scope._tag === "Account"
+    ? seats.filter((seat) => isMetered(seat) && accountOf(seat) === scope.account)
+    : seats.filter((seat) => !isMetered(seat) && accountOf(seat) === scope.account);
+
+export const usageWallLabel = (scope: UsageWallScope): string =>
+  scope._tag === "Account" ? scope.account : `${scope.account} free workspace`;
+
 /**
  * Which rung authors next, and why there is none when there is none.
  *
@@ -133,6 +157,7 @@ export type Choice =
   | { readonly _tag: "Dispatch"; readonly rung: Rung }
   | {
       readonly _tag: "Waiting";
+      /** The rungs on a spent account that the task would take once the account has room. */
       readonly walled: ReadonlyArray<string>;
       /** The rungs the task would take, held back because their account is on break (`paced`). Empty when none is. */
       readonly onBreak: ReadonlyArray<string>;
@@ -157,6 +182,9 @@ export type LastStarts = ReadonlyMap<string, Date>;
  * than failed: nothing about an allowance is evidence about a model, so the
  * search steps over them without the task recording anything, and the ordinary
  * rung is chosen again once the account has room.
+ *
+ * `size` is the task's `size:N` label, or `undefined` when it has none. It sets
+ * the start level (`startFloorFor`); a failure can only raise the floor above it.
  *
  * `lastStarts` orders the rungs of one level, so its peers take turns. Empty,
  * the order is the rank, which keeps a one-shot reader deterministic.
@@ -183,12 +211,13 @@ export type LastStarts = ReadonlyMap<string, Date>;
 export const authorFor = (
   ladder: Ladder,
   failures: ReadonlyArray<string>,
+  size: number | undefined,
   walled: ReadonlySet<string> = new Set(),
   drawn: ReadonlySet<string> = new Set(),
   lastStarts: LastStarts = new Map(),
   paced: ReadonlySet<string> = new Set(),
 ): Choice => {
-  const floor = floorFor(ladder, failures);
+  const floor = Math.max(startFloorFor(ladder, size), floorFor(ladder, failures));
   const candidates = ladder.filter(
     (candidate) => candidate.level >= floor && isEnabled(candidate) && mayAuthor(candidate),
   );
@@ -198,8 +227,15 @@ export const authorFor = (
   );
   const peers = affordable.filter((candidate) => candidate.level === affordable[0]?.level);
   const onPace = peers.filter((candidate) => !paced.has(candidate.name));
-  if (peers.length > 0 && onPace.length === 0) {
-    return { _tag: "Waiting", walled: [], onBreak: peers.map((candidate) => candidate.name) };
+  if (peers[0] !== undefined && onPace.length === 0) {
+    const level = peers[0].level;
+    return {
+      _tag: "Waiting",
+      walled: candidates
+        .filter((candidate) => walled.has(candidate.name) && candidate.level <= level)
+        .map((candidate) => candidate.name),
+      onBreak: peers.map((candidate) => candidate.name),
+    };
   }
   const undrawn = (candidate: Rung) => !drawn.has(accountOf(candidate));
   const rung =
@@ -230,8 +266,25 @@ export const leastRecentFirst = (lastStarts: LastStarts): Order.Order<Seat> =>
   );
 
 /**
- * The lowest level an author may take: one above the highest level that has
- * failed this task, else the bottom level.
+ * The lowest level a task may start at, from its `size:N` label. Size 1 and 2
+ * start at the bottom level. A larger task, or one with no size (`undefined`),
+ * starts at the lowest level above the bottom that has a rung able to author,
+ * so the bottom rungs see only small work. When no such level exists, every
+ * task starts at the bottom: a start level with nothing to author is a park,
+ * which is worse than a small task on a cheap rung.
+ */
+export const startFloorFor = (ladder: Ladder, size: number | undefined): number => {
+  const bottom = ladder[0]?.level ?? 0;
+  if (size !== undefined && size <= 2) return bottom;
+  const above = ladder
+    .filter((rung) => rung.level > bottom && isEnabled(rung) && mayAuthor(rung))
+    .map((rung) => rung.level);
+  return above.length === 0 ? bottom : Math.min(...above);
+};
+
+/**
+ * The lowest level an author may take after the task's failures: one above the
+ * highest level that has failed this task, else the bottom level.
  *
  * Levels, not names, so a failure on a retired rung still holds the work
  * above its level as long as that rung keeps its place in the config. One
@@ -354,19 +407,6 @@ export const accountsOf = (
       .map((seat) => [accountOf(seat), seat.spends] as const),
   ).values(),
 ];
-
-/**
- * Every seat on any of the named accounts, metered or not.
- *
- * A stop on an account's usage wall is the account's own text, not its pool's,
- * so a promotional seat on that account is kept off too. Walls are per task, so
- * these seats are removed from that task's choice only.
- */
-export const seatsOnAccounts = (
-  seats: ReadonlyArray<Seat>,
-  accounts: ReadonlyArray<string>,
-): ReadonlySet<string> =>
-  new Set(seats.filter((seat) => accounts.includes(accountOf(seat))).map((seat) => seat.name));
 
 /**
  * The rungs a spent account stops: the dispatchable ones on it whose room that

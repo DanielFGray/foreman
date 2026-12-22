@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test } from "@effect/vitest";
 import { drawing, layout, height } from "./layout.ts";
 import { sample } from "./sample.ts";
 import { NO_FILTER, choicesOf, rowsOf, scopeOf } from "./state.ts";

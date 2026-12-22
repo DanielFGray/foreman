@@ -1,22 +1,26 @@
 import { DateTime, Option } from "effect";
 import type { AgentRole, WaitStep, Worker } from "../fleet.ts";
-import { authoredBy, reviewerNamed, reviewedBy } from "../lap.ts";
+import { authoredBy, reviewerNamed, reviewedBy, roleAtWork, submissionOf } from "../lap.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
-import { isResearch, type Item } from "../records.ts";
-import { isExit, type Charge, type Run } from "tasks";
+import { isAgentLog, isResearch, type Item } from "../records.ts";
+import { blockedOf } from "../run-step.ts";
+import { isNamed, type Charge, type Run } from "tasks";
 import { aggregate } from "../hc.ts";
 import { claimsAlreadyDone } from "./placement.ts";
 import type { Active, Owned } from "./model.ts";
 
 /**
- * Whether a claimed task is the fleet's: foreman labelled its author, or one of
- * its workers holds it. Any other claim was made by hand or by another session:
+ * Whether a claimed task is the fleet's: foreman recorded an author, accepted
+ * a submitted patch, or opened a worker for it. Any other claim was made by hand:
  * it is work in progress that foreman cannot see, so it shows as working, and
  * `decisionsOf` never asks about it — nothing foreman could do would continue
  * the work on that session's own branch.
  */
 export const isFleetWork = (claimed: Active): boolean =>
-  claimed.worker !== undefined || authoredBy(claimed.task) !== undefined;
+  claimed.worker !== undefined || hasPipelineAuthor(claimed.task);
+
+const hasPipelineAuthor = (task: Item): boolean =>
+  authoredBy(task) !== undefined || submissionOf(task) !== undefined;
 
 /**
  * What the dashboard must ask about.
@@ -63,51 +67,83 @@ export const decisionsOf = (
 ];
 
 /**
- * A dispatch failure, remembered between ticks so a repeat can be told from a
- * first failure.
- *
- * Only the detail and the count: which error, and how many times it has
- * repeated. Two with the same detail is the point at which the task stops
- * being offered and becomes a decision.
+ * The tally of a task's run of failed dispatches: the latest error, how many
+ * failures in a row it has had, and how many failures the run has had
+ * whatever their text. `isHeld` says when the run stops the task being offered.
  */
 export interface DispatchFailure {
   readonly detail: string;
   readonly count: number;
+  readonly tries: number;
 }
+
+/**
+ * How many failed dispatches a run may have, whatever their text, before the
+ * task is held. Each failure writes a task-log line, and that write wakes the
+ * dispatcher, so an error whose text differs on every try (a temp path, a pid)
+ * would otherwise write a line per try without end. It stays well under the
+ * comments a remote tracker's snapshot holds, so a reading sees the cap reached.
+ */
+export const FAILURE_CAP = 3;
+
+/**
+ * Whether a run of failures holds its task out of the queue as a decision:
+ * two identical failures in a row, or `FAILURE_CAP` of any text.
+ */
+export const isHeld = (failure: DispatchFailure): boolean =>
+  failure.count >= 2 || failure.tries >= FAILURE_CAP;
 
 /**
  * What one dispatch failure means, from the failures already tallied.
  *
- * The first failure is news and is logged. The second identical failure is a
- * decision: logged once with the count, and from there the task is held out of
- * the queue rather than re-attempted. A different failure resets the tally —
- * it is a new fact, not a repeat. Further identical failures are quiet, since
- * nothing has changed to report.
+ * The failure that holds the task is a decision: logged once with the error,
+ * and from there the task is held out of the queue rather than re-attempted.
+ * Before that, a failure with a new error is news and is logged. Anything
+ * else is quiet, since nothing has changed to report.
  */
-export type FailureReport = "first" | "repeat" | "quiet";
+export type FailureReport = "first" | "held" | "quiet";
 
+/** The task-log line a failed dispatch writes: the tally is read back from these. */
+export const FAILURE_LINE = "foreman: dispatching failed: ";
+
+/** The task-log line a retry writes: it ends a run of failures. */
+export const FAILURE_CLEARED_LINE = "foreman: dispatch failures cleared by retry";
+
+/**
+ * The failure tally a task's log holds: the run of failure lines, counted past
+ * any ordinary notes. Only a retry or a started dispatch ends the run; a note
+ * (the operator's, an agent's) neither ends nor extends it, so a note saying
+ * the cause is still there leaves the task held.
+ */
+export const failureInLog = (
+  logs: ReadonlyArray<{ readonly message: string }>,
+): DispatchFailure | undefined => {
+  let tally: DispatchFailure | undefined;
+  for (const { message } of logs) {
+    if (message.startsWith(FAILURE_LINE))
+      tally = nextFailure(tally, message.slice(FAILURE_LINE.length)).failure;
+    else if (message === FAILURE_CLEARED_LINE || isAgentLog(message)) tally = undefined;
+  }
+  return tally;
+};
+
+/** The tally after one more failure with `detail`, and what that failure is worth reporting. */
 export const nextFailure = (
-  failures: ReadonlyMap<string, DispatchFailure>,
-  task: string,
+  prior: DispatchFailure | undefined,
   detail: string,
-): {
-  readonly failures: Map<string, DispatchFailure>;
-  readonly count: number;
-  readonly report: FailureReport;
-} => {
-  const prior = failures.get(task);
+): { readonly failure: DispatchFailure; readonly report: FailureReport } => {
   const same = prior !== undefined && prior.detail === detail;
-  const count = same ? prior.count + 1 : 1;
-  const report: FailureReport = !same ? "first" : count === 2 ? "repeat" : "quiet";
-  return {
-    failures: new Map(failures).set(task, { detail, count }),
-    count,
-    report,
+  const failure = {
+    detail,
+    count: same ? prior.count + 1 : 1,
+    tries: (prior?.tries ?? 0) + 1,
   };
+  const holds = isHeld(failure) && (prior === undefined || !isHeld(prior));
+  return { failure, report: holds ? "held" : !same ? "first" : "quiet" };
 };
 
 /**
- * The tasks whose dispatch has failed at least twice with the same error.
+ * The tasks whose run of dispatch failures holds them (`isHeld`).
  *
  * These are held out of the queue and surfaced as decisions instead of being
  * re-attempted every tick.
@@ -115,7 +151,37 @@ export const nextFailure = (
 export const failedTasks = (
   failures: ReadonlyMap<string, DispatchFailure>,
 ): ReadonlyArray<readonly [string, DispatchFailure]> =>
-  [...failures].filter(([, failure]) => failure.count >= 2);
+  [...failures].filter(([, failure]) => isHeld(failure));
+
+/**
+ * The text a dispatch-failure decision row shows: the error, and the action
+ * that clears it. `retry` writes a line in the task's log that ends the tally,
+ * from the CLI or the dashboard, with no restart.
+ */
+export const dispatchFailureDetail = (detail: string): string =>
+  `${detail} — dispatch stopped after repeated failures. Fix the cause, then retry the task; the retry clears the count.`;
+
+/**
+ * The decision row for each task that failed twice. A task the store cannot
+ * answer for was closed or deleted since it failed, so it has no row.
+ */
+export const failureDecisions = (
+  failed: ReadonlyArray<readonly [string, DispatchFailure]>,
+  items: ReadonlyMap<string, Item>,
+): ReadonlyArray<Active> =>
+  failed.flatMap(([task, failure]): ReadonlyArray<Active> => {
+    const item = items.get(task);
+    return item === undefined
+      ? []
+      : [
+          {
+            task: item,
+            worker: undefined,
+            kind: undefined,
+            cause: { _tag: "DispatchFailed", detail: dispatchFailureDetail(failure.detail) },
+          },
+        ];
+  });
 
 /**
  * The statuses from which a task still reaches an agent on its own.
@@ -221,6 +287,9 @@ export const landedColumn = (
  * report in the task log rather than commits. Both are claims, not verdicts:
  * the reviewer confirms the already-done one against the trunk and the research
  * one against its evidence, and an ordinary rejection sends a false one back.
+ *
+ * An author that named a blocked ending hands nothing on, so its empty branch
+ * is no failure: its handoff parks the task (`held` in `run-step.ts`).
  */
 export const reviewable = (
   reviewing: ReadonlyArray<Active>,
@@ -230,9 +299,12 @@ export const reviewable = (
   readonly review: ReadonlyArray<Active>;
   readonly unbacked: ReadonlyArray<Active>;
 } => {
-  const authored = reviewing.filter(({ task }) => authoredBy(task) !== undefined);
+  const authored = reviewing.filter(({ task }) => hasPipelineAuthor(task));
   const readable = ({ task }: Active) =>
-    committed.has(task.id) || claimsAlreadyDone(pipelines, task) || isResearch(task);
+    committed.has(task.id) ||
+    claimsAlreadyDone(pipelines, task) ||
+    isResearch(task) ||
+    blockedOf(task, "author") !== undefined;
   return {
     review: authored.filter(readable),
     unbacked: authored.filter((active) => !readable(active)),
@@ -296,11 +368,14 @@ export const scopeRoster = (
     const worker = withoutSpentPanes(listed, task);
     kept.add(worker.task);
     scoped.set(worker.task, worker);
-    const pane = worker.roles.get(reviewedBy(task) ? "review" : "author");
+    // The pane judged is the agent at work: the author's while it answers a
+    // correction round, though the reviewer that sent it is still open.
+    const role = roleAtWork(task);
+    const pane = worker.roles.get(role);
     owned.push({
       task,
       worker: { ...worker, state: pane?.state ?? "gone", since: pane?.since },
-      kind: reviewedBy(task) ?? authoredBy(task),
+      kind: role === "review" ? reviewedBy(task) : authoredBy(task),
     });
   }
   return {
@@ -339,8 +414,8 @@ const withoutSpentPanes = (worker: Worker, task: Item): Worker => {
  * What a wait on a task's agents does next, for one role or every role.
  *
  * A working pane is waited on until its turn ends (`turn`), whatever its run
- * says: a reviewer waits this way on the correction turn it sent an author
- * whose run had closed. An idle pane whose run is open and has named no exit
+ * says: a reviewer waits this way on the correction round it sent, whose
+ * author run is open beside the reviewer's own. An idle pane whose run is open and has named no exit
  * is still at work, because an agent's turn can end mid-task (a retry, a turn
  * that ends before its next tool call) and only settle may call that a stop;
  * it waits for the next store write (`idle`), which an exit or settle's stop
@@ -371,7 +446,7 @@ export const waitStepOf = (
 const runOf = (task: Pick<Item, "runs">, role: AgentRole): "none" | "open" | "over" => {
   const run = task.runs.findLast((candidate) => candidate.role === role);
   if (run === undefined) return "none";
-  return !run.open || Option.exists(run.ending, isExit) ? "over" : "open";
+  return !run.open || Option.exists(run.ending, isNamed) ? "over" : "open";
 };
 
 /**

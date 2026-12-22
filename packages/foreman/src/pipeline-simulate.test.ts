@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
 import type { Ladder } from "./ladder.ts";
@@ -54,12 +54,14 @@ const item = (id: string, over: Partial<Item> = {}): Item => ({
   status: "open",
   priority: 2,
   parent: Option.none(),
-  labels: [],
+  // A task with no size label starts above the bottom rung; these fixtures test failures, so they are size 1.
+  labels: ["size:1"],
   description: "",
   definitionOfDone: Option.none(),
   createdAt: new Date(0),
   updatedAt: new Date(0),
   lastActivityAt: new Date(0),
+  closedAt: Option.none(),
   runs: [],
   charges: [],
   parked: undefined,

@@ -1,8 +1,7 @@
 // The strip under the Tasks board for the selected card: the task's record as
 // its tracker keeps it (`foreman show <id> --json`), its page and pull
 // request, every action its row takes (`foreman <action> <key>`), `launch`
-// with a rung picker (`foreman dispatch <id> --rung <r>`) for a Queue card,
-// and an `allow <step>` chip for each gate an ask holds it at.
+// with a rung picker (`foreman dispatch <id> --rung <r>`) for a Queue card.
 //
 // The record is read again each time a card is selected: the board only
 // carries a title, and a log grows while the task is worked.
@@ -10,6 +9,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { chip } from "./parts.js";
 import { pullRequestLine, refusalOf, TASK_ID } from "./status.js";
+import { queueChoicesOf } from "./queue-actions.js";
 
 // These take an answer the pane has no input for; the CLI takes them.
 const NEEDS_INPUT = new Set(["complete", "intervene"]);
@@ -77,8 +77,10 @@ export class Detail {
     if (card === undefined) return div();
     const row = card.row;
     const actions = (row?.actions ?? []).filter((action) => !NEEDS_INPUT.has(action));
+    // Only a queue card offers queue commands: any other card's row is queued: null.
+    const visiblePlaces = (this.pane.queue ?? []).flatMap((item) => (item.queued === null ? [] : [item.queued]));
+    const queueChoices = card.column === "queue" ? queueChoicesOf(row, visiblePlaces) : [];
     const launchable = card.column === "queue" && row?.epic !== true;
-    const asked = row?.actions.includes("approve") === true ? (card.gates ?? []).map((gate) => gate.step) : [];
     const pr = card.pr ?? row?.pr ?? null;
     const url = card.url ?? row?.url ?? null;
     const note = (text, tone) => div().text_size(11).text_color(tone ?? t.muted).child(text);
@@ -91,16 +93,15 @@ export class Detail {
       .when(row?.detail != null, (el) => el.child(note(row.detail, card.column === "needs-you" ? t.blocked : undefined)))
       .when(url !== null, (el) => el.child(note(url, t.dim)))
       .when(pr !== null, (el) => el.child(note(pullRequestLine(pr))))
-      .when(actions.length > 0 || launchable || asked.length > 0, (el) => el.child(h_flex().flex_wrap().gap(4)
+      .when(actions.length > 0 || launchable || queueChoices.length > 0, (el) => el.child(h_flex().flex_wrap().gap(4)
         .when(launchable, (el) => el.child(chip(t, this.launching ? "cancel" : "launch", "detail-launch", (cx) => {
           this.launching = !this.launching; this.loadRungs(cx); cx.notify();
         })))
-        .children(asked.map((step) => chip(t, `allow ${step}`, `detail-allow-${step}`,
-          (cx) => this.run(["policy", "set", step, "on", "--scope", card.key], cx))))
         .children(actions.map((action) => {
           const armed = this.armed === `${action} ${row.key}`;
           return chip(t, armed ? `${action}?` : action, `detail-${action}`, (cx) => this.action(action, row.key, cx));
-        }))))
+        }))
+        .children(queueChoices.map((choice) => chip(t, choice.label, `detail-queue-${choice.label.replace(/ /g, "-")}`, (cx) => this.run(choice.argv, cx))))))
       .when(this.launching, (el) => el.child(h_flex().flex_wrap().gap(4)
         .children((this.rungs ?? []).map((rung) => chip(t, rung.rung, `detail-rung-${rung.rung}`,
           (cx) => this.run(["dispatch", card.key, "--rung", rung.rung], cx))))))

@@ -15,12 +15,8 @@
  * A lock on a file beside state.json is held for the life of the process, so
  * a second serve refuses to start and cannot race the first one's landings.
  */
-import { dlopen, FFIType } from "bun:ffi";
-import { closeSync, mkdirSync, openSync } from "node:fs";
-import { dirname, join } from "node:path";
 import {
   Cause,
-  Data,
   Effect,
   Fiber,
   Layer,
@@ -38,12 +34,14 @@ import { lastPublished, publishedOf, statusOf, writePublished } from "./publishe
 import { Paths } from "./paths.ts";
 import { type Published } from "./published-schema.ts";
 import { ReadingsRef, uiServerLayer } from "./ui-server.ts";
+import { holdLock, holdQuotaProbeLock, lockPath } from "./serve-lock.ts";
 
 export const serveCommand = Command.make("serve", {}, () =>
   Effect.scoped(
     Effect.gen(function* () {
       const paths = yield* Paths;
       const path = paths.published;
+      yield* holdQuotaProbeLock(path);
       yield* holdLock(lockPath(path));
       // One readings ref for the process: each dispatcher writes into it;
       // state.json and the UI Readings stream both take their values from it.
@@ -210,69 +208,5 @@ const writeReading = (path: string, published: Published) =>
         ),
       );
 
-/** Another process holds the serve lock, so it runs the dispatcher already. */
-export class ServeRunning extends Data.TaggedError("ServeRunning")<{ readonly lock: string }> {
-  override get message() {
-    return `another foreman serve runs already (it holds ${this.lock})`;
-  }
-}
-
-/** The lock beside the file serve publishes, so FOREMAN_STATE moves both. */
-export const lockPath = (published: string) => join(dirname(published), "serve.lock");
-
-/**
- * Holds an exclusive flock(2) on `path` until the scope closes.
- *
- * flock, not a file that exists or a pid inside it: the kernel releases the
- * lock when the process dies in any way, so a crash or SIGKILL leaves no stale
- * lock to clear by hand, and no check of a pid can race a pid reused.
- */
-export const holdLock = (path: string) =>
-  Effect.acquireRelease(
-    Effect.gen(function* () {
-      const fd = yield* Effect.try({
-        try: () => {
-          mkdirSync(dirname(path), { recursive: true });
-          return openSync(path, "a");
-        },
-        catch: (error) => new LockError({ lock: path, detail: String(error) }),
-      });
-      if (libc().symbols.flock(fd, LOCK_EX | LOCK_NB) === 0) return fd;
-      closeSync(fd);
-      return yield* new ServeRunning({ lock: path });
-    }),
-    (fd) => Effect.sync(() => closeSync(fd)),
-  );
-
-/**
- * Whether a `foreman serve` holds the lock beside `statePath`. The kernel
- * answers, not a timestamp, so a serve that is alive but inside a long tick
- * still reads as running.
- */
-export const serveRunning = (statePath: string) =>
-  Effect.scoped(holdLock(lockPath(statePath))).pipe(
-    Effect.as(false),
-    Effect.catchTag("ServeRunning", () => Effect.succeed(true)),
-  );
-
-/** The lock file could not be opened at all. */
-export class LockError extends Data.TaggedError("LockError")<{
-  readonly lock: string;
-  readonly detail: string;
-}> {
-  override get message() {
-    return `foreman serve could not open its lock ${this.lock}: ${this.detail}`;
-  }
-}
-
 // A second at first, doubling, and never more than a minute between tries.
 const BACKOFF = Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("1 minute")]);
-
-// From <sys/file.h> on Linux.
-const LOCK_EX = 2;
-const LOCK_NB = 4;
-
-let opened: ReturnType<typeof openLibc> | undefined;
-const libc = () => (opened ??= openLibc());
-const openLibc = () =>
-  dlopen("libc.so.6", { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });

@@ -1,7 +1,8 @@
 import { BunServices } from "@effect/platform-bun";
-import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { Context, Duration, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { labelFor } from "./fleet.ts";
-import { authorClaim } from "./lap.ts";
+import { authorClaim, submissionOf } from "./lap.ts";
 import {
   type AgentNode,
   claimOf,
@@ -11,6 +12,7 @@ import {
   type Pipeline,
   placeholdersIn,
   QUEUE,
+  returnsToAuthor,
   type Workspace,
 } from "./pipeline.ts";
 import { Paths } from "./paths.ts";
@@ -22,11 +24,10 @@ import type { CatchUp } from "./repository.ts";
  * The messages workers receive.
  *
  * A worker has no memory of foreman and no way to ask it anything, so a prompt
- * carries everything the agent needs. An agent block's prompt has four
- * sections: the task, the workspace, the operator's instructions for the
- * block, and the exits. Foreman makes the first, second and fourth from the
- * task and the drawing, so a change to the drawing changes the prompt; the
- * operator writes the third, which is the most-tuned text in the system.
+ * carries everything the agent needs: the task, the workspace, a Ripwire task
+ * map when there is a real brief, the operator's instructions for the block,
+ * and the exits. The task and drawing determine the workspace and exits; the
+ * operator writes the instructions.
  *
  * Instructions are files `<name>.md`, read at dispatch time so an edit takes
  * effect on the next task without a restart. A file in the operator's
@@ -38,7 +39,8 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const paths = yield* Paths;
-    const packaged = path.join(import.meta.dir, "..", "prompts");
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const packaged = path.join(import.meta.dirname, "..", "prompts");
     const own = () => path.join(paths.configDirectory, "prompts");
 
     /**
@@ -137,24 +139,65 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
 
       /** The full prompt for an agent block's run on a task. */
       agent: (block: AgentNode, run: AgentRun) =>
-        render(instructionsOf(block), {
-          ...block.vars,
-          task: run.task.id,
-          branch: labelFor(run.task.id),
-          base: run.base,
-          worktree: run.worktree,
-        }).pipe(
-          Effect.map((instructions) =>
-            [
-              taskSection(block, run),
-              workspaceSection(block, run),
-              instructions,
-              exitsSection(block, run),
-            ]
-              .map((section) => section.trim())
-              .join("\n\n"),
-          ),
-        ),
+        Effect.gen(function* () {
+          const instructions = yield* render(instructionsOf(block), {
+            ...block.vars,
+            task: run.task.id,
+            project: run.task.project,
+            branch: labelFor(run.task.id),
+            base: run.base,
+            worktree: run.worktree,
+          });
+          // Pipeline previews have no real task brief, so they have no task map.
+          const lens =
+            run.task.description === undefined
+              ? undefined
+              : yield* Effect.scoped(
+                  Effect.gen(function* () {
+                    const process = yield* spawner.spawn(
+                      ChildProcess.make("ripwire", [
+                        (yield* fs.exists(run.worktree)) ? run.worktree : run.repository,
+                        `--for=${run.task.title}\n${run.task.description}`,
+                        "--token-budget=4000",
+                      ]),
+                    );
+                    const [code, stdout] = yield* Effect.all(
+                      [
+                        process.exitCode,
+                        Stream.decodeText(process.stdout).pipe(Stream.mkString),
+                        Stream.decodeText(process.stderr).pipe(Stream.mkString),
+                      ],
+                      { concurrency: 3 },
+                    ).pipe(Effect.map(([exitCode, out]) => [exitCode, out] as const));
+                    if (Number(code) !== 0)
+                      return "## Ripwire task map\n\nRipwire failed. Start with the task and its definition of done.";
+                    return /<sigs\b[^>]*>\s*<d\b/.test(stdout)
+                      ? `## Ripwire task map\n\nWhere to start reading for this task:\n\n${withoutTaskEcho(stdout).trim()}`
+                      : "## Ripwire task map\n\nRipwire has no useful map for this task. Start with the task and its definition of done.";
+                  }),
+                ).pipe(
+                  Effect.timeoutOrElse({
+                    duration: Duration.seconds(5),
+                    orElse: () =>
+                      Effect.succeed(
+                        "## Ripwire task map\n\nRipwire timed out. Start with the task and its definition of done.",
+                      ),
+                  }),
+                  Effect.orElseSucceed(
+                    () =>
+                      "## Ripwire task map\n\nRipwire failed. Start with the task and its definition of done.",
+                  ),
+                );
+          return [
+            taskSection(block, run),
+            workspaceSection(block, run),
+            ...(lens === undefined ? [] : [lens]),
+            instructions,
+            exitsSection(block, run),
+          ]
+            .map((section) => section.trim())
+            .join("\n\n");
+        }),
 
       /**
        * Sends an agent into a checkout that is not foreman's, to preserve what
@@ -200,7 +243,8 @@ export class Prompts extends Context.Service<Prompts>()("Prompts", {
  * told about.
  */
 export interface AgentRun {
-  readonly task: Pick<Item, "id" | "title" | "project" | "labels" | "runs">;
+  readonly task: Pick<Item, "id" | "title" | "project" | "labels" | "runs"> &
+    Partial<Pick<Item, "description">>;
   readonly worktree: string;
   readonly repository: string;
   readonly workspace: Workspace | undefined;
@@ -253,9 +297,7 @@ const fill = (name: string, text: string, values: Values): Effect.Effect<string,
   });
 
 /**
- * The task, and the two rare cases that change what the agent delivers. Each
- * reaches only the runs whose task calls for it, so every other prompt stays
- * short.
+ * The task and the instructions that apply to this author or reviewer.
  */
 const taskSection = (block: AgentNode, run: AgentRun): string => {
   const { task, workspace, pipeline, trunk } = run;
@@ -282,6 +324,12 @@ const taskSection = (block: AgentNode, run: AgentRun): string => {
     lines.push(
       "",
       `This task was filed ${briefAge.days} days ago, and ${trunk} has taken ${briefAge.commits} commits since. Before you start, check each file, line, name and behavior the task describes against ${trunk} as it is now. Where the brief no longer holds, log the correction with \`foreman log ${task.id} -\` and work to what the task means.${blockClaim === undefined ? "" : ` Where ${trunk} already does all of it, name \`${blockClaim.name}\`.`}`,
+    );
+  }
+  if (block.role === "review" && submissionOf(task) !== undefined) {
+    lines.push(
+      "",
+      "The author submitted this patch from outside the fleet, so it takes no correction round. Approve it when it is clean. Otherwise return it with every finding in the exit notes: the operator receives them and decides who fixes them.",
     );
   }
   const claim = pipeline === undefined ? undefined : authorClaim(task, pipeline);
@@ -371,7 +419,7 @@ const catchUpLines = (catchUp: CatchUp | undefined, branch: string): ReadonlyArr
       ];
     case "Conflicts":
       return [
-        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and merging it conflicts in ${catchUp.paths.join(", ")}. ${first(catchUp.target)}`,
+        `${branch} is ${catchUp.behind} commits behind ${catchUp.target}, and merging it conflicts in ${catchUp.paths.join(", ")}. ${first(catchUp.target)} Keep both sides' behaviour, run the tests the conflicted code touches, then name done. If the conflict needs a design decision you cannot make, \`foreman log\` the conflicting hunks on the task and stop without naming an exit: the task then parks for the operator.`,
       ];
     case "Uncommitted":
       return [
@@ -402,18 +450,25 @@ const verification = ({ task, repository, workspace, verify }: AgentRun): string
  * names none. This is the only text an agent block's prompt uses to name an
  * exit: the instructions foreman ships for agent blocks name none, so a drawing that renames or removes one cannot
  * leave them contradicting it. An author block that declares a claim exit
- * (`empty: claim`) is also told when to name it, under its name as drawn.
+ * (`empty: claim`) is also told when to name it, under its name as drawn. An
+ * author on a branch is told what a conflict with its target does to both.
  */
-const exitsSection = (block: AgentNode, { task }: AgentRun): string => {
+const exitsSection = (block: AgentNode, { task, workspace, pipeline }: AgentRun): string => {
   const claim = claimOf(block);
+  // An author's branch that no longer merges is not handed on
+  // (`docs/design/review-gate.md`); work on the operator's branch has none.
+  const onBranch = block.role === "author" && workspace !== "none";
+  const outside = block.role === "review" && submissionOf(task) !== undefined;
   return [
     "## Exits",
     "",
     "End your run by naming one exit:",
     "",
-    ...block.exits.map((exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit)}`),
+    ...block.exits.map(
+      (exit) => `- \`foreman exit ${task.id} ${exit.name}\`: ${whereTo(exit, pipeline, outside)}`,
+    ),
     "",
-    `Name exactly one exit; a second replaces the first. If you name none, the task ${block.stopped === "park" ? "parks" : "retries"}.`,
+    `Name exactly one exit; a second replaces the first. If you name none, the task ${block.stopped === "park" ? "parks" : "retries"}.${onBranch ? ` While ${labelFor(task.id)} conflicts with its target, foreman refuses an exit that hands it on, and a task whose author names none parks.` : ""}`,
     `Give the exit your notes for the next agent as a third argument: \`foreman exit ${task.id} <exit> -\` reads them from stdin. \`foreman show\` prints them, so a reviewer's findings go here.`,
     ...(claim === undefined
       ? []
@@ -421,10 +476,31 @@ const exitsSection = (block: AgentNode, { task }: AgentRun): string => {
           "",
           `Name \`${claim.name}\` only when trunk already does everything the task asks: first prove it part by part in \`foreman log ${task.id} -\` (code, tests, commits). A reviewer reads the claim. Partly done is not done, and a claim you cannot point at line by line is rejected.`,
         ]),
+    "",
+    blockedSection(task),
   ].join("\n");
 };
 
-const whereTo = (exit: Exit): string => {
+/**
+ * The blocked endings every agent block may name, which no drawing declares
+ * (`blockedOf` in `run-step.ts`): when to name each, and what to record first.
+ */
+const blockedSection = (task: { readonly id: string; readonly project: string }): string =>
+  [
+    "If the work cannot go on whatever model tries, name a blocked exit instead. It charges no failure and counts no attempt. The task parks with the reason and your notes, keeps its branch, and returns to the queue once the block clears. Your notes say what unblocks it.",
+    "",
+    `- \`foreman exit ${task.id} blocked-decision -\`: a decision only the operator can make, when you cannot ask it live with your harness's question tool. File it first: \`foreman add "<the question>" -p ${task.project} -l question\`, then \`foreman blocks <question id> ${task.id}\`. The park clears when the question closes.`,
+    `- \`foreman exit ${task.id} blocked-prerequisite -\`: another task must finish first. Run \`foreman blocks <that task> ${task.id}\` first. The park clears when that task closes.`,
+    `- \`foreman exit ${task.id} blocked-stale-brief -\`: the brief contradicts the code, and no reading of it is the work. Log each contradiction first with \`foreman log ${task.id} -\`. The operator clears the park.`,
+    `- \`foreman exit ${task.id} blocked-environment -\`: the machine or its tools block the work, and no change in the repository fixes it. Log what you tried first. The operator clears the park.`,
+    "",
+    "Foreman refuses `blocked-decision` and `blocked-prerequisite` while no open task blocks this one.",
+  ].join("\n");
+
+const whereTo = (exit: Exit, pipeline: Pipeline | undefined, outside: boolean): string => {
+  if (outside && returnsToAuthor(pipeline, exit)) {
+    return "the task parks for the operator with your findings.";
+  }
   const charge =
     exit.fails === "author"
       ? ", and the author's model is charged with a failure"
@@ -437,3 +513,43 @@ const whereTo = (exit: Exit): string => {
       ? `the task returns to the queue${charge}.`
       : `the task goes to ${exit.to}${charge}.`;
 };
+
+/**
+ * The message that starts a correction round: the reviewer's findings for the
+ * lap's author, which resumes its own session or, when the harness gave no
+ * session to resume, starts fresh and must read what the first author left.
+ */
+export const roundPrompt = (input: {
+  readonly task: string;
+  readonly findings: string;
+  /** The exit the author named at its handoff; it names it again when the fix is done. */
+  readonly exit: string;
+  readonly resumed: boolean;
+}): string =>
+  [
+    "A reviewer read your work and sent you mechanical findings to fix:",
+    "",
+    input.findings.trim(),
+    "",
+    ...(input.resumed
+      ? []
+      : [
+          `You start without the earlier session. Before you change anything, read \`git log\` and \`git diff\` in this worktree and \`foreman show ${input.task}\` for the task and its log.`,
+          "",
+        ]),
+    `Fix exactly these findings and nothing else, commit, then name your exit again with \`foreman exit ${input.task} ${input.exit}\`. The reviewer waits for it.`,
+  ].join("\n");
+
+/**
+ * Ripwire's map with its echo of the query taken out.
+ *
+ * `ripwire --for` repeats the whole query, here the task's title and
+ * description, as the root element's `task` attribute, XML-escaped
+ * (`&quot;`, `&#10;` for each newline). The prompt already holds the task in
+ * its own section, so the echo is a second, escaped copy of the brief. Ripwire
+ * has no flag to leave it out, and the echo still counts against
+ * `--token-budget`. An attribute value cannot hold a raw `"`, so the match ends
+ * at the value's own closing quote.
+ */
+const withoutTaskEcho = (map: string): string =>
+  map.replace(/^(\s*<ctx\b[^>]*?)\s+task="[^"]*"/, "$1");

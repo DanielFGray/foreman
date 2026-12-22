@@ -1,12 +1,22 @@
-import { accountName, spendsName, type Account, type Spends } from "./account.ts";
+import {
+  accountName,
+  spendsName,
+  type Account,
+  type AntigravityGroup,
+  type Spends,
+} from "./account.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
 import type { PerRole } from "./agent-rung.ts";
+import type { WallHold } from "./wall-hold.ts";
 import { opencodeDatabase, readOpencodeCredentials, usageToken } from "./opencode-credentials.ts";
+import { latestClaudeStatus, statusDirectoryFor } from "./claude-status.ts";
+import { publishedPath } from "./paths.ts";
 import {
-  Cause,
+  Cache,
   Clock,
+  Data,
   Context,
   Duration,
   Effect,
@@ -15,7 +25,6 @@ import {
   Layer,
   Match,
   Option,
-  Ref,
   Result,
   Schema as S,
   Stream,
@@ -43,32 +52,38 @@ const PROBE_TIMEOUT = Duration.seconds(30);
 /** How long a provider that failed its reading is left alone before it is asked again. */
 const REFUSAL_BACKOFF = Duration.minutes(2);
 
+/** A successful allowance changes too slowly to probe on every dispatcher wake. */
+export const USAGE_REFRESH_INTERVAL = Duration.minutes(5);
+
 export class Quota extends Context.Service<Quota>()("Quota", {
   make: Effect.gen(function* () {
-    const [go, codex, claude, cursor] = yield* Effect.all([
+    const [go, codex, claude, cursor, antigravity] = yield* Effect.all([
       goProbe,
       codexProbe,
       claudeProbe,
       cursorProbe,
+      antigravityProbe,
     ]);
 
-    const probes = { claude, codex, go, cursor } as const;
-    const probe = (spends: Spends): Effect.Effect<Usage, QuotaError> => {
-      const account = spendsName(spends);
-      const source = usageSourceOf(spends);
-      return source._tag === "None"
-        ? Effect.fail(
-            new QuotaError({ account, detail: source.detail, permanent: source.permanent }),
-          )
-        : probes[source.probe](account);
-    };
-
+    const probes = {
+      claude,
+      codex,
+      go,
+      cursor,
+      "antigravity-gemini": antigravity("gemini"),
+      "antigravity-claude-gpt": antigravity("claude-gpt"),
+    } as const;
     /** What the account `spends` names has left of its allowance. */
-    const usage = backedOffAfterFailure(
-      REFUSAL_BACKOFF,
-      heldWhileSpent(boundedBy(PROBE_TIMEOUT, probe), yield* Ref.make(new Map<string, Spent>())),
-      yield* Ref.make(new Map()),
+    const cache = yield* makeUsageCache((probeName, account) =>
+      boundedUsage(account, probes[probeName](account)),
     );
+    const cached = cachedFor(cache);
+    const usage = (spends: Spends): Effect.Effect<Usage, QuotaError> => {
+      const source = usageSourceOf(spends);
+      return source._tag === "Probe" && source.probe === "claude"
+        ? claude(spendsName(spends))
+        : cached(spends);
+    };
 
     return { usage } as const;
   }),
@@ -94,6 +109,8 @@ export interface Usage {
   readonly allowances: ReadonlyArray<Allowance>;
 }
 
+const spentWindow = (allowance: Allowance): boolean => allowance.usedPercent >= 100;
+
 /**
  * Whether this provider has room for another agent.
  *
@@ -101,11 +118,24 @@ export interface Usage {
  * next request meets, and a monthly allowance spent does not become spendable
  * because the rolling hour is empty.
  */
-export const exhausted = (usage: Usage): boolean =>
-  usage.allowances.some((allowance) => allowance.usedPercent >= 100);
+export const exhausted = (usage: Pick<Usage, "allowances">): boolean =>
+  usage.allowances.some(spentWindow);
 
-/** The share of a window every account may spend at once, before its clock is asked: the first burst is free. */
-export const PACE_FLOOR_PERCENT = 10;
+/**
+ * How far an account may run ahead of its clock before it is on break.
+ *
+ * A window is over pace when `usedPercent > max(elapsedPercent + marginPercent,
+ * freeSharePercent)`. Both are percents of the window.
+ */
+export interface Pace {
+  /** The share of a window an account may spend at once, before its clock is asked: the first burst is free. */
+  readonly freeSharePercent: number;
+  /** How many points above its clock an account may spend before it is over pace. */
+  readonly marginPercent: number;
+}
+
+/** The pace of an account the operator has not configured. */
+export const DEFAULT_PACE: Pace = { freeSharePercent: 10, marginPercent: 0 };
 
 /** One window that holds its account on break, with the numbers that put it there. */
 export interface BreakWindow {
@@ -122,19 +152,26 @@ export interface BreakWindow {
  *
  * With `L` the window's length, `s = resetsAt - L` its start and `e` the
  * elapsed percent (clamped to 0..100), the window is over pace when
- * `usedPercent > max(e, PACE_FLOOR_PERCENT)`. Its break lasts until the clock
- * has caught up with the spend: `s + usedPercent × L`. Nothing configures the
+ * `usedPercent > max(e + margin, freeShare)` (`Pace`). Its break lasts until
+ * the clock has caught up with the spend: `s + usedPercent × L`, whatever the
+ * margin, so a margin only delays when a break starts. Nothing configures the
  * length of a break, so a burst sits out a short one and a fast week a long
  * one. A window with no known length or no reset time has no pace: unknown
  * room stays room.
  */
-export const windowBreak = (allowance: Allowance, now: Date): BreakWindow | undefined => {
+export const windowBreak = (
+  allowance: Allowance,
+  now: Date,
+  pace: Pace,
+): BreakWindow | undefined => {
   const { minutes, resetsAt, usedPercent } = allowance;
   if (minutes === undefined || minutes <= 0 || resetsAt === undefined) return undefined;
   const length = minutes * 60_000;
   const start = resetsAt.getTime() - length;
   const elapsedPercent = Math.min(100, Math.max(0, ((now.getTime() - start) / length) * 100));
-  if (usedPercent <= Math.max(elapsedPercent, PACE_FLOOR_PERCENT)) return undefined;
+  if (usedPercent <= Math.max(elapsedPercent + pace.marginPercent, pace.freeSharePercent)) {
+    return undefined;
+  }
   return {
     window: allowance.window,
     usedPercent,
@@ -150,17 +187,61 @@ export interface Break {
   readonly windows: ReadonlyArray<BreakWindow>;
 }
 
+/** A previously read break remains active through an unreadable reading, until its own end. */
+export const activeBreak = (onBreak: Break | undefined, now: Date): Break | undefined =>
+  onBreak !== undefined && onBreak.until > now ? onBreak : undefined;
+
 /**
  * The account's break at `now`, or nothing when every window is on pace. An
- * unreadable account has no windows, so it is never on break.
+ * unreadable account has no windows, so this is never on break: a usage wall
+ * holds it instead (`WallHold`, on the account's `holds`).
  */
-export const breakOf = (usage: Usage, now: Date): Break | undefined => {
-  const windows = usage.allowances.flatMap((allowance) => windowBreak(allowance, now) ?? []);
+export const breakOf = (usage: Usage, now: Date, pace: Pace): Break | undefined => {
+  const windows = usage.allowances.flatMap((allowance) => windowBreak(allowance, now, pace) ?? []);
   if (windows.length === 0) return undefined;
   return {
     until: new Date(Math.max(...windows.map((over) => over.until.getTime()))),
     windows,
   };
+};
+
+/**
+ * Whether the fleet has allowance to spare: at least one account it draws on
+ * is neither spent nor ahead of its clock. Fallback starts only while this is
+ * true; queued work still passes its own seat's gate.
+ */
+export const quotaSpare = (
+  providers: ReadonlyArray<
+    Pick<Usage, "allowances"> & {
+      readonly onBreak: Break | undefined;
+      readonly rungs?: ReadonlyArray<string>;
+      readonly reviewers?: ReadonlyArray<string>;
+      readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
+    }
+  >,
+): boolean =>
+  providers.some(
+    (provider) => !exhausted(provider) && provider.onBreak === undefined && !fullyHeld(provider),
+  );
+
+/**
+ * Whether wall holds stop every seat the account supplies. An account whose
+ * seats are all unmetered has no rungs of its own, so its seats are the ones
+ * its holds name. A hold on part of the seats leaves the rest available.
+ */
+const fullyHeld = (provider: {
+  readonly rungs?: ReadonlyArray<string>;
+  readonly reviewers?: ReadonlyArray<string>;
+  readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
+}): boolean => {
+  const holds = provider.holds ?? [];
+  if (holds.length === 0) return false;
+  const heldRungs = new Set(holds.flatMap((hold) => hold.rungs));
+  const heldReviewers = new Set(holds.flatMap((hold) => hold.reviewers));
+  return (
+    (provider.rungs ?? []).every((rung) => heldRungs.has(rung)) &&
+    (provider.reviewers ?? []).every((reviewer) => heldReviewers.has(reviewer))
+  );
 };
 
 /**
@@ -192,57 +273,51 @@ export const pacedSeats = (
  */
 export const walledSeats = (
   providers: ReadonlyArray<
-    Usage & { readonly rungs: ReadonlyArray<string>; readonly reviewers: ReadonlyArray<string> }
+    Pick<Usage, "allowances"> & {
+      readonly rungs: ReadonlyArray<string>;
+      readonly reviewers: ReadonlyArray<string>;
+      readonly holds?: ReadonlyArray<Pick<WallHold, "rungs" | "reviewers">>;
+    }
   >,
 ): PerRole<ReadonlySet<string>> => {
   const spent = providers.filter(exhausted);
+  // A wall hold stands in for an allowance the wall spent: the account has no
+  // reading to show the spend, so the seats it stopped count as spent until it ends.
+  const held = providers.flatMap((provider) => provider.holds ?? []);
   return {
-    author: new Set(spent.flatMap((provider) => provider.rungs)),
-    review: new Set(spent.flatMap((provider) => provider.reviewers)),
+    author: new Set([...spent.flatMap((p) => p.rungs), ...held.flatMap((h) => h.rungs)]),
+    review: new Set([...spent.flatMap((p) => p.reviewers), ...held.flatMap((h) => h.reviewers)]),
   };
 };
 
-/** A reading that cannot change again until the instant the provider named. */
-export interface Spent {
-  readonly usage: Usage;
-  readonly until: number;
-}
-
-/**
- * Skips the probe for a provider that has already said when it next has room.
- *
- * Not a cache with a lifetime foreman invented. A spent allowance carries the
- * provider's own `resetsAt`, so "this account has nothing left" is an answer
- * the provider has declared good until a stated instant — and re-asking before
- * it is asking a question whose answer is already in hand. Foreman never
- * decides the reading went stale; the clock reaching the provider's own
- * deadline does, and until then no other writer can make the answer wrong.
- *
- * Only a spent provider is held. A healthy one moves as agents spend it — the
- * gate has to see it reach the wall — so it is probed every time. What freezes
- * with a held reading is the sub-window percentages of an account that cannot
- * be spent from, which is why nothing actionable goes stale: a rolling window
- * ticking down inside a spent month buys no dispatch.
- *
- * The hold is in-process, like the dispatch tally: a restart forgets it and
- * pays one probe per provider to relearn it.
- */
 /** Where an account's allowance is read: one of the probes, or nowhere and why. */
 export type UsageSource =
-  | { readonly _tag: "Probe"; readonly probe: "claude" | "codex" | "go" | "cursor" }
+  | {
+      readonly _tag: "Probe";
+      readonly probe:
+        | "claude"
+        | "codex"
+        | "go"
+        | "cursor"
+        | "antigravity-gemini"
+        | "antigravity-claude-gpt";
+    }
   | { readonly _tag: "None"; readonly detail: string; readonly permanent: boolean };
 
 /**
  * The probe the account's own wallet answers. A subscription has paced
  * windows a signed-in client states; a key bills dollars and zen a balance,
- * which no endpoint foreman reads states, so those are unreadable for good
- * and never gated, and so is a login foreman could not read.
+ * which no endpoint foreman reads states, so those are unreadable for good:
+ * no reading gates them, and a usage wall on one holds it (`wallHoldsOf`). A
+ * login foreman could not read is unreadable too.
  */
 export const usageSourceOf = (spends: Spends): UsageSource => {
   if (spends._tag === "Unread") {
     return { _tag: "None", detail: spends.reason, permanent: spends.permanent };
   }
-  const probe = (name: "claude" | "codex" | "go" | "cursor"): UsageSource => ({
+  const probe = (
+    name: "claude" | "codex" | "go" | "cursor" | "antigravity-gemini" | "antigravity-claude-gpt",
+  ): UsageSource => ({
     _tag: "Probe",
     probe: name,
   });
@@ -252,6 +327,8 @@ export const usageSourceOf = (spends: Spends): UsageSource => {
     Match.when({ vendor: "openai", login: "subscription" }, () => probe("codex")),
     Match.when({ vendor: "opencode", login: "go" }, () => probe("go")),
     Match.when({ vendor: "cursor" }, () => probe("cursor")),
+    Match.when({ vendor: "google", login: "gemini" }, () => probe("antigravity-gemini")),
+    Match.when({ vendor: "google", login: "claude-gpt" }, () => probe("antigravity-claude-gpt")),
     Match.when({ vendor: "opencode", login: "zen" }, () =>
       none("no zen usage endpoint — the pay-as-you-go balance is not exposed"),
     ),
@@ -284,77 +361,80 @@ export const boundedBy =
       }),
     );
 
-export const heldWhileSpent =
-  (
-    probe: (spends: Spends) => Effect.Effect<Usage, QuotaError>,
-    held: Ref.Ref<Map<string, Spent>>,
-  ) =>
-  (spends: Spends): Effect.Effect<Usage, QuotaError> =>
-    Effect.gen(function* () {
-      const provider = spendsName(spends);
-      const now = yield* Clock.currentTimeMillis;
-      const standing = (yield* Ref.get(held)).get(provider);
-      if (standing !== undefined && standing.until > now) return standing.usage;
+const boundedUsage = (
+  account: string,
+  probe: Effect.Effect<Usage, QuotaError>,
+): Effect.Effect<Usage, QuotaError> =>
+  probe.pipe(
+    Effect.timeoutOrElse({
+      duration: PROBE_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new QuotaError({
+            account,
+            detail: `no answer in ${Duration.format(PROBE_TIMEOUT)}`,
+            permanent: false,
+          }),
+        ),
+    }),
+  );
 
-      const fresh = yield* probe(spends);
-      const until = freeAt(fresh);
-      yield* Ref.update(held, (readings) => {
-        const next = new Map(readings);
-        // A provider that came back with room deletes its hold rather than
-        // keeping a spent reading nothing will consult again.
-        if (until === undefined) next.delete(provider);
-        else next.set(provider, { usage: fresh, until: until.getTime() });
-        return next;
-      });
-      return fresh;
-    });
+/** A quota probe's cache key is its account and usage source. */
+type ProbeName = Extract<UsageSource, { readonly _tag: "Probe" }>["probe"];
+class ProbeKey extends Data.Class<{ readonly probe: ProbeName; readonly account: string }> {}
+interface CachedUsage {
+  readonly usage: Usage;
+  readonly ttl: Duration.Duration;
+}
 
-/**
- * Holds a provider's failure for `interval`, so a provider that refused the
- * last read is not asked again at once.
- *
- * A tick that reads on every wake would otherwise repeat a refused request at
- * the wake rate: the usage endpoint answers 429 to a client that asks too often,
- * and asking again is what keeps it refusing. Only a failure is held. A reading
- * that came back is probed every time, because the gate has to see an account
- * reach its wall (`heldWhileSpent` holds the one reading that cannot change).
- * The hold is in-process: a restart forgets it and pays one probe per provider.
- */
-export const backedOffAfterFailure =
-  (
-    interval: Duration.Duration,
-    probe: (spends: Spends) => Effect.Effect<Usage, QuotaError>,
-    refused: Ref.Ref<Map<string, { readonly error: QuotaError; readonly until: number }>>,
-  ) =>
-  (spends: Spends): Effect.Effect<Usage, QuotaError> =>
-    Effect.gen(function* () {
-      const provider = spendsName(spends);
-      const now = yield* Clock.currentTimeMillis;
-      const standing = (yield* Ref.get(refused)).get(provider);
-      if (standing !== undefined && standing.until > now) return yield* standing.error;
+export const makeUsageCache = (
+  probe: (name: ProbeName, account: string) => Effect.Effect<Usage, QuotaError>,
+) =>
+  Cache.makeWith<ProbeKey, CachedUsage, QuotaError>(
+    (key) =>
+      Effect.gen(function* () {
+        const usage = yield* probe(key.probe, key.account);
+        const now = yield* Clock.currentTimeMillis;
+        const reset = freeAt(usage)?.getTime();
+        return {
+          usage,
+          ttl: exhausted(usage)
+            ? Duration.millis(Math.max(0, (reset ?? now) - now))
+            : USAGE_REFRESH_INTERVAL,
+        };
+      }),
+    {
+      capacity: 128,
+      timeToLive: (exit) => (Exit.isFailure(exit) ? REFUSAL_BACKOFF : exit.value.ttl),
+    },
+  );
 
-      const outcome = yield* Effect.exit(probe(spends));
-      yield* Ref.update(refused, (holds) => {
-        const next = new Map(holds);
-        if (Exit.isFailure(outcome)) {
-          const error = Cause.findErrorOption(outcome.cause);
-          if (Option.isSome(error)) {
-            next.set(provider, { error: error.value, until: now + Duration.toMillis(interval) });
-          }
-        } else next.delete(provider);
-        return next;
-      });
-      return yield* outcome;
-    });
+/** Effect Cache shares reads and expires healthy, spent, and refused readings at their deadlines. */
+export const cachedFor =
+  (cache: Cache.Cache<ProbeKey, CachedUsage, QuotaError>) =>
+  (spends: Spends): Effect.Effect<Usage, QuotaError> => {
+    const source = usageSourceOf(spends);
+    return source._tag === "None"
+      ? Effect.fail(
+          new QuotaError({
+            account: spendsName(spends),
+            detail: source.detail,
+            permanent: source.permanent,
+          }),
+        )
+      : Cache.get(cache, new ProbeKey({ probe: source.probe, account: spendsName(spends) })).pipe(
+          Effect.map(({ usage }) => usage),
+        );
+  };
 
-/** When this provider next has room, or `undefined` if it already does. */
-export const freeAt = (usage: Usage): Date | undefined => {
-  const resets = usage.allowances
-    .filter((allowance) => allowance.usedPercent >= 100)
-    .map((allowance) => allowance.resetsAt)
-    .filter((at): at is Date => at !== undefined)
-    .map((at) => at.getTime());
-  return resets.length === 0 ? undefined : new Date(Math.max(...resets));
+/** The last spent window to reset, when every spent window has a known reset. */
+export const freeAt = (usage: Pick<Usage, "allowances">): Date | undefined => {
+  let latest: Date | undefined;
+  for (const { resetsAt } of usage.allowances.filter(spentWindow)) {
+    if (resetsAt === undefined) return undefined;
+    if (latest === undefined || resetsAt > latest) latest = resetsAt;
+  }
+  return latest;
 };
 
 export class QuotaError extends S.TaggedError<QuotaError>()("QuotaError", {
@@ -387,6 +467,67 @@ const GoUsage = S.Struct({
 });
 
 const GoRefusal = S.Struct({ error: S.Struct({ message: S.String }) });
+
+/**
+ * The instant the monthly window opened: one billing month before `resetsAt`.
+ *
+ * opencode's Go page states that the monthly allowance resets every month of
+ * the billing cycle, and the endpoint states only the next reset. A calendar
+ * month is not a fixed number of minutes, so the duration comes from that pair:
+ * the same day and time one month earlier, clamped to the shorter month's last
+ * day. Nothing else states the cycle's start.
+ */
+const billingMonthStart = (resetsAt: Date): Date => {
+  const year = resetsAt.getUTCFullYear();
+  const month = resetsAt.getUTCMonth();
+  const day = resetsAt.getUTCDate();
+  const lastDayOfPrevious = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return new Date(
+    Date.UTC(
+      year,
+      month - 1,
+      Math.min(day, lastDayOfPrevious),
+      resetsAt.getUTCHours(),
+      resetsAt.getUTCMinutes(),
+      resetsAt.getUTCSeconds(),
+      resetsAt.getUTCMilliseconds(),
+    ),
+  );
+};
+
+/**
+ * The length of a Go window, as opencode's Go page states it.
+ *
+ * The usage endpoint answers `{ status, percent, resetsAt }` and no duration,
+ * so the plan's own page is the source: the rolling limit is five hours, the
+ * weekly limit resets on Monday at 00:00 UTC, and the monthly allowance resets
+ * every month of the billing cycle. A window the endpoint adds without a length
+ * stated here stays unpaced, so unknown room stays room.
+ */
+const goWindowMinutes = (window: string, resetsAt: Date): number | undefined => {
+  if (window === "rolling") return 5 * 60;
+  if (window === "weekly") return 7 * 24 * 60;
+  if (window === "monthly") {
+    return (resetsAt.getTime() - billingMonthStart(resetsAt).getTime()) / 60_000;
+  }
+  return undefined;
+};
+
+/** Reads the Go usage reply into allowances, each carrying the window's stated length. */
+export const goUsageFrom = (account: string, body: unknown): Effect.Effect<Usage, S.SchemaError> =>
+  Effect.gen(function* () {
+    const decoded = yield* S.decodeUnknownEffect(GoUsage)(body);
+    return {
+      account,
+      plan: undefined,
+      allowances: Object.entries(decoded.usage).map(([window, allowance]) => ({
+        window,
+        usedPercent: allowance.percent,
+        resetsAt: allowance.resetsAt,
+        minutes: goWindowMinutes(window, allowance.resetsAt),
+      })),
+    } satisfies Usage;
+  });
 
 /**
  * Go states a subscription's usage on the host that serves its models.
@@ -426,16 +567,7 @@ const goProbe = Effect.gen(function* () {
           permanent: true,
         });
       }
-      const decoded = yield* S.decodeUnknownEffect(GoUsage)(yield* response.json);
-      return {
-        account,
-        plan: undefined,
-        allowances: Object.entries(decoded.usage).map(([window, allowance]) => ({
-          window,
-          usedPercent: allowance.percent,
-          resetsAt: allowance.resetsAt,
-        })),
-      } satisfies Usage;
+      return yield* goUsageFrom(account, yield* response.json);
     }).pipe(Effect.mapError((cause) => asQuotaError(account, cause)));
 });
 
@@ -667,28 +799,80 @@ export const claudeUsageFrom = (
 const claudeProbe = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const fs = yield* FileSystem.FileSystem;
+  const fallbackCache = yield* makeUsageCache((_, account) =>
+    boundedUsage(account, claudeEndpointUsage(client, fs, account)),
+  );
 
   return (provider: string): Effect.Effect<Usage, QuotaError> =>
     Effect.gen(function* () {
       const home = process.env["HOME"] ?? "";
-      const decoded = yield* S.decodeUnknownEffect(ClaudeOAuth)(
-        JSON.parse(yield* fs.readFileString(`${home}/.claude/.credentials.json`)),
+      const plan = yield* fs.readFileString(`${home}/.claude/.credentials.json`).pipe(
+        Effect.flatMap(S.decodeUnknownEffect(S.fromJsonString(ClaudeOAuth))),
+        Effect.map((decoded) => decoded.claudeAiOauth.subscriptionType ?? undefined),
+        Effect.orElseSucceed(() => undefined),
       );
-      const response = yield* client.execute(
-        HttpClientRequest.get("https://api.anthropic.com/api/oauth/usage").pipe(
-          HttpClientRequest.bearerToken(decoded.claudeAiOauth.accessToken),
-          HttpClientRequest.setHeader("anthropic-beta", "oauth-2025-04-20"),
-          HttpClientRequest.setHeader("User-Agent", "claude-cli/2.1.0 (external, cli)"),
-        ),
+      const status = yield* latestClaudeStatus(statusDirectoryFor(publishedPath()), provider).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
       );
-      return yield* claudeUsageFrom(
-        provider,
-        decoded.claudeAiOauth.subscriptionType ?? undefined,
-        response.status,
-        yield* response.json,
-      );
+      if (status !== undefined) {
+        return {
+          account: provider,
+          plan,
+          allowances: [
+            ...(status.fiveHour === undefined
+              ? []
+              : [
+                  {
+                    window: "five_hour",
+                    minutes: 300,
+                    usedPercent: status.fiveHour.usedPercent,
+                    resetsAt: new Date(status.fiveHour.resetsAt * 1000),
+                  },
+                ]),
+            ...(status.sevenDay === undefined
+              ? []
+              : [
+                  {
+                    window: "seven_day",
+                    minutes: 10080,
+                    usedPercent: status.sevenDay.usedPercent,
+                    resetsAt: new Date(status.sevenDay.resetsAt * 1000),
+                  },
+                ]),
+          ],
+        } satisfies Usage;
+      }
+      return yield* Cache.get(
+        fallbackCache,
+        new ProbeKey({ probe: "claude", account: provider }),
+      ).pipe(Effect.map(({ usage }) => usage));
     }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));
 });
+
+const claudeEndpointUsage = (
+  client: HttpClient.HttpClient,
+  fs: FileSystem.FileSystem,
+  provider: string,
+): Effect.Effect<Usage, QuotaError> =>
+  Effect.gen(function* () {
+    const home = process.env["HOME"] ?? "";
+    const decoded = yield* S.decodeUnknownEffect(ClaudeOAuth)(
+      JSON.parse(yield* fs.readFileString(`${home}/.claude/.credentials.json`)),
+    );
+    const response = yield* client.execute(
+      HttpClientRequest.get("https://api.anthropic.com/api/oauth/usage").pipe(
+        HttpClientRequest.bearerToken(decoded.claudeAiOauth.accessToken),
+        HttpClientRequest.setHeader("anthropic-beta", "oauth-2025-04-20"),
+        HttpClientRequest.setHeader("User-Agent", "claude-cli/2.1.0 (external, cli)"),
+      ),
+    );
+    return yield* claudeUsageFrom(
+      provider,
+      decoded.claudeAiOauth.subscriptionType ?? undefined,
+      response.status,
+      yield* response.json,
+    );
+  }).pipe(Effect.mapError((cause) => asQuotaError(provider, cause)));
 
 /**
  * codex names its windows by rank rather than by length, so the length is put
@@ -856,6 +1040,138 @@ const cursorProbe = Effect.gen(function* () {
         cause instanceof QuotaError ? cause : asQuotaError(provider, cause),
       ),
     );
+});
+
+// ------------------------------------------------------- google (antigravity)
+
+const AgyBucket = S.Struct({
+  id: S.String,
+  window: S.String,
+  remaining_fraction: S.Finite,
+  reset_time: S.optional(S.NullOr(S.String)),
+});
+
+const AgyGroup = S.Struct({
+  name: S.String,
+  buckets: S.Array(AgyBucket),
+});
+
+const AgyUsageReply = S.Struct({
+  status: S.optional(S.String),
+  command: S.Struct({
+    name: S.String,
+    data: S.Struct({
+      groups: S.Array(AgyGroup),
+    }),
+  }),
+});
+
+const AGY_GROUP_NAME: Record<AntigravityGroup, string> = {
+  gemini: "Gemini Models",
+  "claude-gpt": "Claude and GPT models",
+};
+
+const agyWindowMinutes = (window: string): number | undefined => {
+  if (window === "weekly") return 7 * 24 * 60;
+  if (window === "5h") return 5 * 60;
+  return undefined;
+};
+
+const agyResetDate = (value: string | null | undefined): Date | undefined => {
+  if (value === undefined || value === null || value === "") return undefined;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : undefined;
+};
+
+/**
+ * Reads one quota group out of `agy usage --json` into paced allowances.
+ *
+ * `agy` reports `remaining_fraction` in 0..1 and omits `reset_time` while a
+ * bucket is unused at 100% remaining. Missing `reset_time` stays absent so
+ * an unused bucket never enters a break.
+ */
+export const antigravityUsageFrom = (
+  account: string,
+  group: AntigravityGroup,
+  body: unknown,
+): Effect.Effect<Usage, QuotaError | S.SchemaError> =>
+  Effect.gen(function* () {
+    const decoded = yield* S.decodeUnknownEffect(AgyUsageReply)(body);
+    const expected = AGY_GROUP_NAME[group];
+    const matched = decoded.command.data.groups.find((one) => one.name === expected);
+    if (matched === undefined || matched.buckets.length === 0) {
+      return yield* new QuotaError({
+        account,
+        detail: `agy usage carried no windows for ${expected}`,
+        permanent: false,
+      });
+    }
+    return {
+      account,
+      plan: undefined,
+      allowances: matched.buckets.map((bucket) => ({
+        window: bucket.window,
+        minutes: agyWindowMinutes(bucket.window),
+        usedPercent: Math.min(100, Math.max(0, (1 - bucket.remaining_fraction) * 100)),
+        resetsAt: agyResetDate(bucket.reset_time),
+      })),
+    } satisfies Usage;
+  });
+
+/**
+ * Antigravity states both Google AI Pro quota groups in one `agy usage --json`
+ * call. A short TTL cache shares that single process across concurrent reads
+ * for the Gemini and Claude/GPT accounts within one tick.
+ */
+const antigravityProbe = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+  const readAll = Effect.gen(function* () {
+    const process = yield* spawner.spawn(
+      ChildProcess.make("agy", ["usage", "--json"], {
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    );
+    const [exitCode, stdout, stderr] = yield* Effect.all(
+      [
+        process.exitCode,
+        Stream.decodeText(process.stdout).pipe(Stream.mkString),
+        Stream.decodeText(process.stderr).pipe(Stream.mkString),
+      ],
+      { concurrency: 3 },
+    );
+    const code = Number(exitCode);
+    if (code !== 0) {
+      const combined = `${stdout}\n${stderr}`.toLowerCase();
+      const signedOut = combined.includes("not signed in");
+      return yield* new QuotaError({
+        account: "antigravity",
+        detail: signedOut ? "agy is not signed in — run agy login" : `agy usage exited ${code}`,
+        permanent: signedOut,
+      });
+    }
+    return yield* S.decodeEffect(S.fromJsonString(AgyUsageReply))(stdout.trim());
+  }).pipe(Effect.scoped);
+
+  const shared = yield* Effect.cachedWithTTL(readAll, (exit) =>
+    Exit.isSuccess(exit) ? Duration.seconds(30) : Duration.zero,
+  );
+
+  return (group: AntigravityGroup) =>
+    (account: string): Effect.Effect<Usage, QuotaError> =>
+      shared.pipe(
+        Effect.flatMap((reply) => antigravityUsageFrom(account, group, reply)),
+        Effect.mapError((cause) =>
+          cause instanceof QuotaError
+            ? new QuotaError({
+                account,
+                detail: cause.detail,
+                permanent: cause.permanent,
+              })
+            : asQuotaError(account, cause),
+        ),
+      );
 });
 
 export const windowName = (rank: string, durationMins: number | undefined): string =>

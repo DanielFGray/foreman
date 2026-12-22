@@ -55,6 +55,12 @@ describe("floorOrder", () => {
     });
     expect(order.map((one) => one.project)).toEqual(["first", "second", "broken", "late", "quiet"]);
   });
+
+  test("the operator's saved order comes first; a saved name with no project is skipped", () => {
+    const boxes = [box("a", 0, 0, [token]), box("b", 0, 1, [token]), box("c", 0, 2, [token])];
+    const order = floorOrder({ boxes }, ["c", "gone", "a"]);
+    expect(order.map((one) => one.project)).toEqual(["c", "a", "b"]);
+  });
 });
 
 describe("agentAt", () => {
@@ -88,7 +94,14 @@ describe("blockStatsOf", () => {
   test("a block carries the run time of its own runs, not its composite's", () => {
     const drawing = { blocks: [block("c", "composite", { covers: ["c/a"] }), block("x", "agent")] };
     const time = { p50: 8, p90: 14, total: 24, coverage: { covered: 3, of: 3 } };
-    const stats = blockStatsOf(drawing, [], [{ ...stat("x", 1), time }, { ...stat("c/a", 1), time }]);
+    const stats = blockStatsOf(
+      drawing,
+      [],
+      [
+        { ...stat("x", 1), time },
+        { ...stat("c/a", 1), time },
+      ],
+    );
     expect(stats.get("x").time).toEqual(time);
     expect(stats.get("c").time).toBeNull();
   });
@@ -290,13 +303,23 @@ describe("handsOf", () => {
   const boxes = [dir("app", "/work/app"), dir("far", null)];
 
   test("a space inside a project's checkout puts its terminals on that project", () => {
-    const hands = handsOf(boxes, [space("s1", "/work/app/packages/ui")], [pane("t1", "tab-s1")], []);
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app/packages/ui")],
+      [pane("t1", "tab-s1")],
+      [],
+    );
     expect(hands.byProject.get("app").map((chip) => chip.terminal)).toEqual(["t1"]);
     expect(hands.unplaced).toEqual([]);
   });
 
   test("a folder that only shares a name prefix is not inside the checkout", () => {
-    const hands = handsOf(boxes, [space("s1", "/work/app-two")], [pane("t1", "tab-s1", { cwd: "/work/app-two" })], []);
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app-two")],
+      [pane("t1", "tab-s1", { cwd: "/work/app-two" })],
+      [],
+    );
     expect(hands.byProject.size).toBe(0);
     expect(hands.unplaced.map((tile) => tile.name)).toEqual(["s1"]);
   });
@@ -314,7 +337,12 @@ describe("handsOf", () => {
 
   test("the deepest checkout wins when one holds another", () => {
     const nested = [dir("app", "/work/app"), dir("inner", "/work/app/inner")];
-    const hands = handsOf(nested, [space("s1", "/work/app")], [pane("t1", "tab-s1", { cwd: "/work/app/inner/x" })], []);
+    const hands = handsOf(
+      nested,
+      [space("s1", "/work/app")],
+      [pane("t1", "tab-s1", { cwd: "/work/app/inner/x" })],
+      [],
+    );
     expect([...hands.byProject.keys()]).toEqual(["inner"]);
   });
 
@@ -341,11 +369,58 @@ describe("handsOf", () => {
     expect(hands.byProject.get("app").map((chip) => chip.terminal)).toEqual(["t1"]);
   });
 
+  test("strip agents leave their spaces available without adding terminal chips", () => {
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app"), space("s2", "/elsewhere")],
+      [pane("t1", "tab-s1"), pane("t2", "tab-s2", { cwd: "/elsewhere" })],
+      ["t1", "t2"],
+    );
+    expect(hands.byProject.size).toBe(0);
+    expect(hands.spaceIds.get("app")).toEqual(["s1"]);
+    expect(hands.unplaced).toMatchObject([{ key: "s2", chips: [] }]);
+  });
+
+  test("a space whose terminal is a task's agent belongs to the task's project, wherever its worktree is", () => {
+    const withTask = [
+      box("app", 0, 0, [{ key: "ts-1", terminal: "t9" }], { directory: "/work/app" }),
+    ];
+    const worktree = "/home/u/.herdr/worktrees/app/app-ts-1";
+    const hands = handsOf(
+      withTask,
+      [space("fm-ts-1", worktree)],
+      [pane("t9", "tab-fm-ts-1", { cwd: worktree })],
+      ["t9"],
+    );
+    expect(hands.unplaced).toEqual([]);
+    expect(hands.spaceIds.get("app")).toEqual(["fm-ts-1"]);
+    expect(hands.byProject.get("app")).toBeUndefined();
+  });
+
+  test("the project's own space comes before a space held only by a task's agent", () => {
+    const withTask = [
+      box("app", 0, 0, [{ key: "ts-1", terminal: "t9" }], { directory: "/work/app" }),
+    ];
+    const worktree = "/home/u/.herdr/worktrees/app/app-ts-1";
+    const hands = handsOf(
+      withTask,
+      [space("fm-ts-1", worktree), space("s1", "/work/app")],
+      [pane("t9", "tab-fm-ts-1", { cwd: worktree }), pane("t1", "tab-s1")],
+      ["t9"],
+    );
+    expect(hands.spaceIds.get("app")).toEqual(["s1", "fm-ts-1"]);
+  });
+
   test("a chip carries program, status and a tooltip of title and folder", () => {
     const hands = handsOf(
       boxes,
       [space("s1", "/work/app")],
-      [pane("t1", "tab-s1", { status: "working", program: { name: "Claude Code", icon: null, tint: false } })],
+      [
+        pane("t1", "tab-s1", {
+          status: "working",
+          program: { name: "Claude Code", icon: null, tint: false },
+        }),
+      ],
       [],
     );
     expect(hands.byProject.get("app")[0]).toEqual({
@@ -379,7 +454,13 @@ describe("handsOf", () => {
   test("a chip is named by its pane's name, else its agent's title, else its program; time comes from the agent", () => {
     const agent = { address: "t1", title: "fixing bug", since: 42 };
     const chipOf = (extra, agents) =>
-      handsOf(boxes, [space("s1", "/work/app")], [pane("t1", "tab-s1", extra)], [], agents).byProject.get("app")[0];
+      handsOf(
+        boxes,
+        [space("s1", "/work/app")],
+        [pane("t1", "tab-s1", extra)],
+        [],
+        agents,
+      ).byProject.get("app")[0];
     expect(chipOf({ name: "mine" }, [agent])).toMatchObject({ name: "mine", since: 42 });
     expect(chipOf({}, [agent])).toMatchObject({ name: "fixing bug", since: 42 });
     expect(chipOf({}, [])).toMatchObject({ name: "zsh", since: null });
@@ -400,7 +481,12 @@ describe("handsOf", () => {
   });
 
   test("a terminal with no live folder falls back to its space's folder", () => {
-    const hands = handsOf(boxes, [space("s1", "/work/app")], [pane("t1", "tab-s1", { cwd: null })], []);
+    const hands = handsOf(
+      boxes,
+      [space("s1", "/work/app")],
+      [pane("t1", "tab-s1", { cwd: null })],
+      [],
+    );
     expect(hands.byProject.get("app")[0].folder).toBe("/work/app");
   });
 });
@@ -419,7 +505,12 @@ describe("needsYouOf", () => {
   test("lists blocked agents that no token shows, longest waiting first", () => {
     const needs = needsYouOf(
       [alert],
-      [agent("t1", "blocked", 200), agent("t2", "working"), agent("t3", "blocked", 100), agent("t4", "blocked", 50)],
+      [
+        agent("t1", "blocked", 200),
+        agent("t2", "working"),
+        agent("t3", "blocked", 100),
+        agent("t4", "blocked", 50),
+      ],
       ["t4"],
     );
     expect(needs.agents.map((one) => one.terminal)).toEqual(["t3", "t1"]);

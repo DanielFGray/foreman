@@ -4,7 +4,8 @@
  * (docs/web-ui.md, "The dashboard"). It reads only the `Readings` stream; a
  * control's effect shows in the next reading.
  */
-import { useAtomSet } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Exit, Option } from "effect";
 import type { Published, PublishedRow } from "foreman/published-schema";
 import type { Policy } from "foreman/policy";
@@ -21,7 +22,8 @@ import {
 import { useEffect, useState, type FormEvent } from "react";
 import { bytesLabel, dashboardOf, type DispatcherLine, type ProjectLine } from "./dashboard.ts";
 import { reasonOf } from "./reason.ts";
-import { UiRpc } from "./rpc.ts";
+import { queueAtom, UiRpc } from "./rpc.ts";
+import { queueMoveTargets } from "./queue-moves.ts";
 
 /**
  * Key-only actions that ask before they run: on a phone a stray tap would
@@ -63,6 +65,12 @@ export const Dashboard = ({ reading }: { readonly reading: DashboardReading }) =
           )}
         </details>
       ))}
+      <section className="dash-section" data-testid="section-queue">
+        <h2>Queue</h2>
+        {shown.projects.map((project) => (
+          <ProjectQueue key={project.name} project={project.name} />
+        ))}
+      </section>
       <section className="dash-section" data-testid="section-projects">
         <h2>Projects</h2>
         {shown.projects.length === 0 ? (
@@ -93,6 +101,7 @@ const FleetHeader = ({
 }) => {
   const pause = useAtomSet(UiRpc.mutation("PolicyPause"), { mode: "promiseExit" });
   const resume = useAtomSet(UiRpc.mutation("PolicyResume"), { mode: "promiseExit" });
+  const drain = useAtomSet(UiRpc.mutation("PolicyDrain"), { mode: "promiseExit" });
   const setSlots = useAtomSet(UiRpc.mutation("PolicySlots"), { mode: "promiseExit" });
   const [sent, setSent] = useState<{ readonly policy: Policy; readonly at: string | null }>();
   const [problem, setProblem] = useState<string | null>(null);
@@ -116,19 +125,33 @@ const FleetHeader = ({
           {bytesLabel(memory.free)} free · agents {bytesLabel(memory.agents)}
         </span>
       )}
-      <button
-        type="button"
-        data-testid={policy.paused ? "fleet-resume" : "fleet-pause"}
-        onClick={() =>
-          void send(
-            policy.paused
-              ? resume({ payload: { project: Option.none() } })
-              : pause({ payload: { project: Option.none() } }),
-          )
-        }
-      >
-        {policy.paused ? "Resume" : "Pause"}
-      </button>
+      {policy.mode === "running" ? (
+        <button
+          type="button"
+          data-testid="fleet-drain"
+          onClick={() => void send(drain({ payload: {} }))}
+        >
+          Drain
+        </button>
+      ) : null}
+      {policy.mode === "paused" ? null : (
+        <button
+          type="button"
+          data-testid="fleet-pause"
+          onClick={() => void send(pause({ payload: { project: Option.none() } }))}
+        >
+          Pause
+        </button>
+      )}
+      {policy.mode === "running" ? null : (
+        <button
+          type="button"
+          data-testid="fleet-resume"
+          onClick={() => void send(resume({ payload: { project: Option.none() } }))}
+        >
+          Resume
+        </button>
+      )}
       <AgentLimit
         slots={policy.slots}
         onSend={(count) => void send(setSlots({ payload: { count } }))}
@@ -198,7 +221,11 @@ const RowLine = ({
     <div className="dash-row-text">
       {row.project === null ? null : <span className="chip">{row.project}</span>}
       <span className="dash-label">{row.label}</span>
-      {row.detail === null ? null : <span className="muted dash-detail">{row.detail}</span>}
+      {row.detail === null ? null : row.protectedHold === undefined ? (
+        <span className="muted dash-detail">{row.detail}</span>
+      ) : (
+        <pre className="dash-protected-patch">{row.detail}</pre>
+      )}
       {row.url === null ? null : (
         <a href={row.url} target="_blank" rel="noreferrer">
           task
@@ -228,7 +255,7 @@ const RowActions = ({
   readonly rungs: ReadonlyArray<string>;
 }) => {
   const run = useAtomSet(UiRpc.mutation("TaskAction"), { mode: "promiseExit" });
-  const [form, setForm] = useState<Action | null>(null);
+  const [form, setForm] = useState<Exclude<Action, "approve" | "return"> | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ readonly text: string; readonly failed: boolean } | null>(
     null,
@@ -261,11 +288,16 @@ const RowActions = ({
             aria-pressed={form === action}
             title={ACTION_HELP[action]}
             data-testid={`action-${row.key}-${commandName(action)}`}
-            onClick={() =>
-              isKeyOnly(action) && !ASKS_FIRST.has(action)
-                ? void send({ _tag: action })
-                : setForm(form === action ? null : action)
-            }
+            onClick={() => {
+              if (action === "approve" || action === "return") {
+                if (row.protectedHold !== undefined)
+                  void send({ _tag: action, hold: row.protectedHold });
+              } else if (isKeyOnly(action) && !ASKS_FIRST.has(action)) {
+                void send({ _tag: action });
+              } else {
+                setForm(form === action ? null : action);
+              }
+            }}
           >
             {commandName(action)}
           </button>
@@ -305,14 +337,14 @@ const RowActions = ({
   );
 };
 
-/** The inputs `complete`, `reject`, `kill` and `intervene` take, and their send button. */
+/** The inputs `complete`, `kill` and `intervene` take, and their send button. */
 const ActionForm = ({
   action,
   rungs,
   busy,
   onSend,
 }: {
-  readonly action: "complete" | "reject" | "kill" | "intervene";
+  readonly action: "complete" | "kill" | "intervene";
   readonly rungs: ReadonlyArray<string>;
   readonly busy: boolean;
   readonly onSend: (action: RowAction) => void;
@@ -327,8 +359,6 @@ const ActionForm = ({
     switch (action) {
       case "complete":
         return onSend({ _tag: "complete", reason: reason.trim() });
-      case "reject":
-        return onSend({ _tag: "reject", notes: reason.trim() });
       case "kill":
         return onSend({ _tag: "kill", reason: optional(reason) });
       case "intervene":
@@ -369,14 +399,8 @@ const ActionForm = ({
         <input
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          placeholder={
-            action === "complete"
-              ? "reason for the task log"
-              : action === "reject"
-                ? "why it goes back: the author reads this"
-                : "reason (optional)"
-          }
-          required={action === "complete" || action === "reject"}
+          placeholder={action === "complete" ? "reason for the task log" : "reason (optional)"}
+          required={action === "complete"}
           aria-label="reason"
           data-testid="action-reason"
         />
@@ -455,7 +479,101 @@ function NotificationPermission() {
         void Notification.requestPermission().catch(() => {});
       }}
     >
-      Enable landing notifications
+      Enable notifications
     </button>
   );
 }
+
+/**
+ * A project's work queue, in the operator's order, then its ready tasks. A
+ * ready task the queue does not hold can be queued; a queued entry can be
+ * moved one place or unqueued. Epics take no queue action from here.
+ */
+const ProjectQueue = ({ project }: { readonly project: string }) => {
+  const result = useAtomValue(queueAtom(project));
+  const add = useAtomSet(UiRpc.mutation("QueueAdd"), { mode: "promiseExit" });
+  const remove = useAtomSet(UiRpc.mutation("QueueRemove"), { mode: "promiseExit" });
+  const move = useAtomSet(UiRpc.mutation("QueueMove"), { mode: "promiseExit" });
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!AsyncResult.isSuccess(result)) return null;
+  const rows = result.value;
+  const visiblePlaces = rows.flatMap((row) => (row.queued === null ? [] : [row.queued]));
+  const send = async (exit: Promise<Exit.Exit<unknown, { readonly message: string }>>) => {
+    setProblem(null);
+    const done = await exit;
+    if (!Exit.isSuccess(done)) setProblem(reasonOf(done.cause));
+  };
+  return (
+    <div data-testid={`queue-${project}`}>
+      <h3>{project}</h3>
+      <ul className="dash-rows">
+        {rows.map((row) => (
+          <QueueLine
+            key={row.key}
+            row={row}
+            visiblePlaces={visiblePlaces}
+            onAdd={() => void send(add({ payload: { id: row.key } }))}
+            onRemove={() => void send(remove({ payload: { id: row.key } }))}
+            onMove={(position) => void send(move({ payload: { id: row.key, position } }))}
+          />
+        ))}
+      </ul>
+      {problem === null ? null : (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+};
+
+const QueueLine = ({
+  row,
+  visiblePlaces,
+  onAdd,
+  onRemove,
+  onMove,
+}: {
+  readonly row: PublishedRow;
+  readonly visiblePlaces: ReadonlyArray<number>;
+  readonly onAdd: () => void;
+  readonly onRemove: () => void;
+  readonly onMove: (position: number) => void;
+}) => {
+  const place = row.queued;
+  const { up, down } =
+    place === null ? { up: null, down: null } : queueMoveTargets(visiblePlaces, place);
+  return (
+    <li className="dash-row" data-testid={`queue-row-${row.key}`}>
+      <div className="dash-row-text">
+        {place === null ? null : <span className="chip">#{place}</span>}
+        <span className="dash-label">{row.label}</span>
+      </div>
+      <div className="dash-buttons">
+        {place === null ? (
+          row.epic ? null : (
+            <button type="button" onClick={onAdd}>
+              queue it
+            </button>
+          )
+        ) : (
+          <>
+            <button type="button" onClick={onRemove}>
+              unqueue
+            </button>
+            {up === null ? null : (
+              <button type="button" onClick={() => onMove(up)}>
+                up
+              </button>
+            )}
+            {down === null ? null : (
+              <button type="button" onClick={() => onMove(down)}>
+                down
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </li>
+  );
+};

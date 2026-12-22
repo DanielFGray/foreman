@@ -1,32 +1,35 @@
 import { DateTime, Effect, Fiber, Option, Ref, SubscriptionRef } from "effect";
 import { Registry } from "../registry.ts";
-import { breakOf, Quota } from "../quota.ts";
+import { activeBreak, breakOf, Quota } from "../quota.ts";
+import { accountsWithHolds, holdsOn, readWallHolds, withFreshHolds } from "../wall-hold.ts";
 import { accountsOf, ladderProblem, rungsOn, seatsOn } from "../ladder.ts";
 import { type Seats } from "../reviewers.ts";
 import { spendsName } from "../account.ts";
 import { Logins } from "../logins.ts";
 import { Settings } from "../config.ts";
-import { Records } from "../records.ts";
+import { Records, type Item } from "../records.ts";
 import { authoredBy } from "../lap.ts";
 import { Paths } from "../paths.ts";
 import { Fleet } from "../fleet.ts";
-import { failedTasks, isUnread, landedColumn, waiting } from "./fleet-state.ts";
+import {
+  type DispatchFailure,
+  failedTasks,
+  failureDecisions,
+  isUnread,
+  landedColumn,
+  waiting,
+} from "./fleet-state.ts";
 import { Machine } from "../machine.ts";
 import { readQueue, runtimeDir } from "../heavy-queue.ts";
 import { modeOf } from "../policy.ts";
 import { Refused, RegistryError } from "../errors.ts";
-import {
-  type Active,
-  type Held,
-  type Interpretation,
-  type Provider,
-  type Unreviewed,
-} from "./model.ts";
-import { DispatcherState, dispatchFailureDetail } from "./state.ts";
+import { type Held, type Interpretation, type Provider, type Unreviewed } from "./model.ts";
+import { DispatcherState, makeFailures } from "./state.ts";
 import { makePolicyModule } from "./policy.ts";
 import { makeWorkspaces } from "./workspaces.ts";
 import { makeWorld, type Observation } from "./world.ts";
 import { dispatchFrom } from "./dispatch-plan.ts";
+import type { Idleness } from "./idle.ts";
 
 /** The tick's ladder and reviewers, or why they cannot dispatch. */
 export type SeatsReading =
@@ -53,11 +56,20 @@ export const makeReading = Effect.gen(function* () {
   const state = dispatcherState.fleet;
   const repoAt = dispatcherState.repoAt;
   const everProbed = dispatcherState.everProbed;
-  const dispatchFailures = dispatcherState.dispatchFailures;
   const landingHolds = dispatcherState.landingHolds;
   const targetRed = dispatcherState.targetRed;
+  const forgeStalled = dispatcherState.forgeStalled;
   const { publishPolicy } = yield* makePolicyModule;
   const { observe } = yield* makeWorld;
+  const { readFailures } = yield* makeFailures;
+
+  /** The tasks that can fail a dispatch, and their tally from the task logs. */
+  const failuresOf = (observation: Observation) =>
+    readFailures(
+      [...observation.queue, ...observation.claimed, ...observation.reviewing].map(
+        (task) => task.id,
+      ),
+    );
   const { eachProject, holdingUncommittedWork } = yield* makeWorkspaces;
 
   /**
@@ -106,24 +118,44 @@ export const makeReading = Effect.gen(function* () {
       const previous = yield* SubscriptionRef.get(state);
       const providers = wanted ? yield* Fiber.join(probing) : previous.providers;
 
-      const interpreted = yield* interpret(observation, providers);
-      const current =
+      // Read once: the tick's fill decides from this same tally.
+      const failures = yield* failuresOf(observation);
+      const interpreted = yield* interpret(observation, providers, failures);
+      const held =
         reading._tag === "Usable" ? interpreted : withLadderHold(interpreted, reading.reason);
+      const idle = yield* idleAfterGrace(
+        interpreted.idleness,
+        DateTime.toDate(yield* DateTime.now),
+      );
+      const current = { ...held, idle };
       yield* SubscriptionRef.set(state, current);
       // The file may have changed after this reading took its copy, and then
       // this set overwrote the watcher's newer copy, so publish the file again.
       yield* publishPolicy;
-      return { current, providers };
+      return { current, providers, failures };
     });
 
   /**
-   * Whether this tick reads the accounts: while the fleet runs, and once at
-   * the start so the first reading has them. The policy is the previous
-   * reading's, so a pause takes one poll to stop the probes.
+   * The idleness once it has lasted `idleGrace`. The start is remembered
+   * until a reading is not idle; a reason that changes while idle keeps it.
+   */
+  const idleAfterGrace = (why: Idleness | undefined, now: Date) =>
+    Ref.modify(dispatcherState.idleSince, (since) => {
+      if (why === undefined) return [undefined, undefined] as const;
+      const began = since ?? now;
+      const lasted = now.getTime() - began.getTime() >= settings.idleGrace * 60_000;
+      return [lasted ? { why, since: began } : undefined, began] as const;
+    });
+
+  /**
+   * Whether this tick reads the accounts: unless the fleet is paused, and once
+   * at the start so the first reading has them. A draining fleet still needs
+   * them for the work under way. The policy is the previous reading's, so a
+   * pause takes one poll to stop the probes.
    */
   const probeWanted = Effect.gen(function* () {
     const previousPolicy = (yield* SubscriptionRef.get(state)).policy;
-    return modeOf(previousPolicy) === "running" || !(yield* Ref.get(everProbed));
+    return modeOf(previousPolicy) !== "paused" || !(yield* Ref.get(everProbed));
   });
 
   /** A registry that cannot be read refuses as an unusable ladder does, naming the read. */
@@ -192,26 +224,34 @@ export const makeReading = Effect.gen(function* () {
    * An account foreman could not read, its login included, is carried to the
    * dashboard but never counted as spent: an unreachable usage endpoint is
    * foreman's own network trouble, and stopping the fleet on it would be the
-   * opposite of what the gate is for. Its rungs stay dispatchable and an
-   * agent meets the wall itself.
+   * opposite of what the gate is for. Its rungs stay dispatchable, unless a
+   * usage wall the account's agents hit holds it (`holds` on its row).
    */
   const readProviders = (seats: Seats) =>
-    Effect.flatMap(DateTime.now, (stamp) => {
-      const now = DateTime.toDate(stamp);
-      return Effect.forEach(
-        accountsOf(seats.ladder, seats.reviewers),
+    Effect.gen(function* () {
+      const now = DateTime.toDate(yield* DateTime.now);
+      const previous = yield* SubscriptionRef.get(state);
+      const previousByAccount = new Map(
+        previous.providers.map((provider) => [provider.account, provider]),
+      );
+      const holds = yield* readWallHolds(records.closedSince, settings.wallHold, seats, now);
+      return yield* Effect.forEach(
+        accountsWithHolds(accountsOf(seats.ladder, seats.reviewers), holds),
         (spends) => {
           const provider = spendsName(spends);
+          const rungs = rungsOn(seats.ladder, provider);
+          const reviewers = seatsOn(seats.reviewers, provider);
           return quota.usage(spends).pipe(
             Effect.map((usage): Provider => ({
-              onBreak: breakOf(usage, now),
+              onBreak: breakOf(usage, now, settings.paceOf(provider)),
               account: provider,
               spends,
               plan: usage.plan,
               allowances: usage.allowances,
-              rungs: rungsOn(seats.ladder, provider),
-              reviewers: seatsOn(seats.reviewers, provider),
+              rungs,
+              reviewers,
               unreadable: undefined,
+              holds: holdsOn(holds, provider),
             })),
             Effect.catch((error) =>
               (error.permanent
@@ -227,10 +267,11 @@ export const makeReading = Effect.gen(function* () {
                   spends,
                   plan: undefined,
                   allowances: [],
-                  rungs: rungsOn(seats.ladder, provider),
-                  reviewers: seatsOn(seats.reviewers, provider),
+                  rungs,
+                  reviewers,
                   unreadable: error.detail,
-                  onBreak: undefined,
+                  onBreak: activeBreak(previousByAccount.get(provider)?.onBreak, now),
+                  holds: holdsOn(holds, provider),
                 }),
               ),
             ),
@@ -241,14 +282,33 @@ export const makeReading = Effect.gen(function* () {
     });
 
   /** What fill decides from: one reading, narrowed to what a dispatch turns on. */
-  const readDispatch = (providers: ReadonlyArray<Provider>, seats: Seats) =>
+  const readDispatch = (
+    providers: ReadonlyArray<Provider>,
+    seats: Seats,
+    failures: ReadonlyMap<string, DispatchFailure>,
+  ) =>
     Effect.gen(function* () {
-      const failed = failedTasks(yield* Ref.get(dispatchFailures));
+      const observation = yield* observe(seats);
+      const failed = failedTasks(failures);
+      // Settle may have ended a run on a usage wall since the readings were
+      // taken, which holds its account for the tasks fill is about to start.
+      const held = withFreshHolds(
+        providers,
+        yield* readWallHolds(
+          records.closedSince,
+          settings.wallHold,
+          seats,
+          DateTime.toDate(yield* DateTime.now),
+        ),
+      );
+      // The dispatch steps pick a seat from the published state, so the fresh
+      // holds are published too.
+      yield* SubscriptionRef.update(state, (current) => ({ ...current, providers: held }));
       // Read once per tick, for fill alone: which rung of a level is next
       // in turn turns no gate, so the wide reading has no use for it.
       const lastStarts = yield* records.lastStarts;
       return {
-        ...dispatchFrom(yield* observe(seats), providers, failed),
+        ...dispatchFrom(observation, held, failed, yield* Ref.get(landingHolds)),
         lastStarts,
       };
     });
@@ -261,10 +321,14 @@ export const makeReading = Effect.gen(function* () {
    * worktree, and are why the tick's second reading calls `dispatchFrom`
    * directly instead of coming back through here.
    */
-  const interpret = (observation: Observation, providers: ReadonlyArray<Provider>) =>
+  const interpret = (
+    observation: Observation,
+    providers: ReadonlyArray<Provider>,
+    failures: ReadonlyMap<string, DispatchFailure>,
+  ) =>
     Effect.gen(function* () {
-      const failed = failedTasks(yield* Ref.get(dispatchFailures));
-      const current = dispatchFrom(observation, providers, failed);
+      const failed = failedTasks(failures);
+      const current = dispatchFrom(observation, providers, failed, yield* Ref.get(landingHolds));
       const { claimed, reviewing, queue, branches, projects } = observation;
       const { committed } = current;
       const ownedByTask = new Set(current.owned.map((entry) => entry.task.id));
@@ -346,18 +410,19 @@ export const makeReading = Effect.gen(function* () {
       // not a queue entry to keep offering. The failure rides the row so the
       // operator sees what to clear before retrying. The tally lives across
       // ticks, so the decision outlasts the tick that recorded the failure.
-      const failedDecisions = yield* Effect.forEach(failed, ([task, failure]) =>
+      const failedItems = yield* Effect.forEach(failed, ([task]) =>
         records.show(task).pipe(
-          Effect.map((item): Active => ({
-            task: item,
-            worker: undefined,
-            kind: undefined,
-            cause: { _tag: "DispatchFailed", detail: dispatchFailureDetail(failure.detail) },
-          })),
+          Effect.map((item) => [task, item] as const),
           // The task may have been closed or deleted since it failed.
           Effect.orElseSucceed(() => undefined),
         ),
-      ).pipe(Effect.map((rows) => rows.filter((row): row is Active => row !== undefined)));
+      ).pipe(
+        Effect.map(
+          (rows) =>
+            new Map(rows.filter((row): row is readonly [string, Item] => row !== undefined)),
+        ),
+      );
+      const failedDecisions = failureDecisions(failed, failedItems);
 
       // The GitHub repo of each project whose checkout is on GitHub, whatever
       // its tracker: the same read the pull-request landing makes, cached per
@@ -387,7 +452,7 @@ export const makeReading = Effect.gen(function* () {
         ? Option.none()
         : yield* machine.power(
             terminals.value,
-            { projects: current.projects, checkouts: paths.checkouts },
+            { projects: current.projects, checkouts: paths.checkouts, worktrees: paths.worktrees },
             heavyRuns,
           );
 
@@ -404,6 +469,7 @@ export const makeReading = Effect.gen(function* () {
         targetRed: new Map(
           [...(yield* Ref.get(targetRed))].map(([project, red]) => [project, red.output]),
         ),
+        forgeStalled: yield* Ref.get(forgeStalled),
         unreviewed,
         // Newest landing first: the column is history, and the task store returns it
         // grouped by project in config order rather than by when work landed.
@@ -413,6 +479,8 @@ export const makeReading = Effect.gen(function* () {
         availableMemory: Option.getOrUndefined(availableMemory),
         power: Option.getOrUndefined(power),
         observedAt: now,
+        // The grace is counted in `read`, which holds the idleness's start.
+        idle: undefined,
       } satisfies Interpretation;
     });
 

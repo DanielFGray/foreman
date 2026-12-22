@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, it, test } from "@effect/vitest";
 import { Effect, Layer, Option, Schema as S } from "effect";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,10 +34,18 @@ import {
   accountsOf,
   rungsOn,
 } from "./ladder.ts";
-import { breakOf, pacedSeats, Quota, QuotaError, type Usage, walledSeats } from "./quota.ts";
+import {
+  breakOf,
+  DEFAULT_PACE,
+  pacedSeats,
+  Quota,
+  QuotaError,
+  type Usage,
+  walledSeats,
+} from "./quota.ts";
 import { Registry } from "./registry.ts";
 import { RegistryError } from "./errors.ts";
-import { seed, spendsUnder, testLoginsLayer } from "./scratch-store.ts";
+import { seed, spendsUnder, testLoginsLayer, testSettingsLayer } from "./scratch-store.ts";
 import { spendsAccount, spendsName, unread, type Spends } from "./account.ts";
 import { connectionAt, Runs } from "tasks";
 import { SqlClient } from "effect/sql";
@@ -291,7 +299,16 @@ const suggested = (
           usage: found,
         })),
       ),
-    ladderChoice(ladder, failures, usageOf, starts, NOW),
+    ladderChoice(
+      { ladder, reviewers: [] },
+      failures,
+      1,
+      usageOf,
+      [],
+      starts,
+      NOW,
+      () => DEFAULT_PACE,
+    ),
   );
 };
 
@@ -312,13 +329,14 @@ const dispatched = (
             spends,
             rungs: rungsOn(ladder, spendsName(spends)),
             reviewers: [],
-            onBreak: breakOf(found, NOW),
+            onBreak: breakOf(found, NOW, DEFAULT_PACE),
           },
         ];
   });
   return authorFor(
     ladder,
     failures,
+    1,
     walledSeats(providers).author,
     new Set(),
     starts,
@@ -727,9 +745,9 @@ describe("medianOf", () => {
 });
 
 /** A scratch store seeded with richer registry rows than e2e/registry.sql: pool, models_dev, retired, runs. */
-const seedAdviceRegistry = async (dir: string): Promise<string> => {
+const seedAdviceRegistry = (dir: string) => {
   const path = join(dir, "registry.db");
-  await seed(`
+  return seed(`
     INSERT INTO pools(pool, harness, provider_default) VALUES
       ('OpenAI', 'codex', 'openai'), ('OpenCode Go', 'opencode', 'opencode-go'), ('Cursor', 'cursor', 'cursor');
     INSERT INTO models(model, provider, pool, harness, models_dev, limit_scope) VALUES
@@ -752,8 +770,7 @@ const seedAdviceRegistry = async (dir: string): Promise<string> => {
        5000, NULL, NULL, 80, 2),
       ('foreman', 't3', 's3', 'author', 'OpenAI', 'gpt-6-luna', 'build', 'committed',
        9000, 9000, 900, 900, 1);
-  `).pipe(Effect.provide(connectionAt(path)), Effect.runPromise);
-  return path;
+  `).pipe(Effect.provide(connectionAt(path)), Effect.as(path));
 };
 
 const writeCatalog = (dir: string): string => {
@@ -797,39 +814,39 @@ const quotaLayerFor = (readings: ReadonlyMap<string, Usage>): Layer.Layer<Quota>
   });
 
 describe("runSuggest I/O boundary", () => {
-  test("spent pool does not exclude an unmetered sponsored rung; JSON decodes", async () => {
-    const dir = scratchDir();
-    const registry = await seedAdviceRegistry(dir);
-    const catalog = writeCatalog(dir);
-    const storeLayer = Registry.layerSql.pipe(
-      Layer.provideMerge(Runs.layerAt(registry)),
-      Layer.provide(testLoginsLayer),
-    );
+  it.live("spent pool does not exclude an unmetered sponsored rung; JSON decodes", () =>
+    Effect.gen(function* () {
+      const dir = scratchDir();
+      const registry = yield* seedAdviceRegistry(dir);
+      const catalog = writeCatalog(dir);
+      const storeLayer = Registry.layerSql.pipe(
+        Layer.provideMerge(Runs.layerAt(registry)),
+        Layer.provide(testLoginsLayer),
+      );
 
-    const room = (account: string, used: number): Usage => ({
-      account,
-      plan: "plus",
-      allowances: [
-        { window: "weekly", usedPercent: used, resetsAt: new Date("2026-11-01T00:00:00Z") },
-      ],
-    });
-    const spent = new Map<string, Usage>([
-      [
-        "opencode go",
-        {
-          account: "opencode go",
-          plan: "go",
-          allowances: [
-            { window: "weekly", usedPercent: 100, resetsAt: new Date("2026-11-01T00:00:00Z") },
-          ],
-        },
-      ],
-      ["openai subscription", room("openai subscription", 10)],
-      ["cursor subscription", room("cursor subscription", 5)],
-    ]);
+      const room = (account: string, used: number): Usage => ({
+        account,
+        plan: "plus",
+        allowances: [
+          { window: "weekly", usedPercent: used, resetsAt: new Date("2026-11-01T00:00:00Z") },
+        ],
+      });
+      const spent = new Map<string, Usage>([
+        [
+          "opencode go",
+          {
+            account: "opencode go",
+            plan: "go",
+            allowances: [
+              { window: "weekly", usedPercent: 100, resetsAt: new Date("2026-11-01T00:00:00Z") },
+            ],
+          },
+        ],
+        ["openai subscription", room("openai subscription", 10)],
+        ["cursor subscription", room("cursor subscription", 5)],
+      ]);
 
-    const text = await Effect.runPromise(
-      runSuggest({
+      const text = yield* runSuggest({
         json: true,
         catalogPath: Option.some(catalog),
         after: Option.none(),
@@ -839,42 +856,46 @@ describe("runSuggest I/O boundary", () => {
         cacheWriteTokens: Option.some(0),
         outputTokens: Option.some(50),
         size: Option.some(2),
-      }).pipe(Effect.provide(Layer.mergeAll(quotaLayerFor(spent), catalogLayer, storeLayer))),
-    );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(quotaLayerFor(spent), catalogLayer, storeLayer, testSettingsLayer),
+        ),
+      );
 
-    const decoded = S.decodeUnknownSync(S.fromJsonString(AdviceJsonReport))(text);
-    expect(decoded.recommendation?.rung).toBe("promo");
-    expect(decoded.recommendation?.unmetered).toBe(true);
-    expect(decoded.recommendation?.eligibility).toBe("eligible");
-    expect(decoded.recommendation?.quota.status).toBe("exhausted");
-    // The account is the opencode go subscription; catalog rates do not change that.
-    expect(decoded.recommendation?.billing).toBe("subscription");
-    expect(decoded.budget.source).toBe("mixed");
-    expect(decoded.budget.basis).toContain("size=2");
-    expect(decoded.budget.basis).toContain("mixing models and outcomes");
-    // Per-part samples: three size=2 rows have input/output; only two have cache parts.
-    // CLI overrides zero the sample counts for overridden parts.
-    expect(decoded.budget.samples.input).toBe(0); // CLI override
-    expect(decoded.budget.samples.cacheRead).toBe(0); // CLI override
-    expect(decoded.budget.samples.cacheWrite).toBe(0); // CLI override
-    expect(decoded.budget.samples.output).toBe(0); // CLI override
-    expect(decoded.selectionRule.length).toBeGreaterThan(0);
-    expect(
-      decoded.exclusions.every((e) => !(e.rung === "promo" && e.reason === "account exhausted")),
-    ).toBe(true);
-  });
+      const decoded = S.decodeUnknownSync(S.fromJsonString(AdviceJsonReport))(text);
+      expect(decoded.recommendation?.rung).toBe("promo");
+      expect(decoded.recommendation?.unmetered).toBe(true);
+      expect(decoded.recommendation?.eligibility).toBe("eligible");
+      expect(decoded.recommendation?.quota.status).toBe("exhausted");
+      // The account is the opencode go subscription; catalog rates do not change that.
+      expect(decoded.recommendation?.billing).toBe("subscription");
+      expect(decoded.budget.source).toBe("mixed");
+      expect(decoded.budget.basis).toContain("size=2");
+      expect(decoded.budget.basis).toContain("mixing models and outcomes");
+      // Per-part samples: three size=2 rows have input/output; only two have cache parts.
+      // CLI overrides zero the sample counts for overridden parts.
+      expect(decoded.budget.samples.input).toBe(0); // CLI override
+      expect(decoded.budget.samples.cacheRead).toBe(0); // CLI override
+      expect(decoded.budget.samples.cacheWrite).toBe(0); // CLI override
+      expect(decoded.budget.samples.output).toBe(0); // CLI override
+      expect(decoded.selectionRule.length).toBeGreaterThan(0);
+      expect(
+        decoded.exclusions.every((e) => !(e.rung === "promo" && e.reason === "account exhausted")),
+      ).toBe(true);
+    }),
+  );
 
-  test("partially measured trials report per-part sample counts, not one shared n", async () => {
-    const dir = scratchDir();
-    const registry = await seedAdviceRegistry(dir);
-    const catalog = writeCatalog(dir);
-    const storeLayer = Registry.layerSql.pipe(
-      Layer.provideMerge(Runs.layerAt(registry)),
-      Layer.provide(testLoginsLayer),
-    );
+  it.live("partially measured trials report per-part sample counts, not one shared n", () =>
+    Effect.gen(function* () {
+      const dir = scratchDir();
+      const registry = yield* seedAdviceRegistry(dir);
+      const catalog = writeCatalog(dir);
+      const storeLayer = Registry.layerSql.pipe(
+        Layer.provideMerge(Runs.layerAt(registry)),
+        Layer.provide(testLoginsLayer),
+      );
 
-    const text = await Effect.runPromise(
-      runSuggest({
+      const text = yield* runSuggest({
         json: true,
         catalogPath: Option.some(catalog),
         after: Option.none(),
@@ -887,6 +908,7 @@ describe("runSuggest I/O boundary", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            testSettingsLayer,
             quotaLayerFor(
               new Map([
                 [
@@ -937,62 +959,64 @@ describe("runSuggest I/O boundary", () => {
             storeLayer,
           ),
         ),
-      ),
-    );
+      );
 
-    const decoded = S.decodeUnknownSync(S.fromJsonString(AdviceJsonReport))(text);
-    expect(decoded.budget.source).toBe("trials-median-size");
-    expect(decoded.budget.samples.input).toBe(3);
-    expect(decoded.budget.samples.cacheRead).toBe(2);
-    expect(decoded.budget.samples.cacheWrite).toBe(2);
-    expect(decoded.budget.samples.output).toBe(3);
-    expect(decoded.budget.basis).toContain("input n=3");
-    expect(decoded.budget.basis).toContain("cache_read n=2");
-  });
+      const decoded = S.decodeUnknownSync(S.fromJsonString(AdviceJsonReport))(text);
+      expect(decoded.budget.source).toBe("trials-median-size");
+      expect(decoded.budget.samples.input).toBe(3);
+      expect(decoded.budget.samples.cacheRead).toBe(2);
+      expect(decoded.budget.samples.cacheWrite).toBe(2);
+      expect(decoded.budget.samples.output).toBe(3);
+      expect(decoded.budget.basis).toContain("input n=3");
+      expect(decoded.budget.basis).toContain("cache_read n=2");
+    }),
+  );
 
-  test("missing ladder table yields a typed RegistryError, not an Effect defect", async () => {
-    const dir = scratchDir();
-    const path = join(dir, "broken.db");
-    const broken = Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`DROP TABLE ladder`;
-      return yield* Effect.result(readCandidates([]));
-    }).pipe(Effect.provide(connectionAt(path)));
+  it.live("missing ladder table yields a typed RegistryError, not an Effect defect", () =>
+    Effect.gen(function* () {
+      const dir = scratchDir();
+      const path = join(dir, "broken.db");
+      const broken = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DROP TABLE ladder`;
+        return yield* Effect.result(readCandidates([]));
+      }).pipe(Effect.provide(connectionAt(path)));
 
-    const result = await Effect.runPromise(broken);
-    expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") {
-      expect(result.failure).toBeInstanceOf(RegistryError);
-      expect(result.failure.detail).toContain("reading the ladder candidates");
-    }
-  });
+      const result = yield* broken;
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") {
+        expect(result.failure).toBeInstanceOf(RegistryError);
+        expect(result.failure.detail).toContain("reading the ladder candidates");
+      }
+    }),
+  );
 
-  test("missing cache_read rate in catalog yields unknown price through runSuggest", async () => {
-    const dir = scratchDir();
-    const registry = await seedAdviceRegistry(dir);
-    const catalogPath = join(dir, "api.json");
-    writeFileSync(
-      catalogPath,
-      JSON.stringify({
-        openai: {
-          models: {
-            "gpt-6-luna": { cost: { input: 0.1, output: 0.5, cache_write: 0.125 } },
+  it.live("missing cache_read rate in catalog yields unknown price through runSuggest", () =>
+    Effect.gen(function* () {
+      const dir = scratchDir();
+      const registry = yield* seedAdviceRegistry(dir);
+      const catalogPath = join(dir, "api.json");
+      writeFileSync(
+        catalogPath,
+        JSON.stringify({
+          openai: {
+            models: {
+              "gpt-6-luna": { cost: { input: 0.1, output: 0.5, cache_write: 0.125 } },
+            },
           },
-        },
-        "opencode-go": {
-          models: { "ox-alpha-free": { cost: { input: 0, output: 0 } } },
-        },
-      }),
-    );
-    const storeLayer = Registry.layerSql.pipe(
-      Layer.provideMerge(Runs.layerAt(registry)),
-      Layer.provide(testLoginsLayer),
-    );
+          "opencode-go": {
+            models: { "ox-alpha-free": { cost: { input: 0, output: 0 } } },
+          },
+        }),
+      );
+      const storeLayer = Registry.layerSql.pipe(
+        Layer.provideMerge(Runs.layerAt(registry)),
+        Layer.provide(testLoginsLayer),
+      );
 
-    // `--after promo` puts the floor above level 1, so codex-luna is the pick,
-    // with room on openai.
-    const text = await Effect.runPromise(
-      runSuggest({
+      // `--after promo` puts the floor above level 1, so codex-luna is the pick,
+      // with room on openai.
+      const text = yield* runSuggest({
         json: true,
         catalogPath: Option.some(catalogPath),
         after: Option.some("promo"),
@@ -1005,6 +1029,7 @@ describe("runSuggest I/O boundary", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            testSettingsLayer,
             quotaLayerFor(
               new Map([
                 [
@@ -1041,13 +1066,13 @@ describe("runSuggest I/O boundary", () => {
             storeLayer,
           ),
         ),
-      ),
-    );
+      );
 
-    const decoded = S.decodeUnknownSync(S.fromJsonString(AdviceJsonReport))(text);
-    const luna = decoded.candidates.find((c) => c.rung === "codex-luna");
-    expect(luna).toBeDefined();
-    expect(luna?.price.usd).toBeNull();
-    expect(luna?.price.uncertainty.some((u) => u.includes("cache_read rate unknown"))).toBe(true);
-  });
+      const decoded = S.decodeUnknownSync(S.fromJsonString(AdviceJsonReport))(text);
+      const luna = decoded.candidates.find((c) => c.rung === "codex-luna");
+      expect(luna).toBeDefined();
+      expect(luna?.price.usd).toBeNull();
+      expect(luna?.price.uncertainty.some((u) => u.includes("cache_read rate unknown"))).toBe(true);
+    }),
+  );
 });

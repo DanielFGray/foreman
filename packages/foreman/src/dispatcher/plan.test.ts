@@ -1,18 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import { planFrom as plan } from "./plan.ts";
 import { DEFAULT_POLICY, type Policy } from "../policy.ts";
 import { place, type PipelineNode } from "../pipeline.ts";
 import { factsOf } from "../pipeline-facts.ts";
-import { authoredOn, charged, stoppedRun } from "../task-fixture.ts";
+import { authoredOn, authorDone, charged, withRuns } from "../task-fixture.ts";
 import type { Item } from "../records.ts";
 import { active, PROJECT_PIPELINES, task, worker } from "./test-fixtures.ts";
 import { EXAMPLE_PIPELINES } from "../pipeline-fixture.ts";
 
 const dispatchesFor = (...args: Parameters<typeof plan>) => plan(...args).dispatches;
 
-describe("the policy gate on dispatch", () => {
-  /** A queued task; `over` gives it the charges and runs of earlier attempts. */
+describe("the plan", () => {
   const ready = (id: string, over: Partial<Pick<Item, "charges" | "runs">> = {}) => ({
     id,
     title: `Task ${id}`,
@@ -28,24 +27,21 @@ describe("the policy gate on dispatch", () => {
     ...over,
   });
 
-  const allowing = (
-    steps: Partial<Policy["default"]>,
-    overrides: Partial<Policy> = {},
-  ): Policy => ({
+  const policyWith = (over: Partial<Policy> = {}): Policy => ({
     ...DEFAULT_POLICY,
     slots: 3,
-    default: { ...DEFAULT_POLICY.default, ...steps },
-    ...overrides,
+    ...over,
   });
 
   const dispatchState = (policy: Policy, overrides: Record<string, unknown> = {}) => ({
     workers: [],
     queue: [],
+    fallback: [],
+    fallbackLimit: 0,
     held: [],
     review: [],
-    outOfQuota: new Set<string>(),
+    outOfQuota: new Map(),
     policy,
-    scopeChains: new Map<string, ReadonlyArray<string>>(),
     pipelines: PROJECT_PIPELINES,
     placed: [],
     changes: new Map(),
@@ -57,12 +53,10 @@ describe("the policy gate on dispatch", () => {
     dispatches.map(({ role, task }) => `${role}:${task.id}`);
 
   test("a checkout start waits while its project has uncommitted changes, whether or not a dirty hold is published", () => {
-    // The gate reads the changes themselves, so a reading that publishes no
-    // dirty row cannot let the start into the tree.
     const checkout = new Map([
       ["foreman", { _tag: "Runs" as const, pipeline: EXAMPLE_PIPELINES.checkout, drawn: false }],
     ]);
-    const policy = allowing({ author: "on" });
+    const policy = policyWith();
 
     const clean = dispatchState(policy, { queue: [ready("ts-a")], pipelines: checkout });
     expect(planned(dispatchesFor(clean))).toEqual(["author:ts-a"]);
@@ -76,7 +70,7 @@ describe("the policy gate on dispatch", () => {
   });
 
   test("a paused policy starts nothing, with every slot free", () => {
-    const policy = allowing({ author: "on", review: "on" }, { paused: true });
+    const policy = policyWith({ mode: "paused" });
     const dispatches = dispatchesFor(
       dispatchState(policy, {
         queue: [ready("ts-a")],
@@ -87,10 +81,12 @@ describe("the policy gate on dispatch", () => {
     expect(dispatches).toEqual([]);
   });
 
-  test("with authoring off, reviews still drain the pipeline", () => {
+  test("a draining policy starts nothing new, and continues the review", () => {
+    const policy = policyWith({ mode: "draining" });
     const dispatches = dispatchesFor(
-      dispatchState(allowing({ review: "on" }), {
+      dispatchState(policy, {
         queue: [ready("ts-a")],
+        fallback: [ready("ts-f")],
         review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
       }),
     );
@@ -98,19 +94,63 @@ describe("the policy gate on dispatch", () => {
     expect(planned(dispatches)).toEqual(["review:ts-r"]);
   });
 
-  test("a task an attempt already failed needs climb, not author", () => {
+  test("the plan says why a paused or draining policy holds each task it passes over", () => {
+    const offered = {
+      queue: [ready("ts-a")],
+      fallback: [ready("ts-f")],
+      review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
+    };
+    const whys = (policy: Policy) =>
+      [...plan(dispatchState(policy, offered)).waits].map(([id, wait]) => [
+        id,
+        wait._tag === "Held" ? wait.why : wait._tag,
+      ]);
+
+    expect(whys(policyWith({ mode: "draining" }))).toEqual([
+      ["ts-a", "the fleet is draining"],
+      ["ts-f", "the fleet is draining"],
+    ]);
+    expect(whys(policyWith({ mode: "paused" }))).toEqual([
+      ["ts-r", "the fleet is paused"],
+      ["ts-a", "the fleet is paused"],
+      ["ts-f", "the fleet is paused"],
+    ]);
+    expect(whys(policyWith({ projects: { foreman: { paused: true } } }))).toEqual([
+      ["ts-r", "the project is paused"],
+      ["ts-a", "the project is paused"],
+      ["ts-f", "the project is paused"],
+    ]);
+  });
+
+  test("a paused project starts nothing in it", () => {
+    const policy = policyWith({ projects: { foreman: { paused: true } } });
+    expect(planned(dispatchesFor(dispatchState(policy, { queue: [ready("ts-a")] })))).toEqual([]);
+  });
+
+  test("reviews drain the pipeline ahead of new starts", () => {
     const dispatches = dispatchesFor(
-      dispatchState(allowing({ author: "on" }), {
+      dispatchState(policyWith(), {
+        queue: [ready("ts-a")],
+        review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
+      }),
+    );
+
+    expect(planned(dispatches)).toEqual(["review:ts-r", "author:ts-a"]);
+  });
+
+  test("a task an attempt already failed climbs its ladder", () => {
+    const dispatches = dispatchesFor(
+      dispatchState(policyWith(), {
         queue: [ready("ts-retry", { charges: [charged("cheap")] }), ready("ts-fresh")],
       }),
     );
 
-    expect(planned(dispatches)).toEqual(["author:ts-fresh"]);
+    expect(planned(dispatches)).toEqual(["author:ts-retry", "author:ts-fresh"]);
   });
 
   test("the policy's slots bound the pass", () => {
     const dispatches = dispatchesFor(
-      dispatchState(allowing({ author: "on" }, { slots: 2 }), {
+      dispatchState(policyWith({ slots: 2 }), {
         queue: [ready("ts-a"), ready("ts-b"), ready("ts-c")],
       }),
     );
@@ -118,8 +158,85 @@ describe("the policy gate on dispatch", () => {
     expect(planned(dispatches)).toEqual(["author:ts-a", "author:ts-b"]);
   });
 
+  test("fallback 0 starts nothing unqueued", () => {
+    const dispatches = dispatchesFor(
+      dispatchState(policyWith({ fallback: 0 }), {
+        fallback: [ready("ts-a"), ready("ts-b")],
+        fallbackLimit: 0,
+      }),
+    );
+    expect(dispatches).toEqual([]);
+  });
+
+  test("fallback N starts at most N from the top of the task list", () => {
+    const dispatches = dispatchesFor(
+      dispatchState(policyWith({ slots: 5, fallback: 2 }), {
+        fallback: [ready("ts-a"), ready("ts-b"), ready("ts-c")],
+        fallbackLimit: 2,
+      }),
+    );
+    expect(planned(dispatches)).toEqual(["author:ts-a", "author:ts-b"]);
+  });
+
+  test("queued work is dispatched before any fallback task", () => {
+    const dispatches = dispatchesFor(
+      dispatchState(policyWith({ slots: 2 }), {
+        queue: [ready("ts-q")],
+        fallback: [ready("ts-f")],
+        fallbackLimit: 2,
+      }),
+    );
+    expect(planned(dispatches)[0]).toBe("author:ts-q");
+  });
+
+  describe("across pipelines of different lengths", () => {
+    // An author followed by a lint gate, so a task starts three work blocks
+    // from the end of this pipeline; the worktree example starts two.
+    const linted = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
+      node.kind === "agent" && node.id === "author"
+        ? [
+            { ...node, exits: node.exits.map((exit) => ({ ...exit, to: "lint-gate" })) },
+            { kind: "gate", id: "lint-gate", step: "review", next: "lint" },
+            {
+              kind: "command",
+              id: "lint",
+              of: "check",
+              set: { command: "bun run lint" },
+              exits: [
+                { id: "passed", name: "passed", to: "review-gate" },
+                { id: "failed", name: "failed", to: "queue", fails: "author" },
+              ],
+            },
+          ]
+        : [node],
+    );
+    const pipelines = new Map([
+      ["foreman", { _tag: "Runs" as const, pipeline: { nodes: linted }, drawn: false }],
+      ["other", { _tag: "Runs" as const, pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
+    ]);
+    const long = { ...ready("ts-long"), project: "foreman" };
+    const short = { ...ready("ts-short"), project: "other" };
+
+    test("queued work keeps the operator's order", () => {
+      const dispatches = dispatchesFor(
+        dispatchState(policyWith({ slots: 1 }), { queue: [long, short], pipelines }),
+      );
+      expect(planned(dispatches)).toEqual(["author:ts-long"]);
+    });
+
+    test("fallback keeps the task list's score order", () => {
+      const dispatches = dispatchesFor(
+        dispatchState(policyWith({ slots: 1 }), {
+          fallback: [long, short],
+          fallbackLimit: 2,
+          pipelines,
+        }),
+      );
+      expect(planned(dispatches)).toEqual(["author:ts-long"]);
+    });
+  });
+
   describe("an agent block with slots of its own", () => {
-    // The example pipeline with one author at a time.
     const single = EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
       node.id === "author" ? { ...node, slots: 1 } : node,
     );
@@ -135,9 +252,8 @@ describe("the policy gate on dispatch", () => {
     test("starts no more of its waiting tasks than its slots", () => {
       const queue = [task("ts-a", [], "open"), task("ts-b", [], "open")];
       const dispatches = dispatchesFor(
-        dispatchState(allowing({ author: "on" }), { pipelines, queue, placed: placedIn(...queue) }),
+        dispatchState(policyWith(), { pipelines, queue, placed: placedIn(...queue) }),
       );
-
       expect(planned(dispatches)).toEqual(["author:ts-a"]);
     });
 
@@ -145,13 +261,8 @@ describe("the policy gate on dispatch", () => {
       const queue = [task("ts-b", [], "open")];
       const runningNow = authoredOn(task("ts-a", [], "in_progress"), "cheap");
       const dispatches = dispatchesFor(
-        dispatchState(allowing({ author: "on" }), {
-          pipelines,
-          queue,
-          placed: placedIn(runningNow, ...queue),
-        }),
+        dispatchState(policyWith(), { pipelines, queue, placed: placedIn(runningNow, ...queue) }),
       );
-
       expect(dispatches).toEqual([]);
     });
 
@@ -159,18 +270,13 @@ describe("the policy gate on dispatch", () => {
       const queue = [task("ts-b", [], "open")];
       const handClaim = task("ts-a", [], "in_progress");
       const dispatches = dispatchesFor(
-        dispatchState(allowing({ author: "on" }), {
-          pipelines,
-          queue,
-          placed: placedIn(handClaim, ...queue),
-        }),
+        dispatchState(policyWith(), { pipelines, queue, placed: placedIn(handClaim, ...queue) }),
       );
-
       expect(planned(dispatches)).toEqual(["author:ts-b"]);
     });
   });
 
-  test("a command takes no slot and runs once its gate permits it", () => {
+  test("a command takes no slot", () => {
     const checked = EXAMPLE_PIPELINES.worktree.nodes.flatMap((node): ReadonlyArray<PipelineNode> =>
       node.kind === "agent" && node.id === "author"
         ? [
@@ -190,124 +296,52 @@ describe("the policy gate on dispatch", () => {
         : [node],
     );
     const handed = active(authoredOn(task("ts-c", []), "cheap", true), undefined);
-    const planFor = (steps: Partial<Policy["default"]>) =>
-      plan(
-        dispatchState(allowing(steps, { slots: 1 }), {
-          pipelines: new Map([
-            ["foreman", { _tag: "Runs" as const, pipeline: { nodes: checked }, drawn: false }],
-          ]),
-          queue: [ready("ts-a")],
-          review: [handed],
-        }),
-      );
-
-    const on = planFor({ author: "on", review: "on" });
-    expect(on.checks.map(({ task, block }) => `${block.id}:${task.id}`)).toEqual(["lint:ts-c"]);
-    expect(planned(on.dispatches)).toEqual(["author:ts-a"]);
-    expect(planFor({ author: "on", review: "off" }).checks).toEqual([]);
+    const result = plan(
+      dispatchState(policyWith({ slots: 1 }), {
+        pipelines: new Map([
+          ["foreman", { _tag: "Runs" as const, pipeline: { nodes: checked }, drawn: false }],
+        ]),
+        queue: [ready("ts-a")],
+        review: [handed],
+      }),
+    );
+    expect(result.checks.map(({ task, block }) => `${block.id}:${task.id}`)).toEqual(["lint:ts-c"]);
+    expect(planned(result.dispatches)).toEqual(["author:ts-a"]);
   });
 
-  test("an epic scope runs its tasks and no others", () => {
-    const policy = allowing({}, { scopes: { "ep-1": { author: "on" } } } as Partial<Policy>);
-    const dispatches = dispatchesFor(
-      dispatchState(policy, {
-        queue: [ready("ts-outside"), ready("ts-a"), ready("ts-b")],
-        scopeChains: new Map([
-          ["ts-a", ["ts-a", "ep-1"]],
-          ["ts-b", ["ts-b", "ep-1"]],
+  test("a pull-request landing is planned with no ask", () => {
+    const land = active(withRuns(task("ts-pr", []), [authorDone("cheap", "c1")], "c1"), undefined);
+    const pipeline = {
+      nodes: [
+        { kind: "source" as const, id: "queue", filter: "", next: "author" },
+        { kind: "branch" as const, id: "branch", next: "author" },
+        { kind: "worktree" as const, id: "worktree", next: "author" },
+        {
+          kind: "agent" as const,
+          id: "author",
+          role: "author" as const,
+          model: "ladder",
+          exits: [{ id: "done", name: "done", to: "land" }],
+        },
+        { kind: "land" as const, id: "land", how: "pull-request" as const },
+      ],
+    };
+    const result = plan(
+      dispatchState(policyWith(), {
+        pipelines: new Map([["foreman", { _tag: "Runs" as const, pipeline, drawn: false }]]),
+        review: [land],
+        pullRequests: new Map([
+          [
+            "ts-pr",
+            {
+              _tag: "Unpublished" as const,
+              open: undefined,
+            },
+          ],
         ]),
       }),
     );
-
-    expect(planned(dispatches)).toEqual(["author:ts-a", "author:ts-b"]);
-  });
-
-  test("author asks are bounded by slots, not by the free count", () => {
-    const { asks } = plan(
-      dispatchState(allowing({ author: "ask" }, { slots: 2 }), {
-        workers: [worker("working", "ts-w1"), worker("working", "ts-w2")],
-        queue: [ready("ts-a"), ready("ts-b"), ready("ts-c")],
-      }),
-    );
-
-    expect(asks.map(({ task }) => task.id)).toEqual(["ts-a", "ts-b"]);
-  });
-
-  test("with every slot full, a review ask and a climb ask are still listed", () => {
-    const { dispatches, asks } = plan(
-      dispatchState(allowing({ review: "ask", climb: "ask" }, { slots: 1 }), {
-        workers: [worker("working", "ts-w1")],
-        queue: [ready("ts-c", { runs: [stoppedRun("cheap")] })],
-        review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
-      }),
-    );
-
-    expect(dispatches).toEqual([]);
-    expect(asks.map(({ task, step }) => `${step}:${task.id}`)).toEqual([
-      "review:ts-r",
-      "climb:ts-c",
-    ]);
-  });
-
-  test("asks ahead in the queue hold no slot from a task a scope allows behind them", () => {
-    const { dispatches, asks } = plan(
-      dispatchState(
-        allowing({ review: "ask", climb: "ask", author: "off" }, {
-          slots: 1,
-          scopes: { "ts-g": { climb: "on" } },
-        } as Partial<Policy>),
-        {
-          queue: [
-            ready("ts-c1", { runs: [stoppedRun("cheap")] }),
-            ready("ts-c2", { runs: [stoppedRun("cheap")] }),
-            ready("ts-g", { runs: [stoppedRun("cheap")] }),
-          ],
-          review: [active(authoredOn(task("ts-r", []), "cheap", true), undefined)],
-          scopeChains: new Map([["ts-g", ["ts-g"]]]),
-        },
-      ),
-    );
-
-    expect(planned(dispatches)).toEqual(["author:ts-g"]);
-    expect(asks.map(({ task }) => task.id)).toEqual(["ts-r", "ts-c1", "ts-c2"]);
-  });
-
-  test("a route through two gates takes the step only when both permit it", () => {
-    // The author gate and then a second gate on the review step before one
-    // author block: each gate is a step the policy rules on.
-    const twoGates = new Map([
-      [
-        "foreman",
-        {
-          _tag: "Runs" as const,
-          drawn: true,
-          pipeline: {
-            nodes: [
-              ...EXAMPLE_PIPELINES.worktree.nodes.map((node) =>
-                node.id === "start" ? { ...node, next: "second" } : node,
-              ),
-              { kind: "gate" as const, id: "second", step: "review" as const, next: "author" },
-            ],
-          },
-        },
-      ],
-    ]);
-    const queued = {
-      queue: [ready("ts-a")],
-      pipelines: twoGates,
-      scopeChains: new Map([["ts-a", ["ts-a"]]]),
-    };
-    const planned2 = (steps: Partial<Policy["default"]>, overrides: Partial<Policy> = {}) =>
-      plan(dispatchState(allowing(steps, overrides), queued));
-
-    expect(planned2({ author: "on", review: "off" }).dispatches).toEqual([]);
-    expect(
-      planned2({ author: "on", review: "ask" }).asks.map(({ task, step }) => `${step}:${task.id}`),
-    ).toEqual(["review:ts-a"]);
-    const both = planned2({ author: "on" }, {
-      scopes: { "ts-a": { review: "on" } },
-    } as Partial<Policy>);
-    expect(planned(both.dispatches)).toEqual(["author:ts-a"]);
+    expect(result.lands.map(({ task }) => task.id)).toEqual(["ts-pr"]);
   });
 });
 
@@ -329,15 +363,12 @@ describe("the quota gate", () => {
   const state = (overrides: Record<string, unknown> = {}) => ({
     workers: [],
     queue: [],
+    fallback: [],
+    fallbackLimit: 0,
     held: [],
     review: [],
-    outOfQuota: new Set<string>(),
-    policy: {
-      ...DEFAULT_POLICY,
-      slots: 3,
-      default: { author: "on", climb: "on", review: "on", publish: "off", land: "on" } as const,
-    },
-    scopeChains: new Map<string, ReadonlyArray<string>>(),
+    outOfQuota: new Map(),
+    policy: { ...DEFAULT_POLICY, slots: 3 },
     pipelines: PROJECT_PIPELINES,
     placed: [],
     changes: new Map(),
@@ -347,32 +378,27 @@ describe("the quota gate", () => {
 
   test("passes over a queued task whose rung has no allowance left", () => {
     const dispatches = dispatchesFor(
-      state({ queue: [ready("ts-walled"), ready("ts-open")], outOfQuota: new Set(["ts-walled"]) }),
+      state({
+        queue: [ready("ts-walled"), ready("ts-open")],
+        outOfQuota: new Map([["ts-walled", []]]),
+      }),
     );
-
     expect(dispatches.map((dispatch) => dispatch.task.id)).toEqual(["ts-open"]);
   });
 
   test("passes over a review whose reviewer's rung has no allowance left", () => {
-    // The reviewer's rung is the one above the author's, so a review can be
-    // stopped by an account the author never touched.
     const dispatches = dispatchesFor(
       state({
         review: [active(authoredOn(task("ts-walled", []), "cheap", true), undefined)],
-        outOfQuota: new Set(["ts-walled"]),
+        outOfQuota: new Map([["ts-walled", []]]),
       }),
     );
-
     expect(dispatches).toEqual([]);
   });
 
   test("leaves the task in the queue rather than counting an attempt", () => {
-    // The whole point of the gate: an account with nothing left says nothing
-    // about the work or the model, so the task must stay exactly where it was
-    // and climb nothing. A pass-over is the only thing that happens.
     const walled = ready("ts-walled");
-    const current = state({ queue: [walled], outOfQuota: new Set([walled.id]) });
-
+    const current = state({ queue: [walled], outOfQuota: new Map([[walled.id, []]]) });
     expect(dispatchesFor(current)).toEqual([]);
     expect(current.queue).toHaveLength(1);
   });

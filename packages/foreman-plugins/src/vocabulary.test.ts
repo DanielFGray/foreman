@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Exit, Schema, Scope } from "effect";
 import * as Renderer from "effect/ui/Renderer";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -38,42 +38,48 @@ const View = component({
     ),
 });
 
-const mount = async () => {
-  const ops: Array<Op> = [];
-  const wire = makeWireHost((sent) => ops.push(...sent));
-  const scope = Scope.makeUnsafe();
-  await Effect.runPromise(
-    Renderer.mount(View, {}, wire.root).pipe(
+const mount = () =>
+  Effect.gen(function* () {
+    const ops: Array<Op> = [];
+    const wire = makeWireHost((sent) => ops.push(...sent));
+    const scope = Scope.makeUnsafe();
+    yield* Renderer.mount(View, {}, wire.root).pipe(
       Effect.provide(wire.layer),
       Effect.provideService(Scope.Scope, scope),
-    ),
-  );
-  await quiet();
-  const idOf = (tag: string) => {
-    const made = ops.find((op) => op._tag === "Create" && op.tag === tag);
-    return made?._tag === "Create" ? made.id : -1;
-  };
-  return {
-    ops,
-    wire,
-    key: idOf("key"),
-    shapes: idOf("shapes"),
-    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
-  };
-};
+    );
+    yield* quiet();
+    const idOf = (tag: string) => {
+      const made = ops.find((op) => op._tag === "Create" && op.tag === tag);
+      return made?._tag === "Create" ? made.id : -1;
+    };
+    return {
+      ops,
+      wire,
+      key: idOf("key"),
+      shapes: idOf("shapes"),
+      close: () => Scope.close(scope, Exit.void),
+    };
+  });
 
 describe("the key element", () => {
-  test("a chord crosses the wire as a prop, and a press reaches its handler", async () => {
-    const view = await mount();
-    expect(view.ops).toContainEqual({ _tag: "Prop", id: view.key, name: "chord", value: "ctrl+k" });
-    expect(view.ops).toContainEqual({ _tag: "Listen", id: view.key, events: ["press"] });
-    expect(view.wire.event(view.key, "press", {})).toBe(true);
-    await quiet();
-    expect(view.ops).toContainEqual(
-      expect.objectContaining({ _tag: "SetText", text: "at none bound 1" }),
-    );
-    await view.close();
-  });
+  it.live("a chord crosses the wire as a prop, and a press reaches its handler", () =>
+    Effect.gen(function* () {
+      const view = yield* mount();
+      expect(view.ops).toContainEqual({
+        _tag: "Prop",
+        id: view.key,
+        name: "chord",
+        value: "ctrl+k",
+      });
+      expect(view.ops).toContainEqual({ _tag: "Listen", id: view.key, events: ["press"] });
+      expect(view.wire.event(view.key, "press", {})).toBe(true);
+      yield* quiet();
+      expect(view.ops).toContainEqual(
+        expect.objectContaining({ _tag: "SetText", text: "at none bound 1" }),
+      );
+      yield* view.close();
+    }),
+  );
 
   test("a chord is lower-case modifiers in order, then one key", () => {
     const ok = ["k", "ctrl+k", "ctrl+shift+p", "alt+f12", "escape", "meta+slash", "down", "7"];
@@ -84,34 +90,40 @@ describe("the key element", () => {
 });
 
 describe("the shapes element", () => {
-  test("its size and shapes cross the wire as props, optional colours left out", async () => {
-    const view = await mount();
-    const props = view.ops.filter((op) => op._tag === "Prop" && op.id === view.shapes);
-    expect(props).toEqual([
-      { _tag: "Prop", id: view.shapes, name: "width", value: 100 },
-      { _tag: "Prop", id: view.shapes, name: "height", value: 50 },
-      {
-        _tag: "Prop",
-        id: view.shapes,
-        name: "shapes",
-        value: [
-          { _tag: "Rect", x: 0, y: 0, w: 100, h: 50, fill: "plate" },
-          { _tag: "Rect", x: 10, y: 10, w: 5, h: 5, stroke: "text" },
-        ],
-      },
-    ]);
-    await view.close();
-  });
+  it.live("its size and shapes cross the wire as props, optional colours left out", () =>
+    Effect.gen(function* () {
+      const view = yield* mount();
+      const props = view.ops.filter((op) => op._tag === "Prop" && op.id === view.shapes);
+      expect(props).toEqual([
+        { _tag: "Prop", id: view.shapes, name: "width", value: 100 },
+        { _tag: "Prop", id: view.shapes, name: "height", value: 50 },
+        {
+          _tag: "Prop",
+          id: view.shapes,
+          name: "shapes",
+          value: [
+            { _tag: "Rect", x: 0, y: 0, w: 100, h: 50, fill: "plate" },
+            { _tag: "Rect", x: 10, y: 10, w: 5, h: 5, stroke: "text" },
+          ],
+        },
+      ]);
+      yield* view.close();
+    }),
+  );
 
-  test("a press carries its place in the drawing's units; one that is not numbers is dropped", async () => {
-    const view = await mount();
-    expect(view.wire.event(view.shapes, "press", { x: 40, y: 12.5 })).toBe(true);
-    expect(view.wire.event(view.shapes, "press", { x: "40", y: 1 })).toBe(false);
-    expect(view.wire.event(view.shapes, "click", {})).toBe(false);
-    await quiet();
-    expect(view.ops).toContainEqual(
-      expect.objectContaining({ _tag: "SetText", text: "at 40 bound 0" }),
-    );
-    await view.close();
-  });
+  it.live(
+    "a press carries its place in the drawing's units; one that is not numbers is dropped",
+    () =>
+      Effect.gen(function* () {
+        const view = yield* mount();
+        expect(view.wire.event(view.shapes, "press", { x: 40, y: 12.5 })).toBe(true);
+        expect(view.wire.event(view.shapes, "press", { x: "40", y: 1 })).toBe(false);
+        expect(view.wire.event(view.shapes, "click", {})).toBe(false);
+        yield* quiet();
+        expect(view.ops).toContainEqual(
+          expect.objectContaining({ _tag: "SetText", text: "at 40 bound 0" }),
+        );
+        yield* view.close();
+      }),
+  );
 });

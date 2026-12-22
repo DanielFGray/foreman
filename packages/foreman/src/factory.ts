@@ -13,6 +13,7 @@ import type { Published } from "./published-schema.ts";
 import type { HeavyView } from "./heavy-view.ts";
 import type { HudView } from "./hud-view.ts";
 import { Tracker } from "./tracker.ts";
+import { slotStalls, stageStalls } from "./stalls.ts";
 import type { ChangesSummary } from "./task-changes-view.ts";
 import {
   FACTORY_LANES,
@@ -121,15 +122,14 @@ export const factoryOf = (
     stopped: [...(reading.stopped.find((stop) => stop.project === project)?.problems ?? [])],
     unreachable: reading.projects.find((found) => found.name === project)?.unreachable ?? null,
     tokens: tokens.filter((token) => token.project === project),
-    starved: reading.starved
-      .filter((block) => block.project === project)
-      .map(({ node, accounts }) => ({ node, accounts: [...accounts] })),
+    stalls: stageStalls(reading.placements.filter((placement) => placement.project === project)),
   }));
   return {
     observedAt: reading.observedAt,
     dispatcher: reading.dispatcher,
-    paused: reading.policy.paused,
+    mode: reading.policy.mode,
     slots: reading.policy.slots,
+    slotStalls: [...slotStalls(reading)],
     running: runningOf(reading),
     availableMemory: reading.availableMemory,
     power: reading.power,
@@ -197,14 +197,31 @@ const blockedIn = (tracker: Tracker["Service"], project: string) =>
     );
     const ids = new Set(open.map((item) => item.id));
     const edges = (yield* tracker.dependencies(project)).filter((edge) => ids.has(edge.item));
+    // An outside blocker is read from its edge: its tracker has no id to look up here.
     const blockers = new Map<string, Item>();
-    for (const id of new Set(edges.map((edge) => edge.dependsOn))) {
+    const inside = new Set(
+      edges.filter((edge) => edge.outside === undefined).map((edge) => edge.dependsOn),
+    );
+    for (const id of inside) {
       const item = yield* tracker.lookup(id);
       if (Option.isSome(item)) blockers.set(id, item.value);
     }
     return open.flatMap((item): ReadonlyArray<BlockedTask> => {
-      const waitsFor = edges.flatMap((edge) => {
-        const blocker = edge.item === item.id ? blockers.get(edge.dependsOn) : undefined;
+      const waitsFor = edges.flatMap((edge): ReadonlyArray<FactoryBlocker> => {
+        if (edge.item !== item.id) return [];
+        if (edge.outside !== undefined) {
+          return FINISHED.has(edge.outside.status)
+            ? []
+            : [
+                {
+                  key: edge.dependsOn,
+                  label: edge.dependsOn,
+                  project: edge.outside.project,
+                  status: edge.outside.status,
+                },
+              ];
+        }
+        const blocker = blockers.get(edge.dependsOn);
         return blocker === undefined || FINISHED.has(blocker.status)
           ? []
           : [
@@ -276,6 +293,7 @@ const alertsOf = (
       text: row.label,
       detail: row.detail,
       actions: [...row.actions],
+      ...(row.protectedHold === undefined ? {} : { protectedHold: row.protectedHold }),
     })),
 ];
 

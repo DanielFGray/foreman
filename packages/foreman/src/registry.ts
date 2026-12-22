@@ -131,8 +131,16 @@ const PriceRow = Schema.Struct({
 });
 const AliasRow = Schema.Struct({ alias: Schema.String, model: Schema.String });
 const SeatRow = Schema.Struct({ seat: Schema.String });
+const TargetRow = Schema.Struct({
+  harness: Schema.String,
+  models_dev: Schema.NullOr(Schema.String),
+  notes: Schema.NullOr(Schema.String),
+});
 
 const PoolRow = Schema.Struct({ pool: Schema.String, harness: Schema.String });
+
+/** One seat that runs a model name: the harness that lists it, and its pool. */
+export type SeatName = typeof PoolRow.Type;
 
 const ReviewerRow = Schema.Struct({
   reviewer: Schema.String,
@@ -214,12 +222,6 @@ export class Registry extends Context.Service<Registry>()("Registry", {
       }));
     }).pipe(storeStep("reading the ladder's record"));
 
-    /** Every model id the registry knows, for drift checks. */
-    const knownModels = Effect.gen(function* () {
-      const rows = yield* sql`SELECT model FROM models`.pipe(Effect.flatMap(rowsOf(ModelIdRow)));
-      return new Set(rows.map((row) => row.model)) as ReadonlySet<string>;
-    }).pipe(storeStep("reading the models"));
-
     /** Every model the registry knows, by model id. */
     const readModels = Effect.gen(function* () {
       const rows =
@@ -236,16 +238,17 @@ export class Registry extends Context.Service<Registry>()("Registry", {
     }).pipe(storeStep("reading the models"));
 
     /**
-     * The pool and harness of the model's row, or none when the model has no
-     * row. A spelling that is an alias answers for the model it spells.
+     * Every seat that runs the model name: one per harness that lists it, or
+     * spells it as an alias. The same name in two harnesses is two seats, and a
+     * caller picks one by the harness that launched the run.
      */
-    const poolOf = (model: string) =>
+    const seatsNamed = (model: string) =>
       Effect.gen(function* () {
-        const rows = yield* sql`SELECT pool, harness FROM models
-          WHERE model = coalesce((SELECT model FROM aliases WHERE alias = ${model}), ${model})`.pipe(
-          Effect.flatMap(rowsOf(PoolRow)),
-        );
-        return Option.fromIterable(rows);
+        return yield* sql`SELECT m.harness, m.pool FROM models m WHERE m.model = ${model}
+          UNION
+          SELECT m.harness, m.pool FROM aliases a
+            JOIN models m ON m.model = a.model AND m.harness = a.harness
+          WHERE a.alias = ${model}`.pipe(Effect.flatMap(rowsOf(PoolRow)));
       }).pipe(storeStep("reading the models"));
 
     /**
@@ -294,12 +297,13 @@ export class Registry extends Context.Service<Registry>()("Registry", {
             detail: `model ${entry.model} is already listed`,
           });
         }
-        const spells = yield* sql`SELECT model FROM aliases WHERE alias = ${entry.model}`.pipe(
+        const spells = yield* sql`SELECT model FROM aliases
+          WHERE harness = ${entry.harness} AND alias = ${entry.model}`.pipe(
           Effect.flatMap(rowsOf(ModelIdRow)),
         );
         if (spells.length > 0) {
           return yield* new Refused({
-            detail: `${entry.model} is an alias of ${spells[0]?.model}; a name is a model or an alias, not both`,
+            detail: `${entry.model} is an alias of ${spells[0]?.model} in ${entry.harness}; a name is a model or an alias within one harness, not both`,
           });
         }
         yield* sql.withTransaction(
@@ -320,17 +324,19 @@ export class Registry extends Context.Service<Registry>()("Registry", {
       }).pipe(storeStep("adding a model"));
 
     /**
-     * Makes `alias` another spelling of `model`: the runs filed under it are
-     * rewritten to the model's one name, keeping the spelling in `raw_model`,
-     * and runs written later are filed under it too (`Runs.openRun`). The
-     * target is the name the ladder and reviewers launch, so a spelling that
-     * a rung or reviewer still names is refused: point them at the target
-     * first. A models row of the same spelling is folded into the target: each
-     * field the target lacks (catalog identity, notes) and its
-     * price are carried over, and the row is removed, so one name is not both a
-     * model and an alias. Two different values for one field are a conflict and
-     * are refused: the operator says which stands. Every check and every write
-     * is one transaction, so a refusal changes nothing. Answers what moved.
+     * Makes `alias` another spelling of `model`, within the model's harness: the
+     * runs that harness filed under it are rewritten to the model's one name,
+     * keeping the spelling in `raw_model`, and runs written later are filed under
+     * it too (`Runs.openRun`). The same spelling in another harness is left
+     * alone: it names that harness's own model. The target is the name the
+     * ladder and reviewers launch, so a spelling that a rung or reviewer still
+     * names is refused: point them at the target first. A models row of the
+     * spelling in the same harness is folded into the target: each field the
+     * target lacks (catalog identity, notes) and its price are carried over, and
+     * the row is removed, so one name is not both a model and an alias within
+     * that harness. Two different values for one field are a conflict and are
+     * refused: the operator says which stands. Every check and every write is
+     * one transaction, so a refusal changes nothing. Answers what moved.
      */
     const addAlias = (alias: string, model: string) =>
       sql
@@ -339,18 +345,21 @@ export class Registry extends Context.Service<Registry>()("Registry", {
             if (alias === model) {
               return yield* new Refused({ detail: `${alias} cannot be an alias of itself` });
             }
-            const rows = yield* sql`SELECT model, models_dev, notes FROM models
-              WHERE model IN (${alias}, ${model})`.pipe(Effect.flatMap(rowsOf(FoldRow)));
-            const target = rows.find((row) => row.model === model);
-            const spelling = rows.find((row) => row.model === alias);
+            const targets =
+              yield* sql`SELECT harness, models_dev, notes FROM models WHERE model = ${model}`.pipe(
+                Effect.flatMap(rowsOf(TargetRow)),
+              );
+            const target = targets[0];
             if (target === undefined) {
               return yield* new Refused({
                 detail: `${model} has no row in the models table; an alias names a listed model`,
               });
             }
-            const aliases = yield* sql`SELECT alias, model FROM aliases`.pipe(
-              Effect.flatMap(rowsOf(AliasRow)),
-            );
+            const { harness } = target;
+            const aliases =
+              yield* sql`SELECT alias, model FROM aliases WHERE harness = ${harness}`.pipe(
+                Effect.flatMap(rowsOf(AliasRow)),
+              );
             if (aliases.some((row) => row.alias === model)) {
               return yield* new Refused({
                 detail: `${model} is itself an alias; name the model it spells`,
@@ -367,18 +376,22 @@ export class Registry extends Context.Service<Registry>()("Registry", {
                 detail: `${alias} is the target of another alias; alias those to ${model} first`,
               });
             }
-            const seats = yield* sql`
-              SELECT rung AS seat FROM ladder WHERE model = ${alias}
-              UNION ALL SELECT reviewer AS seat FROM reviewers WHERE model = ${alias}`.pipe(
-              Effect.flatMap(rowsOf(SeatRow)),
-            );
-            if (seats.length > 0) {
-              return yield* new Refused({
-                detail: `${alias} is still the model of ${seats.map((row) => row.seat).join(", ")}; move them to ${model} first`,
-              });
-            }
+            const spelling = yield* sql`SELECT model, models_dev, notes FROM models
+              WHERE model = ${alias} AND harness = ${harness}`
+              .pipe(Effect.flatMap(rowsOf(FoldRow)))
+              .pipe(Effect.map((rows) => rows[0]));
             const carried: Array<string> = [];
             if (spelling !== undefined) {
+              const seats = yield* sql`
+                SELECT rung AS seat FROM ladder WHERE model = ${alias}
+                UNION ALL SELECT reviewer AS seat FROM reviewers WHERE model = ${alias}`.pipe(
+                Effect.flatMap(rowsOf(SeatRow)),
+              );
+              if (seats.length > 0) {
+                return yield* new Refused({
+                  detail: `${alias} is still the model of ${seats.map((row) => row.seat).join(", ")}; move them to ${model} first`,
+                });
+              }
               if (
                 spelling.models_dev !== null &&
                 target.models_dev !== null &&
@@ -396,31 +409,31 @@ export class Registry extends Context.Service<Registry>()("Registry", {
                 yield* sql`UPDATE models SET notes = ${spelling.notes} WHERE model = ${model}`;
                 carried.push("notes");
               }
-            }
-            const prices = yield* sql`SELECT model, source, input, output, cache_read, cache_write
-              FROM prices WHERE model IN (${alias}, ${model})`.pipe(
-              Effect.flatMap(rowsOf(PriceRow)),
-            );
-            const spent = prices.find((row) => row.model === alias);
-            const kept = prices.find((row) => row.model === model);
-            if (spent !== undefined && kept !== undefined) {
-              const { model: _a, ...theirs } = spent;
-              const { model: _b, ...ours } = kept;
-              if (JSON.stringify(theirs) !== JSON.stringify(ours)) {
-                return yield* new Refused({
-                  detail: `${alias} and ${model} both have a price and the prices differ; remove one before aliasing`,
-                });
+              const prices = yield* sql`SELECT model, source, input, output, cache_read, cache_write
+                FROM prices WHERE model IN (${alias}, ${model})`.pipe(
+                Effect.flatMap(rowsOf(PriceRow)),
+              );
+              const spent = prices.find((row) => row.model === alias);
+              const kept = prices.find((row) => row.model === model);
+              if (spent !== undefined && kept !== undefined) {
+                const { model: _a, ...theirs } = spent;
+                const { model: _b, ...ours } = kept;
+                if (JSON.stringify(theirs) !== JSON.stringify(ours)) {
+                  return yield* new Refused({
+                    detail: `${alias} and ${model} both have a price and the prices differ; remove one before aliasing`,
+                  });
+                }
+                yield* sql`DELETE FROM prices WHERE model = ${alias}`;
+              } else if (spent !== undefined) {
+                yield* sql`UPDATE prices SET model = ${model} WHERE model = ${alias}`;
+                carried.push(`price (now applies to every run of ${model})`);
               }
-              yield* sql`DELETE FROM prices WHERE model = ${alias}`;
-            } else if (spent !== undefined) {
-              yield* sql`UPDATE prices SET model = ${model} WHERE model = ${alias}`;
-              carried.push(`price (now applies to every run of ${model})`);
+              yield* sql`DELETE FROM models WHERE model = ${alias} AND harness = ${harness}`;
             }
-            yield* sql`INSERT OR IGNORE INTO aliases (alias, model) VALUES (${alias}, ${model})`;
-            yield* sql`DELETE FROM models WHERE model = ${alias}`;
+            yield* sql`INSERT OR IGNORE INTO aliases (harness, alias, model) VALUES (${harness}, ${alias}, ${model})`;
             const rewritten = yield* sql`UPDATE runs
               SET raw_model = coalesce(raw_model, model), model = ${model}
-              WHERE model = ${alias} RETURNING id`;
+              WHERE model = ${alias} AND kind = ${harness} RETURNING id`;
             return { rewritten: rewritten.length, carried };
           }),
         )
@@ -583,9 +596,8 @@ export class Registry extends Context.Service<Registry>()("Registry", {
     return {
       readLadder,
       readStatus,
-      knownModels,
       readModels,
-      poolOf,
+      seatsNamed,
       addModel,
       addAlias,
       readReviewers,
@@ -619,9 +631,6 @@ export const readLadder = Registry.use((registry) => registry.readLadder);
 
 /** The ladder joined to `model_status`, for `foreman ladder` to print. */
 export const readStatus = Registry.use((registry) => registry.readStatus);
-
-/** Every model id the registry knows, for drift checks. */
-export const knownModels = Registry.use((registry) => registry.knownModels);
 
 /** Every model the registry knows, by model id. */
 export const readModels = Registry.use((registry) => registry.readModels);
@@ -788,5 +797,5 @@ export const storeStep =
 const isStoreFailure = <E>(error: E): error is Exclude<E, RegistryError | Refused> =>
   !(error instanceof RegistryError || error instanceof Refused);
 
-/** The pool and harness of a model's row; a spelling that is an alias answers for its model. */
-export const poolOf = (model: string) => Registry.use((registry) => registry.poolOf(model));
+/** The seats that run a model name, one per harness; a spelling that is an alias answers for its model. */
+export const seatsNamed = (model: string) => Registry.use((registry) => registry.seatsNamed(model));

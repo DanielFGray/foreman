@@ -25,36 +25,14 @@ Proven live: the author → review → merge pipeline end to end. The rig is in
   through `foreman quota`, and the pass-over is proven by unit tests, but no
   dispatcher has yet declined to dispatch because of one. Watch a run at
   `foreman policy slots 1` against a spent account before trusting it to hold
-  the fleet.
+  the fleet. Fallback starts only while `quotaSpare` says at least one account
+  is neither spent nor on break.
 
 ## Where the design is
 
-Read the record before you change the part it covers.
-
-- The world, the operator's files and projects: `docs/design/state.md`.
-- The tick, asks, the wake queue and schedules: `docs/design/tick.md`.
-- Step modes at a scope: `docs/design/policy-scopes.md`.
-- Pipelines, exits and placement: `docs/pipeline-engine.md`, `docs/agent-exits.md`.
-- Run and task state: `docs/task-and-run-machines.md`, `docs/design/run-ledger.md`.
-- Workers: roster, vanish, stall, settle: `docs/design/workers.md`.
-- The operator's checkout, onboarding, worktree setup: `docs/design/checkout.md`.
-- Workspace blocks: `docs/workspace-blocks.md`.
-- The queue score: `docs/design/queue.md`.
-- The ladder and the registry: `docs/design/ladder.md`.
-- Accounts and the allowance gate: `docs/design/accounts.md`.
-- The review gate: `docs/design/review-gate.md`.
-- Landing and the proving ground: `docs/design/landing.md`.
-- Branches and the sweep: `docs/design/branches.md`.
-- Ports and where to change foreman: `docs/design/ports.md`.
-- Front ends, views and actions: `docs/design/front-ends.md`, `docs/web-ui.md`,
-  `docs/factory.md`, `docs/attention.md`.
-- The canvas: plugins in `docs/design/plugins.md`, panels in `docs/design/panels.md`.
-- Command and composite blocks: `docs/command-blocks.md`, `docs/composite-blocks.md`.
-- Trackers: `docs/issue-trackers.md`. Heavy runs: `docs/heavy.md`.
-- Events: `docs/design/events.md`, `docs/design/reactive-dispatcher.md`.
-- Harnesses and agent rules: `docs/design/harness-integrations.md`.
-
-When you change a behaviour, edit the record that holds it. Do not copy it here.
+`docs/design/README.md` indexes the design records. Read the record before you
+change the part it covers. When you change a behaviour, edit the record that
+holds it.
 
 ## Where things live
 
@@ -87,16 +65,20 @@ When you change a behaviour, edit the record that holds it. Do not copy it here.
   (`docs/design/review-gate.md`).
 - **Landing belongs to foreman, not the reviewer.** The reviewer names its
   exit with `foreman exit`. Foreman owns the clean-checkout gate, merge,
-  verification and completing the task. With a pull-request landing and land
-  off, the operator merges on GitHub, and foreman completes the task when it
-  reads the merge. No prompt gives an agent merge rights.
-- **Settle, land and tick have no command.** The dispatcher's one fiber
-  serialises landings and checks over one proving ground per project; a second
-  process landing races it.
-- **A worker files but never dispatches.** `foreman show`, `log`, `list` and
-  `add` work for an agent. `foreman dispatch`, `add --dispatch`, and `policy`,
-  `schedule` and `project` writes refuse a caller whose hc terminal, or a terminal
-  it was started from, carries the fleet label (`Fleet.inWorker`).
+  verification and completing the task. Foreman asks no
+  permission to move a started task through its pipeline, except for a landing
+  that touches the target's protected paths, which waits for the operator's
+  approval (`docs/design/landing.md`, "Protected paths"). An agent may still
+  ask an operator decision live. No prompt gives an agent merge rights.
+- **Settle, land and tick have no command.** The dispatcher owns one proving
+  fiber per project; that fiber and the project's check blocks take turns in
+  one proving ground. A second process landing races them.
+- **Only the operator writes the policy file, except the checkup's queue.** A
+  worker files but never dispatches: `foreman show`, `log`, `list` and `add`
+  work for an agent. `foreman dispatch`, `add --dispatch`, `submit` and the
+  policy, schedule and project writes refuse any caller but the operator
+  (`Fleet.callerRole`). The checkup may also run `foreman queue add|rm|move`.
+  The table is in `docs/design/policy-scopes.md`, "Writes".
 - **Every label foreman reads is `<kind>:<value>`.** Parse it with `kindOf` and
   `valueOf` in `src/records.ts`, nowhere else.
 - **A new ordering rule goes in the queue score, not beside it** (`src/queue.ts`,
@@ -115,8 +97,7 @@ When you change a behaviour, edit the record that holds it. Do not copy it here.
   `foreman log`, `foreman add` without `--dispatch`, and `foreman exit` for
   your own task. Otherwise point `TASKS_DB`, `FOREMAN_STATE`, `FOREMAN_POLICY`,
   `FOREMAN_PIPELINES`, `FOREMAN_COMMANDS` and `FOREMAN_CONFIG` at scratch paths. To read real data, copy the store first:
-  `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`. `bun test`
-  preloads `src/test-environment.ts`, which opens a test world
+  `sqlite3 ~/.tasks/tasks.db ".backup <scratch>/tasks.db"`. Vitest's global setup, `src/vitest-world.ts`, opens a test world
   (`src/test-world.ts`): its own hc server, scratch `FOREMAN_*`, `TASKS_DB` and
   XDG paths, and a run label on its Docker resources, all removed when the run
   ends. Wrap any other command that touches hc or Docker in
@@ -134,7 +115,9 @@ When you change a behaviour, edit the record that holds it. Do not copy it here.
 - Never patch around a wall. No flags, special cases, conversion shims, or
   parallel paths to make a broken design compile. Report a blocker instead.
 - Use `tasks` for task tracking.
-- Effect-TS throughout.
+- Effect-TS throughout. Before writing a helper, cache, retry, queue, fiber manager or
+  test fixture, use Effect's own module for it: `node_modules/effect/AGENTS.md` links an
+  example per topic.
 - Run tests with `./scripts/test-changed.sh` (repository root), not the full
   suite: it tests only the workspace packages changed since the merge-base with
   develop, and every package when a root file changed. The landing's
@@ -149,6 +132,6 @@ When you change a behaviour, edit the record that holds it. Do not copy it here.
   mark the foreman work that waits on it as blocked by that task.
 - Keep `Records` and `Repository` as they are: the runs and git are how foreman
   knows what happened, whatever the workflow.
-- A new canvas feature is a plugin, not core GDScript (`docs/design/plugins.md`).
-- Design goes in `docs/design/<topic>.md`. This file holds only how to work in the
-  repo, with one-line pointers.
+- A new canvas feature is a plugin, not core renderer code (`docs/design/plugins.md`).
+- Design goes in `docs/design/<topic>.md`, with a line in `docs/design/README.md`.
+  This file holds only how to work in the repo.

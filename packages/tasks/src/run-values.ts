@@ -8,11 +8,21 @@
 /** The work an author's run can be. */
 export const AUTHOR_WORK = ["build", "correction", "research"] as const;
 
+/**
+ * The work an author run starts a lap with. A `correction` run is a round the
+ * lap's author answers a reviewer's findings in: it belongs to that lap and
+ * starts none.
+ */
+export const LAP_WORK = ["build", "research"] as const;
+
 /** The work an agent's run can be: an author's, or a reviewer's. */
 export const AGENT_WORK = [...AUTHOR_WORK, "review"] as const;
 
-/** Every value of `runs.work`. A check is written by the pipeline, never by an agent. */
-export const WORK = [...AGENT_WORK, "check"] as const;
+/**
+ * Every value of `runs.work`. A check and a land are written by the pipeline,
+ * never by an agent.
+ */
+export const WORK = [...AGENT_WORK, "check", "land"] as const;
 
 /** The registry's four words for how a closed run went. */
 export const OUTCOMES = ["committed", "dropped", "handed-off", "answered"] as const;

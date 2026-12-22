@@ -56,7 +56,7 @@ const status = Command.make("status", { port, json }, ({ port, json }) =>
 ).pipe(Command.withDescription("List each plugin's generation, state and load error"));
 
 const printSkill = FileSystem.FileSystem.pipe(
-  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dir}/plugins-skill.md`)),
+  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dirname}/plugins-skill.md`)),
   Effect.flatMap(Console.log),
 );
 
@@ -66,7 +66,7 @@ export const pluginsCommand = Command.make("plugins", { skill }, ({ skill }) =>
     : Console.log("usage: foreman plugins status [--json] | foreman plugins --skill"),
 ).pipe(
   Command.withDescription(
-    "Author plugins for the canvas: status of the plugin host, and the skill",
+    "Author plugins for foreman's front ends: status of the plugin host, and the skill",
   ),
   Command.withSubcommands([status]),
 );

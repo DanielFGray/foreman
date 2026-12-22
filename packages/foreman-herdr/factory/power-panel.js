@@ -7,7 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { card, chip, picker, toneColour } from "./parts.js";
 import { seriesPoints } from "./chart.js";
 import { strokeOf } from "./production.js";
-import { levelName } from "./power.js";
+import { SPARK_HEIGHT, levelName, sparkBars } from "./power.js";
 
 // The mod's folder under the app root, where `svg` resolves paths.
 const ICONS = "mods/factory/icons";
@@ -26,6 +26,24 @@ export const badgeView = (t, entry, id, size) =>
     .tooltip(entry.tip)
     .child(entry.text);
 
+// The machine's recent CPU as thin bars, oldest on the left, as herdr-dfg's
+// status bar draws it. The bars grow from the left until the history fills.
+const cpuSparkline = (t, history) =>
+  h_flex()
+    .flex_none()
+    .items_end()
+    .gap(1)
+    .h(SPARK_HEIGHT)
+    .children(
+      sparkBars(history).map(({ height, warm }) =>
+        div()
+          .w(2)
+          .h(height)
+          .rounded(0.5)
+          .bg(warm ? t.blocked : t.muted),
+      ),
+    );
+
 // The machine meter in the window bar (`meterOf`): CPU, the "no power" icon
 // while the grid is under pressure, RAM used against total, and the load.
 export const meterView = (t, meter) =>
@@ -36,6 +54,7 @@ export const meterView = (t, meter) =>
     .px(4)
     .tooltip(meter.tip)
     .child(div().min_w(48).text_color(t.muted).child(meter.cpu))
+    .child(cpuSparkline(t, meter.history))
     .when(meter.state !== "ok", (el) =>
       el.child(svg(`${ICONS}/no-power.svg`).size(13).text_color(stateColour(t, meter.state))),
     )
@@ -46,10 +65,6 @@ export const meterView = (t, meter) =>
     )
     .when(meter.load !== null, (el) => el.child(div().ml(4).text_color(t.muted).child(meter.load)));
 
-/**
- * The power tab. `panel` is `panelOf`, `power` the reading, `state` is
- * `{ level, armed }` and `on` has `level(index, cx)` and `end(leftover, cx)`.
- */
 export const powerPanel = (t, panel, power, state, on) => {
   const levels = power.history.map((one) => levelName(one.stepMs));
   return v_flex()
@@ -64,7 +79,7 @@ export const powerPanel = (t, panel, power, state, on) => {
             on.level(levels.indexOf(name), cx),
           ),
         )
-        .child(graph(t, power, state.level)),
+        .child(graph(t, power, state.level, state.width ?? GRAPH_W)),
     )
     .child(
       panel.leftovers.length === 0 && panel.hidden === 0
@@ -189,7 +204,7 @@ const leftoverRow = (t, one, armed, on) => {
 
 // Used memory (accent, scaled to the machine's RAM) and the `some` pressure
 // (red, scaled to 100%) over one history level.
-const graph = (t, power, level) => {
+const graph = (t, power, level, width) => {
   const points = power.history[level]?.points ?? [];
   const lines = [
     [points.map((p) => p.used), power.machine.total, t.accent],
@@ -197,13 +212,13 @@ const graph = (t, power, level) => {
   ];
   return div()
     .relative()
-    .w(GRAPH_W)
+    .w(width)
     .h(GRAPH_H)
     .border_b(1)
     .border_color(t.border)
     .children(
       lines.map(([series, max, colour]) =>
-        strokeOf(seriesPoints(series, GRAPH_W, GRAPH_H, max), 1.5, colour),
+        strokeOf(seriesPoints(series, width, GRAPH_H, max), 1.5, colour),
       ),
     );
 };

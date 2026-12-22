@@ -1,9 +1,30 @@
-import { Context, Effect, FileSystem, Option, Path, Queue, Ref, SubscriptionRef } from "effect";
+import {
+  Context,
+  Effect,
+  type Exit,
+  FiberMap,
+  FileSystem,
+  Option,
+  Path,
+  Queue,
+  Ref,
+  SubscriptionRef,
+} from "effect";
+import type { RepositoryError } from "../errors.ts";
+import type { Landing } from "../repository.ts";
 import { checkoutRepos } from "../github-tracker.ts";
 import { Fleet } from "../fleet.ts";
 import { Paths } from "../paths.ts";
 import { readPolicy } from "../policy-file.ts";
-import { type DispatchFailure, nextFailure } from "./fleet-state.ts";
+import {
+  type DispatchFailure,
+  dispatchFailureDetail,
+  FAILURE_CLEARED_LINE,
+  FAILURE_LINE,
+  failureInLog,
+  nextFailure,
+} from "./fleet-state.ts";
+import { Tracker } from "../tracker.ts";
 import { EMPTY_FLEET, type FleetState } from "./model.ts";
 
 /**
@@ -21,11 +42,29 @@ export interface RedTarget {
   readonly output: string;
 }
 
+/**
+ * What a project's proving fiber concluded for one task: the commit it
+ * proved and the verdict, or the repository failure that stopped it. The tick
+ * takes it out on the landing's next attempt.
+ */
+export interface Proved {
+  readonly commit: string;
+  readonly exit: Exit.Exit<Landing, RepositoryError>;
+}
+
+/**
+ * The proving fibers. At most one runs per project, which makes the key the
+ * project's name; a finished proof waits in `results`, by task id, until
+ * the tick reads it.
+ */
+export interface Proofs {
+  readonly fibers: FiberMap.FiberMap<string>;
+  readonly results: Ref.Ref<ReadonlyMap<string, Proved>>;
+}
+
 export interface DispatcherStateShape {
   /** The dashboard state, replaced as a whole on every tick. */
   readonly fleet: SubscriptionRef.SubscriptionRef<FleetState>;
-  /** How a dispatch attempt failed, remembered across ticks. */
-  readonly dispatchFailures: Ref.Ref<ReadonlyMap<string, DispatchFailure>>;
   /**
    * Why each task at a landing did not land on its last attempt, by task id.
    * A landing that is refused or held writes nothing to the world, so without
@@ -40,6 +79,20 @@ export interface DispatcherStateShape {
    * that broke a target that passed.
    */
   readonly targetRed: Ref.Ref<ReadonlyMap<string, RedTarget>>;
+  /**
+   * When the fleet's current idleness began, as this process first saw it.
+   * Cleared by the first reading that is not idle. A restart begins a new
+   * grace period with the first idle reading.
+   */
+  readonly idleSince: Ref.Ref<Date | undefined>;
+  /**
+   * Each project whose last push to its `forge` failed, by project, with the
+   * reason. A landing that pushes clears it. A failed push never undoes the
+   * merge, so this is the only record that the forge is behind the target.
+   */
+  readonly forgeStalled: Ref.Ref<ReadonlyMap<string, string>>;
+  /** Each project's proving fiber and the results it handed back. */
+  readonly proofs: Proofs;
   /** Whether the accounts have been read at all yet. */
   readonly everProbed: Ref.Ref<boolean>;
   /** The queue that wakes the loop after a command. */
@@ -70,17 +123,24 @@ export const makeDispatcherState = Effect.gen(function* () {
     ),
   );
   const fleetState = yield* SubscriptionRef.make<FleetState>(EMPTY_FLEET);
-  const dispatchFailures = yield* Ref.make<ReadonlyMap<string, DispatchFailure>>(new Map());
   const landingHolds = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const targetRed = yield* Ref.make<ReadonlyMap<string, RedTarget>>(new Map());
+  const idleSince = yield* Ref.make<Date | undefined>(undefined);
+  const forgeStalled = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  const proofs: Proofs = {
+    fibers: yield* FiberMap.make<string>(),
+    results: yield* Ref.make<ReadonlyMap<string, Proved>>(new Map()),
+  };
   const everProbed = yield* Ref.make(false);
   const wake = yield* Queue.sliding<void>(1);
   const signedOut = yield* Ref.make(Option.none<string>());
   return {
     fleet: fleetState,
-    dispatchFailures,
     landingHolds,
     targetRed,
+    idleSince,
+    forgeStalled,
+    proofs,
     everProbed,
     wake,
     signedOut,
@@ -91,49 +151,68 @@ export const makeDispatcherState = Effect.gen(function* () {
 });
 
 /**
- * The dispatch-failure tally and the two writes that move it.
+ * The dispatch-failure tally, kept in each task's log, and the writes and read
+ * that move it.
  *
  * A dispatch failure is observed by trying, and the trying is what must stop:
  * the worktree that made `open` fail will still exist next tick, so a retry
  * learns nothing. Two identical failures move the task to a decision instead
- * of a third attempt.
+ * of a third attempt. The tally is in the world, so serve, a one-shot `retry`
+ * and the dashboard's action all see and clear the same one.
  */
 export const makeFailures = Effect.gen(function* () {
-  const state = yield* DispatcherState;
+  const tracker = yield* Tracker;
+
+  const tallyOf = (task: string) =>
+    tracker.recentLogs(task).pipe(Effect.map((logs) => failureInLog(logs)));
 
   /**
-   * Records a failure against its task, and says so once per failure rather
-   * than once per tick. A different failure resets the tally.
+   * Writes a failure to its task's log, and says so when the failure is news
+   * or holds the task, rather than once per try.
    */
   const recordFailure = (task: string, error: unknown) =>
-    Ref.modify(state.dispatchFailures, (current) => {
+    Effect.gen(function* () {
       const detail = String(error);
-      const { failures: next, count, report } = nextFailure(current, task, detail);
-      const log =
-        report === "first"
-          ? Effect.logWarning(`dispatching ${task} failed: ${detail}`)
-          : report === "repeat"
-            ? Effect.logWarning(
-                `dispatching ${task} failed ${count} times: ${dispatchFailureDetail(detail)}`,
-              )
-            : Effect.void;
-      return [log, next] as const;
-    }).pipe(Effect.flatten);
+      const prior = yield* tallyOf(task);
+      const { failure, report } = nextFailure(prior, detail);
+      yield* tracker.log(task, `${FAILURE_LINE}${detail}`);
+      if (report === "first") yield* Effect.logWarning(`dispatching ${task} failed: ${detail}`);
+      else if (report === "held")
+        yield* Effect.logWarning(
+          `dispatching ${task} failed ${failure.tries} times: ${dispatchFailureDetail(detail)}`,
+        );
+    }).pipe(
+      Effect.catch((error) => Effect.logWarning(`recording ${task}'s failure failed: ${error}`)),
+    );
 
-  /** Forgets a task's dispatch failures, so a retry starts the tally over. */
+  /** Ends a task's failure tally, so a retry starts over. */
   const clearFailure = (task: string) =>
-    Ref.update(state.dispatchFailures, (current) => {
-      if (!current.has(task)) return current;
-      const next = new Map(current);
-      next.delete(task);
-      return next;
+    Effect.gen(function* () {
+      if ((yield* tallyOf(task)) !== undefined) yield* tracker.log(task, FAILURE_CLEARED_LINE);
     });
 
-  return { recordFailure, clearFailure };
-});
+  /** The tally of each of these tasks that has one; a log that cannot be read says none. */
+  const readFailures = (tasks: ReadonlyArray<string>) =>
+    Effect.forEach(
+      tasks,
+      (task) =>
+        tallyOf(task).pipe(
+          Effect.map((tally) => [task, tally] as const),
+          Effect.orElseSucceed(() => [task, undefined] as const),
+        ),
+      { concurrency: 8 },
+    ).pipe(
+      Effect.map(
+        (read) =>
+          new Map(
+            read.flatMap(([task, tally]): ReadonlyArray<readonly [string, DispatchFailure]> =>
+              tally === undefined ? [] : [[task, tally]],
+            ),
+          ) as ReadonlyMap<string, DispatchFailure>,
+      ),
+    );
 
-/** A one-shot command has no access to the running dispatcher's tally. */
-export const dispatchFailureDetail = (detail: string) =>
-  `${detail} — dispatch stopped. After fixing the cause, restart the dispatcher to clear all dispatch failures (systemd: systemctl --user restart foreman.service).`;
+  return { recordFailure, clearFailure, readFailures };
+});
 
 type Repos = Effect.Success<ReturnType<typeof checkoutRepos>>;

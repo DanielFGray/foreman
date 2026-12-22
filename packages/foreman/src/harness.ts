@@ -3,10 +3,11 @@
  * and first prompt. Pure: the fleet adapter runs what this returns.
  */
 
-import { dirname } from "node:path";
+import type { TurnState } from "./claude-turn-hook.ts";
+import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option } from "effect";
-import { accountOf, type Seat } from "./ladder.ts";
+import { usageWallScopeOf, type Seat, type UsageWallScope } from "./ladder.ts";
 
 /** A program to start: its argv and the environment it needs on top. */
 export interface Launch {
@@ -29,12 +30,45 @@ export const harnessLaunch = (options: {
   readonly directory: string;
   /** The project's main checkout; opencode may not edit siblings under its parent. */
   readonly repository?: string | undefined;
+  /** A session to continue: the harness resumes it, and `prompt` is its next message. */
+  readonly resume?: string | undefined;
+  /** A session id foreman chose for a fresh start, for a harness that takes one. */
+  readonly session?: string | undefined;
+  /** The quota account to attach to this launch's status line. */
+  readonly account?: string | undefined;
 }): Launch => {
-  const { kind, prompt } = options;
+  const { kind, prompt, resume, session } = options;
   switch (kind) {
+    case "antigravity":
+      return {
+        argv: [
+          harnessProgram(kind),
+          // Every role runs in auto mode, which runs the commands agy judges
+          // safe without asking. Plan mode asks before each command, so a
+          // reviewer in it waits on the operator at every step. agy runs hooks
+          // only with `--sandbox`, and the agent rules are a hook.
+          "--mode",
+          "auto",
+          "--sandbox",
+          "--settings",
+          JSON.stringify(antigravitySettings(options.directory)),
+          ...launchArguments(options),
+          ...(resume === undefined ? [] : ["--resume", resume]),
+          "-i",
+          prompt,
+        ],
+        env: {},
+      };
     case "opencode":
       return {
-        argv: ["opencode", "--standalone", "--auto", "--prompt", prompt],
+        argv: [
+          "opencode",
+          "--standalone",
+          "--auto",
+          ...(resume === undefined ? [] : ["--session", resume]),
+          "--prompt",
+          prompt,
+        ],
         env: {
           OPENCODE_CONFIG_CONTENT: JSON.stringify(
             opencodeConfig({
@@ -48,27 +82,141 @@ export const harnessLaunch = (options: {
     case "codex":
       // The shared daemon runs whichever model it last loaded, so a rung's
       // model only holds in a process of its own.
-      return { argv: ["codex", "--no-daemon", ...launchArguments(options), prompt], env: {} };
+      return {
+        argv:
+          resume === undefined
+            ? [
+                "codex",
+                "--no-daemon",
+                ...codexGitRoots(options),
+                ...launchArguments(options),
+                prompt,
+              ]
+            : [
+                "codex",
+                "resume",
+                "--no-daemon",
+                ...codexGitRoots(options),
+                ...launchArguments(options),
+                resume,
+                prompt,
+              ],
+        env: {},
+      };
     case "cursor":
       // A task worktree is a folder cursor has never seen, and it asks before
       // working in one; foreman made this one, so the answer is known.
       return {
-        argv: [harnessProgram(kind), "--trust", ...launchArguments(options), prompt],
+        argv: [
+          harnessProgram(kind),
+          "--trust",
+          ...launchArguments(options),
+          ...(resume === undefined ? [] : ["--resume", resume]),
+          prompt,
+        ],
+        env: {},
+      };
+    case "claude":
+      return {
+        argv: [
+          kind,
+          ...launchArguments(options),
+          // Claude takes a session id at launch, so foreman knows it without reading it back.
+          ...(resume !== undefined
+            ? ["--resume", resume]
+            : session !== undefined
+              ? ["--session-id", session]
+              : []),
+          "--settings",
+          JSON.stringify({
+            statusLine: {
+              type: "command",
+              command: `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-statusline.ts", import.meta.url)))} ${shellQuote(options.account ?? "claude")}`,
+            },
+            hooks: {
+              Stop: [{ hooks: [{ type: "command", command: claudeTurnHookCommand("ended") }] }],
+              // A turn that ends on an API error fires StopFailure, not Stop.
+              StopFailure: [
+                { hooks: [{ type: "command", command: claudeTurnHookCommand("failed") }] },
+              ],
+              UserPromptSubmit: [
+                { hooks: [{ type: "command", command: claudeTurnHookCommand("started") }] },
+              ],
+            },
+          }),
+          prompt,
+        ],
         env: {},
       };
     default:
-      return { argv: [kind, ...launchArguments(options), prompt], env: {} };
+      return {
+        argv: [
+          kind,
+          ...launchArguments(options),
+          ...(resume === undefined ? [] : ["--resume", resume]),
+          prompt,
+        ],
+        env: {},
+      };
   }
 };
 
-/** The program a harness kind is started with: cursor's is `cursor-agent`, every other is its own name. */
-export const harnessProgram = (kind: string): string => (kind === "cursor" ? "cursor-agent" : kind);
+/**
+ * agy's settings for one unattended session, never saved to its settings file.
+ *
+ * agy asks before it works in a folder it has not been told to trust, and a
+ * trusted parent does not cover its subfolders, so every new worktree would
+ * wait on the operator: the session trusts this one folder. It also asks
+ * before each read outside that folder, and an agent reads outside it all the
+ * time: a linked worktree's `.git` file names the checkout's git folder, and
+ * the skills and sibling projects live elsewhere. Reads outside are allowed.
+ */
+const antigravitySettings = (directory: string): Record<string, unknown> => ({
+  trustedWorkspaces: [directory],
+  allowNonWorkspaceAccess: true,
+});
+
+const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
+const claudeTurnHookCommand = (state: TurnState): string =>
+  `${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL("./claude-turn-hook.ts", import.meta.url)))} ${state}`;
+
+/** The program a harness kind is started with: cursor is `cursor-agent`, antigravity is `agy`, every other is its own name. */
+export const harnessProgram = (kind: string): string =>
+  kind === "cursor" ? "cursor-agent" : kind === "antigravity" ? "agy" : kind;
 
 /**
  * The flags that start a harness on a rung's model and thinking level. Each
  * harness spells the level its own way; one with no such flag, or an entry
  * with no level, gets none, so the harness's own default applies.
  */
+/**
+ * The writable roots a codex author needs to commit in a linked worktree.
+ *
+ * A linked worktree keeps its index and HEAD in the checkout's
+ * `.git/worktrees/<name>`, and a commit writes the shared objects, refs and
+ * reflogs, all outside the worktree folder that codex's workspace-write
+ * sandbox allows. Codex keeps a worktree's git folder read-only unless that
+ * exact folder is a root (its parent is not enough), so each folder a commit
+ * writes is named on its own. `<name>` is the worktree folder's own name, as
+ * `git worktree add` names it; git adds a number only when that name is taken
+ * in the checkout, and a task's worktree name is its task id. `.git` itself
+ * stays read-only, so `packed-refs` cannot be rewritten: a commit works,
+ * deleting a packed branch does not. A launch in the checkout itself is no
+ * worktree and gets none.
+ */
+const codexGitRoots = (options: {
+  readonly directory: string;
+  readonly repository?: string | undefined;
+}): ReadonlyArray<string> => {
+  const { directory, repository } = options;
+  if (repository === undefined || repository === directory) return [];
+  return [`worktrees/${basename(directory)}`, "objects", "refs", "logs"].flatMap((folder) => [
+    "--add-dir",
+    `${repository}/.git/${folder}`,
+  ]);
+};
+
 export const launchArguments = (options: {
   readonly kind: string;
   readonly model: string | undefined;
@@ -78,7 +226,7 @@ export const launchArguments = (options: {
   const effort =
     level === undefined
       ? []
-      : options.kind === "claude"
+      : options.kind === "claude" || options.kind === "antigravity"
         ? ["--effort", level]
         : options.kind === "codex"
           ? ["-c", `model_reasoning_effort=${level}`]
@@ -159,12 +307,12 @@ export const hitWall = (kind: string, screen: string): Option.Option<string> => 
 };
 
 /**
- * The account a run on `rung` can stop on a wall of, when foreman can see that
- * wall: the account has a name, and the harness prints a wall text listed
- * below. On any other rung a wall reads as an ordinary stop.
+ * The target a run on `rung` can stop on, when foreman can see that wall: the
+ * target has a name, and the harness prints a wall text listed below. On any
+ * other rung a wall reads as an ordinary stop.
  */
-export const wallAccountOf = (rung: Seat): string | undefined =>
-  wallTexts(rung.harness).length > 0 ? accountOf(rung) : undefined;
+export const wallTargetOf = (rung: Seat): UsageWallScope | undefined =>
+  wallTexts(rung.harness).length > 0 ? usageWallScopeOf(rung) : undefined;
 
 /**
  * How many non-blank lines at the bottom of a screen are read for a wall. A

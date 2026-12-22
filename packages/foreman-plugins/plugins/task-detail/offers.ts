@@ -18,7 +18,7 @@ export interface Choice {
   readonly label: string;
   /** Ends or discards work: the first click arms the button, the second sends. */
   readonly confirm: boolean;
-  /** The operator's note is part of the action (`reject`: the findings the author reads). */
+  /** The operator's note is part of the action, when it takes one. */
   readonly needsNotes: boolean;
   /** The action to send, with the operator's `notes`; none when the notes make it invalid. */
   readonly action: (notes: string) => Option.Option<RowAction>;
@@ -35,8 +35,20 @@ const decode = Schema.decodeUnknownOption(RowAction);
  * `card.test.ts` checks each action encodes to the JSON that file sends.
  * `intervene` is one button per way and names no rung, so foreman picks it.
  */
-export const choicesOf = (names: ReadonlyArray<string>): ReadonlyArray<Choice> =>
+export const choicesOf = (names: ReadonlyArray<string>, hold?: string): ReadonlyArray<Choice> =>
   names.flatMap((name): ReadonlyArray<Choice> => {
+    if (name === "approve" || name === "return") {
+      return hold === undefined
+        ? []
+        : [
+            {
+              label: name,
+              confirm: true,
+              needsNotes: false,
+              action: () => decode({ _tag: name, hold }),
+            },
+          ];
+    }
     if (name === "intervene") {
       return INTERVENTIONS.map((how) => ({
         label: `intervene: ${how}`,
@@ -44,16 +56,6 @@ export const choicesOf = (names: ReadonlyArray<string>): ReadonlyArray<Choice> =
         needsNotes: false,
         action: () => decode({ _tag: "intervene", how }),
       }));
-    }
-    if (name === "reject") {
-      return [
-        {
-          label: name,
-          confirm: false,
-          needsNotes: true,
-          action: (notes) => decode({ _tag: "reject", notes }),
-        },
-      ];
     }
     const tag = name.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
     return [
@@ -75,28 +77,36 @@ export const choicesOf = (names: ReadonlyArray<string>): ReadonlyArray<Choice> =
  * The command-card offers of every token on the floor: one per row action,
  * run as a `TaskAction` call through `runner`.
  */
-export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyArray<Offer> =>
-  view.boxes.flatMap((box) =>
-    box.tokens.flatMap((token) =>
-      choicesOf(token.actions).map((choice): Offer => ({
-        key: `task-detail:${token.key}:${choice.label}`,
-        label: choice.label,
-        target: { _tag: "Task", id: token.key, project: token.project },
-        confirm: choice.confirm,
-        needsNotes: choice.needsNotes,
-        disabled: false,
-        run: (notes) =>
-          Option.match(choice.action(notes), {
-            onNone: () => Effect.fail(`${choice.label} needs notes`),
-            onSome: (action) =>
-              runner.run(token.key, action).pipe(
-                Effect.as(said(`${choice.label} ${token.key}`)),
-                Effect.mapError((error) => error.message),
-              ),
-          }),
-      })),
+export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyArray<Offer> => {
+  const offers = (id: string, project: string, names: ReadonlyArray<string>, hold?: string) =>
+    choicesOf(names, hold).map((choice): Offer => ({
+      key: `task-detail:${id}:${choice.label}${hold === undefined ? "" : `:${hold}`}`,
+      label: choice.label,
+      target: { _tag: "Task", id, project },
+      confirm: choice.confirm,
+      needsNotes: choice.needsNotes,
+      disabled: false,
+      run: (notes) =>
+        Option.match(choice.action(notes), {
+          onNone: () => Effect.fail(`${choice.label} needs notes`),
+          onSome: (action) =>
+            runner.run(id, action).pipe(
+              Effect.as(said(`${choice.label} ${id}`)),
+              Effect.mapError((error) => error.message),
+            ),
+        }),
+    }));
+  return [
+    ...view.boxes.flatMap((box) =>
+      box.tokens.flatMap((token) => offers(token.key, token.project, token.actions)),
     ),
-  );
+    ...view.alerts.flatMap(({ key, project, actions, protectedHold }) =>
+      key !== null && project !== null && protectedHold !== undefined
+        ? offers(key, project, actions, protectedHold)
+        : [],
+    ),
+  ];
+};
 
 /** What the status offers write through: the tracker's moves, and the operator's dispatch. */
 export type StatusBoard = Pick<TaskBoard["Service"], "move" | "dispatch" | "hold">;

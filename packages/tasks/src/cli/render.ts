@@ -127,5 +127,6 @@ const fieldsOf = (item: Item) => ({
   labels: item.labels,
   created_at: item.createdAt.toISOString(),
   updated_at: item.updatedAt.toISOString(),
+  closed_at: Option.getOrNull(Option.map(item.closedAt, (at) => at.toISOString())),
   last_activity_at: item.lastActivityAt.toISOString(),
 });

@@ -29,7 +29,8 @@ export interface Reviewer extends Seat {
  */
 export type ReviewerChoice =
   | { readonly _tag: "Dispatch"; readonly reviewer: Reviewer }
-  | { readonly _tag: "Waiting" }
+  /** Every reviewer left for the task is on a spent account: `walled` names them. */
+  | { readonly _tag: "Waiting"; readonly walled: ReadonlyArray<Reviewer> }
   | { readonly _tag: "Exhausted" };
 
 /**
@@ -71,7 +72,9 @@ export const reviewerFor = (
   const onPace = affordable.filter((candidate) => !paced.has(candidate.name));
   const pool = onPace.length > 0 ? onPace : affordable;
   const reviewer = pool.find((candidate) => candidate.model !== author?.model) ?? pool[0];
-  return reviewer === undefined ? { _tag: "Waiting" } : { _tag: "Dispatch", reviewer };
+  return reviewer === undefined
+    ? { _tag: "Waiting", walled: candidates }
+    : { _tag: "Dispatch", reviewer };
 };
 
 /** The two lists an agent block takes its seat from: the ladder writes, the reviewers read. */

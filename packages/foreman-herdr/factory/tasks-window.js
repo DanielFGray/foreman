@@ -7,12 +7,6 @@
 // It is another copy of this mod, so it opens its own connection: the
 // `PipelineGraph` call gives the tree, and the `Factory` stream gives the
 // tokens that name each task's step and tell when to ask for the tree again.
-//
-// A click picks a task (shift-click adds or removes one). Send through lists
-// the picks and what they wait for (`send-set.js`) for a confirmation, then
-// sends one `PolicySet` per task per held step, setting the task's own mode to
-// `on`; Clear sends `PolicyClear` for each picked task whose own scope holds a
-// mode.
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
@@ -21,7 +15,6 @@ import { button, card } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { fade } from "./style.js";
 import { openPipeline } from "./pipeline-window.js";
-import { confirmLines, offerOf, pickedAfter, picksIn, sendSetOf } from "./send-set.js";
 import { layoutOf, nodeStateOf, tokenIndex, tokensSignature } from "./tech-tree.js";
 import { tasksSpec } from "./windows.js";
 
@@ -39,11 +32,6 @@ export const initTasks = (view, cx) => {
   view.tokens = [];
   view.signature = null;
   view.loading = false;
-  view.flash = null;
-  // The picked task ids, and the tasks a send-through waits on the operator's
-  // confirmation for (null while none does).
-  view.picks = new Set();
-  view.confirming = null;
   view.connection = "connecting";
   if (checking()) return;
   view.client = new UiClient(url ?? DEFAULT_URL);
@@ -92,34 +80,10 @@ const loadGraph = (view, cx) => {
       view.graph = { failed: reasonOf(error) };
     }
     view.loading = false;
-    if (view.graph.items !== undefined) view.picks = picksIn(view.picks, view.graph);
     if (view.stale) loadGraph(view, cx);
     cx.notify();
   });
 };
-
-// Runs the calls in order, says what happened on the flash line and loads the
-// tree again, so a mark follows the modes it shows.
-const act = (view, cx, done, calls) => {
-  view.flash = null;
-  view.confirming = null;
-  cx.spawn(async (cx) => {
-    try {
-      for (const [tag, payload] of calls) await view.client.call(tag, payload);
-      view.flash = { text: done, failed: false };
-    } catch (error) {
-      view.flash = { text: `${done}: ${reasonOf(error)}`, failed: true };
-    }
-    loadGraph(view, cx);
-    cx.notify();
-  });
-  cx.notify();
-};
-
-const sendCalls = (held, tasks) =>
-  tasks.flatMap((task) =>
-    held.map((step) => ["PolicySet", { step, mode: "on", scope: task.id }]),
-  );
 
 export const tasksView = (t, view) =>
   v_flex()
@@ -150,9 +114,6 @@ const titleBar = (t, view) =>
     .items_center()
     .bg(t.chrome)
     .child(div().flex_1().truncate().child(`${view.project} tasks`))
-    .when(view.flash !== null, (el) =>
-      el.child(div().text_color(view.flash.failed ? t.blocked : t.done).child(view.flash.text)),
-    )
     .when(view.connection !== "live", (el) => el.child(div().text_color(t.muted).child(view.connection)))
     .child(
       button(t, "tasks-close", "×", (cx) => {
@@ -171,82 +132,7 @@ const body = (t, view) => {
       .child(
         `${view.project} has no open tasks. Add one with the speech bubble on its card, or file it with foreman add.`,
       );
-  return v_flex().gap(10).child(actions(t, view, graph)).child(tree(t, view, layoutOf(graph)));
-};
-
-// The row above the tree: what is picked, and the Send through and Clear
-// buttons; or, while a send-through waits for confirmation, the tasks it covers.
-const actions = (t, view, graph) => {
-  if (view.confirming !== null) return confirmation(t, view, graph);
-  const offer = offerOf(graph, view.picks);
-  return h_flex()
-    .items_center()
-    .gap(8)
-    .child(
-      button(
-        t,
-        "tasks-send",
-        "Send through",
-        (cx) => {
-          if (offer.send.why !== null) view.flash = { text: offer.send.why, failed: false };
-          else view.confirming = sendSetOf(view.picks, graph);
-          cx.notify();
-        },
-        { kind: offer.send.why === null ? "primary" : "plain" },
-      ).when(offer.send.why !== null, (el) => el.opacity(0.5)),
-    )
-    .when(offer.revoke.length > 0, (el) =>
-      el.child(
-        button(t, "tasks-clear", `Clear ${offer.revoke.length}`, (cx) =>
-          act(
-            view,
-            cx,
-            `cleared ${offer.revoke.length}`,
-            offer.revoke.map((id) => ["PolicyClear", { scope: id }]),
-          ),
-        ).tooltip("Take back each picked task's own modes."),
-      ),
-    )
-    .child(
-      div()
-        .text_color(t.muted)
-        .child(
-          offer.send.why ??
-            `${view.picks.size} picked. Send through sets the modes of what they wait for too.`,
-        ),
-    );
-};
-
-const confirmation = (t, view, graph) => {
-  const [heading, ...lines] = confirmLines(view.confirming);
-  return v_flex()
-    .gap(4)
-    .p(8)
-    .rounded(8)
-    .border(1)
-    .border_color(t.accent)
-    .child(div().font_semibold().child(heading))
-    .children(lines.map((line) => div().truncate().child(line)))
-    .child(
-      h_flex()
-        .gap(8)
-        .child(
-          button(
-            t,
-            "tasks-confirm",
-            "Confirm",
-            (cx) =>
-              act(view, cx, `set ${view.confirming.length}`, sendCalls(graph.heldSteps, view.confirming)),
-            { kind: "primary" },
-          ),
-        )
-        .child(
-          button(t, "tasks-cancel", "Cancel", (cx) => {
-            view.confirming = null;
-            cx.notify();
-          }),
-        ),
-    );
+  return tree(t, view, layoutOf(graph));
 };
 
 const tree = (t, view, layout) => {
@@ -312,14 +198,7 @@ const nodeView = (t, view, node, token) => {
   const { item } = node;
   const state = nodeStateOf(item, token);
   const open = state.active && token !== undefined;
-  const picked = view.picks.has(item.id);
-  return card(t, `task-${item.id}`, {
-    selected: picked,
-    onClick: (event, cx) => {
-      view.picks = pickedAfter(view.picks, item.id, event.modifiers?.shift === true);
-      cx.notify();
-    },
-  })
+  return card(t, `task-${item.id}`, {})
     .absolute()
     .left(node.x)
     .top(node.y)
@@ -334,7 +213,6 @@ const nodeView = (t, view, node, token) => {
     .when(state.active, (el) =>
       el.border_color(t.working).bg(fade(t.working, 0.16)).shadow_lg(),
     )
-    .when(picked, (el) => el.border_color(t.accent))
     .tooltip(tooltipOf(item, state))
     .child(div().truncate().child(item.title))
     .child(
@@ -346,13 +224,12 @@ const nodeView = (t, view, node, token) => {
           el.child(div().text_color(t.muted).child("locked")),
         )
         .when(state.active, (el) => el.child(stepLink(t, view, item, state, open)))
-        .child(div().flex_1())
-        .when(state.scoped, (el) => el.child(modeMark(t, item.modes))),
+        .child(div().flex_1()),
     );
 };
 
 // The step an in-progress task stands at; a click on it opens the project's
-// pipeline window with the task selected, and does not pick the task.
+// pipeline window with the task selected.
 const stepLink = (t, view, item, state, open) =>
   div()
     .id(`step-${item.id}`)
@@ -367,19 +244,6 @@ const stepLink = (t, view, item, state, open) =>
         }),
     )
     .child(`${state.step ?? "in progress"}${open ? " ›" : ""}`);
-
-// A card's scope modes in a few words: which steps an own or epic entry
-// decides, and the scopes behind them.
-const modeMark = (t, modes) => {
-  const scoped = modes.filter((one) => one.scope !== null);
-  const what = scoped.map((one) => `${one.step}:${one.mode}`).join(", ");
-  const scopes = [...new Set(scoped.map((one) => one.scope))];
-  return div()
-    .flex_none()
-    .text_color(t.done)
-    .tooltip(`${what} by ${scopes.join(", ")}`)
-    .child(scoped.length === 1 ? what : `${what} set`);
-};
 
 const tooltipOf = (item, state) =>
   [

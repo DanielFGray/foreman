@@ -1,198 +1,211 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { expect, layer } from "@effect/vitest";
+import { cp } from "node:fs/promises";
 import { join } from "node:path";
-import { Schema as S } from "effect";
+import { BunServices } from "@effect/platform-bun";
+import { Effect, FileSystem, Schedule, Schema as S } from "effect";
+import { git } from "./git-fixture.ts";
 import { Published } from "./published-schema.ts";
 import { HANG_GUARD_MILLIS } from "./test-wait.ts";
 
-const scratch: Array<string> = [];
+layer(BunServices.layer, { excludeTestServices: true })("foreman serve's host restart", (it) => {
+  it.effect(
+    "keeps serving through a mod-only commit, publishes setup failure, retries, and exits after setup passes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "foreman-host-process-" });
+        const sourcePackage = join(import.meta.dirname, "..");
+        const packageDirectory = join(root, "packages", "foreman");
+        const configDirectory = join(root, "config");
+        const stateDirectory = join(root, "state");
+        const fakeBin = join(root, "bin");
+        const configFile = join(configDirectory, "config.jsonc");
+        const database = join(root, "tasks.db");
+        const stateFile = join(stateDirectory, "serve.json");
+        const setupAttempts = join(root, "setup-attempts.txt");
+        const stdoutFile = join(root, "serve.stdout");
+        const stderrFile = join(root, "serve.stderr");
 
-afterEach(async () => {
-  await Promise.all(
-    scratch.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
-  );
-});
+        yield* fs.makeDirectory(join(root, "packages"), { recursive: true });
+        yield* Effect.promise(() =>
+          cp(sourcePackage, packageDirectory, {
+            recursive: true,
+            filter: (source) => !source.split("/").includes("node_modules"),
+          }),
+        );
+        yield* fs.symlink(
+          join(sourcePackage, "node_modules"),
+          join(packageDirectory, "node_modules"),
+        );
+        yield* fs.writeFileString(join(root, ".gitignore"), "node_modules\n");
+        yield* fs.makeDirectory(configDirectory, { recursive: true });
+        yield* fs.makeDirectory(stateDirectory, { recursive: true });
+        yield* fs.makeDirectory(fakeBin, { recursive: true });
+        yield* fs.writeFileString(
+          configFile,
+          '{"pollSeconds":1,"otlpEndpoint":"http://127.0.0.1:9"}\n',
+        );
 
-const pause = (milliseconds: number) =>
-  // fixed wait: the poll cadence of the file waits and a stretch in which serve must do nothing.
-  new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
-
-describe("foreman serve's host restart", () => {
-  test("keeps serving through a mod-only commit, publishes setup failure, retries, and exits after setup passes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "foreman-host-process-"));
-    scratch.push(root);
-    const sourcePackage = join(import.meta.dir, "..");
-    const packageDirectory = join(root, "packages", "foreman");
-    const configDirectory = join(root, "config");
-    const stateDirectory = join(root, "state");
-    const fakeBin = join(root, "bin");
-    const configFile = join(configDirectory, "config.jsonc");
-    const database = join(root, "tasks.db");
-    const stateFile = join(stateDirectory, "serve.json");
-    const setupAttempts = join(root, "setup-attempts.txt");
-    const stdoutFile = join(root, "serve.stdout");
-    const stderrFile = join(root, "serve.stderr");
-
-    await mkdir(join(root, "packages"), { recursive: true });
-    await cp(sourcePackage, packageDirectory, {
-      recursive: true,
-      filter: (source) => !source.split("/").includes("node_modules"),
-    });
-    await symlink(
-      join(sourcePackage, "node_modules"),
-      join(packageDirectory, "node_modules"),
-      "dir",
-    );
-    await writeFile(join(root, ".gitignore"), "node_modules\n");
-    await mkdir(configDirectory, { recursive: true });
-    await mkdir(stateDirectory, { recursive: true });
-    await mkdir(fakeBin, { recursive: true });
-    await writeFile(configFile, '{"pollSeconds":1,"otlpEndpoint":"http://127.0.0.1:9"}\n');
-
-    // Both read methods decode their own field and ignore the other field.
-    await writeFile(
-      join(fakeBin, "hc"),
-      `#!/bin/sh
+        // Both read methods decode their own field and ignore the other field.
+        yield* fs.writeFileString(
+          join(fakeBin, "hc"),
+          `#!/bin/sh
 cat >/dev/null
 printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"terminals":[],"value":null}}'
 `,
-      { mode: 0o755 },
-    );
+          { mode: 0o755 },
+        );
 
-    // The rig's seats run on opencode, so each tick reads opencode's login. The
-    // machine's own opencode, under this empty HOME, takes longer to fail than
-    // the wait below allows; serve reads no connection either way.
-    await writeFile(join(fakeBin, "opencode"), "#!/bin/sh\nprintf '[]\\n'\n", { mode: 0o755 });
+        // The rig's seats run on opencode, so each tick reads opencode's login. The
+        // machine's own opencode, under this empty HOME, takes longer to fail than
+        // the wait below allows; serve reads no connection either way.
+        yield* fs.writeFileString(join(fakeBin, "opencode"), "#!/bin/sh\nprintf '[]\\n'\n", {
+          mode: 0o755,
+        });
 
-    const environment = {
-      ...process.env,
-      HOME: root,
-      TASKS_DB: database,
-      XDG_CONFIG_HOME: join(root, "config-home"),
-      XDG_STATE_HOME: stateDirectory,
-      XDG_DATA_HOME: join(root, "data"),
-      FOREMAN_CONFIG: configFile,
-      FOREMAN_STATE: stateFile,
-      SETUP_ATTEMPTS: setupAttempts,
-      PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
-    };
+        const environment = {
+          ...process.env,
+          HOME: root,
+          TASKS_DB: database,
+          XDG_CONFIG_HOME: join(root, "config-home"),
+          XDG_STATE_HOME: stateDirectory,
+          XDG_DATA_HOME: join(root, "data"),
+          FOREMAN_CONFIG: configFile,
+          FOREMAN_STATE: stateFile,
+          SETUP_ATTEMPTS: setupAttempts,
+          PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+        };
 
-    const initialize = Bun.spawn([process.execPath, "src/main.ts", "ladder", "list"], {
-      cwd: packageDirectory,
-      env: environment,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [initializeCode, initializeOut, initializeErr] = await Promise.all([
-      initialize.exited,
-      new Response(initialize.stdout).text(),
-      new Response(initialize.stderr).text(),
-    ]);
-    expect(initializeCode, `${initializeOut}\n${initializeErr}`).toBe(0);
+        const [initializeCode, initializeOut, initializeErr] = yield* Effect.promise(() => {
+          const initialize = Bun.spawn([process.execPath, "src/main.ts", "ladder", "list"], {
+            cwd: packageDirectory,
+            env: environment,
+            stdout: "pipe",
+            stderr: "pipe",
+          });
+          return Promise.all([
+            initialize.exited,
+            new Response(initialize.stdout).text(),
+            new Response(initialize.stderr).text(),
+          ]);
+        });
+        expect(initializeCode, `${initializeOut}\n${initializeErr}`).toBe(0);
 
-    await Bun.$`sqlite3 ${database} < ${join(sourcePackage, "e2e", "registry.sql")}`.quiet();
-    await mkdir(join(root, "scripts"), { recursive: true });
-    await writeFile(join(root, "scripts", "worktree-setup"), "#!/bin/sh\nexit 0\n", {
-      mode: 0o755,
-    });
-    await writeFile(join(root, "version.txt"), "loaded\n");
+        yield* Effect.promise(() =>
+          Bun.$`sqlite3 ${database} < ${join(sourcePackage, "e2e", "registry.sql")}`.quiet(),
+        );
+        yield* fs.makeDirectory(join(root, "scripts"), { recursive: true });
+        yield* fs.writeFileString(join(root, "scripts", "worktree-setup"), "#!/bin/sh\nexit 0\n", {
+          mode: 0o755,
+        });
+        yield* fs.writeFileString(join(root, "version.txt"), "loaded\n");
 
-    const git = (...args: Array<string>) =>
-      Bun.$`git -C ${root} -c user.email=foreman@test -c user.name=Foreman ${args}`
-        .quiet()
-        .nothrow();
-    expect((await git("init", "-q", "-b", "trunk")).exitCode).toBe(0);
-    expect((await git("add", "-A")).exitCode).toBe(0);
-    expect((await git("commit", "-qm", "loaded code")).exitCode).toBe(0);
-    const loadedCommit = (await Bun.$`git -C ${root} rev-parse HEAD`.text()).trim();
+        yield* git(root, "init", "-q", "-b", "trunk");
+        yield* git(root, "add", "-A");
+        yield* git(root, "commit", "-qm", "loaded code");
+        const loadedCommit = yield* git(root, "rev-parse", "HEAD");
 
-    const serve = Bun.spawn([process.execPath, "src/main.ts", "serve"], {
-      cwd: packageDirectory,
-      env: environment,
-      stdout: Bun.file(stdoutFile),
-      stderr: Bun.file(stderrFile),
-    });
+        const serve = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.spawn([process.execPath, "src/main.ts", "serve"], {
+              cwd: packageDirectory,
+              env: environment,
+              stdout: Bun.file(stdoutFile),
+              stderr: Bun.file(stderrFile),
+            }),
+          ),
+          (serve) =>
+            serve.exitCode === null
+              ? Effect.promise(() => {
+                  serve.kill();
+                  return serve.exited;
+                })
+              : Effect.void,
+        );
 
-    const output = async () =>
-      `${await readFile(stdoutFile, "utf8").catch(() => "")}\n${await readFile(stderrFile, "utf8").catch(() => "")}`;
-    const published = async () => {
-      if (!(await Bun.file(stateFile).exists())) return undefined;
-      return S.decodeUnknownSync(S.fromJsonString(Published))(await readFile(stateFile, "utf8"));
-    };
-    const waitForPublished = async (
-      predicate: (value: S.Schema.Type<typeof Published>) => boolean,
-    ) => {
-      const deadline = Date.now() + HANG_GUARD_MILLIS;
-      while (Date.now() < deadline) {
-        const value = await published();
-        if (value !== undefined && predicate(value)) return value;
-        if (serve.exitCode !== null) throw new Error(`serve exited early: ${await output()}`);
-        await pause(50);
-      }
-      throw new Error(`serve did not publish the expected state: ${await output()}`);
-    };
+        const readOr = (path: string) =>
+          fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
+        const output = Effect.all([readOr(stdoutFile), readOr(stderrFile)]).pipe(
+          Effect.map(([out, err]) => `${out}\n${err}`),
+        );
+        const published = Effect.gen(function* () {
+          if (!(yield* fs.exists(stateFile))) return undefined;
+          return S.decodeUnknownSync(S.fromJsonString(Published))(
+            yield* fs.readFileString(stateFile),
+          );
+        });
+        const dieWithOutput = (reason: string) =>
+          Effect.flatMap(output, (text) => Effect.die(new Error(`${reason}: ${text}`)));
+        const waitForPublished = (predicate: (value: S.Schema.Type<typeof Published>) => boolean) =>
+          Effect.gen(function* () {
+            const value = yield* published;
+            if (value !== undefined && predicate(value)) return value;
+            if (serve.exitCode !== null) return yield* dieWithOutput("serve exited early");
+            return yield* Effect.fail("not yet published" as const);
+          }).pipe(
+            // fixed wait: the poll cadence of the state file.
+            Effect.retry(Schedule.spaced("50 millis")),
+            Effect.timeoutOrElse({
+              duration: HANG_GUARD_MILLIS,
+              orElse: () => dieWithOutput("serve did not publish the expected state"),
+            }),
+          );
 
-    try {
-      const initial = await waitForPublished((value) => value.dispatcher?.state === "idle");
-      expect(initial.dispatcher?.state).toBe("idle");
-      expect(await Bun.file(setupAttempts).exists()).toBe(false);
+        const initial = yield* waitForPublished((value) => value.dispatcher?.state === "running");
+        expect(initial.dispatcher?.state).toBe("running");
+        expect(yield* fs.exists(setupAttempts)).toBe(false);
 
-      // A commit to a herdr mod alone is not code serve runs: it keeps serving.
-      await mkdir(join(root, "packages", "foreman-herdr", "factory"), { recursive: true });
-      await writeFile(
-        join(root, "packages", "foreman-herdr", "factory", "mod-only.js"),
-        "// mod\n",
-      );
-      expect((await git("add", "packages/foreman-herdr/factory/mod-only.js")).exitCode).toBe(0);
-      expect((await git("commit", "-qm", "mod only")).exitCode).toBe(0);
-      await pause(3_000);
-      expect(serve.exitCode, await output()).toBeNull();
-      expect(await Bun.file(setupAttempts).exists()).toBe(false);
+        // A commit to a herdr mod alone is not code serve runs: it keeps serving.
+        yield* fs.makeDirectory(join(root, "packages", "foreman-herdr", "factory"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          join(root, "packages", "foreman-herdr", "factory", "mod-only.js"),
+          "// mod\n",
+        );
+        yield* git(root, "add", "packages/foreman-herdr/factory/mod-only.js");
+        yield* git(root, "commit", "-qm", "mod only");
+        // fixed wait: a stretch in which serve must do nothing.
+        yield* Effect.sleep("3 seconds");
+        expect(serve.exitCode, yield* output).toBeNull();
+        expect(yield* fs.exists(setupAttempts)).toBe(false);
 
-      await writeFile(
-        join(root, "scripts", "worktree-setup"),
-        `#!/bin/sh
+        yield* fs.writeFileString(
+          join(root, "scripts", "worktree-setup"),
+          `#!/bin/sh
 count=0
 if [ -f "$SETUP_ATTEMPTS" ]; then count=$(cat "$SETUP_ATTEMPTS"); fi
 count=$((count + 1))
 printf '%s\\n' "$count" > "$SETUP_ATTEMPTS"
 if [ "$count" -eq 1 ]; then echo 'install broke' >&2; exit 1; fi
 `,
-        { mode: 0o755 },
-      );
-      await writeFile(join(root, "version.txt"), "landed\n");
-      expect((await git("add", "scripts/worktree-setup", "version.txt")).exitCode).toBe(0);
-      expect((await git("commit", "-qm", "landed code")).exitCode).toBe(0);
+          { mode: 0o755 },
+        );
+        yield* fs.writeFileString(join(root, "version.txt"), "landed\n");
+        yield* git(root, "add", "scripts/worktree-setup", "version.txt");
+        yield* git(root, "commit", "-qm", "landed code");
 
-      const failed = await waitForPublished((value) => value.dispatcher?.state === "failed");
-      expect(failed.dispatcher).toMatchObject({
-        state: "failed",
-        detail: expect.stringContaining("checkout setup failed"),
-      });
-      expect(serve.exitCode).toBeNull();
-      expect(await readFile(setupAttempts, "utf8")).toBe("1\n");
+        const failed = yield* waitForPublished((value) => value.dispatcher?.state === "failed");
+        expect(failed.dispatcher).toMatchObject({
+          state: "failed",
+          detail: expect.stringContaining("checkout setup failed"),
+        });
+        expect(serve.exitCode).toBeNull();
+        expect(yield* fs.readFileString(setupAttempts)).toBe("1\n");
 
-      const exit = await Promise.race([
-        serve.exited.then((exitCode) => ({ _tag: "Exited" as const, exitCode })),
-        pause(HANG_GUARD_MILLIS).then(() => ({ _tag: "TimedOut" as const })),
-      ]);
-      if (exit._tag === "TimedOut") {
-        serve.kill();
-        throw new Error(`serve did not restart after setup passed: ${await output()}`);
-      }
-      expect(exit.exitCode, await output()).toBe(0);
-      expect(await readFile(setupAttempts, "utf8")).toBe("2\n");
-      expect((await Bun.$`git -C ${root} rev-parse HEAD`.text()).trim()).not.toBe(loadedCommit);
-      expect((await published())?.dispatcher).toMatchObject({
-        state: "failed",
-        detail: expect.stringContaining("checkout setup failed"),
-      });
-    } finally {
-      if (serve.exitCode === null) {
-        serve.kill();
-        await serve.exited;
-      }
-    }
-  });
+        const exitCode = yield* Effect.promise(() => serve.exited).pipe(
+          Effect.timeoutOrElse({
+            duration: HANG_GUARD_MILLIS,
+            orElse: () => dieWithOutput("serve did not restart after setup passed"),
+          }),
+        );
+        expect(exitCode, yield* output).toBe(0);
+        expect(yield* fs.readFileString(setupAttempts)).toBe("2\n");
+        expect(yield* git(root, "rev-parse", "HEAD")).not.toBe(loadedCommit);
+        expect((yield* published)?.dispatcher).toMatchObject({
+          state: "failed",
+          detail: expect.stringContaining("checkout setup failed"),
+        });
+      }),
+  );
 });

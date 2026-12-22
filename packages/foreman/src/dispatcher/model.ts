@@ -1,19 +1,22 @@
 import { DateTime, Match } from "effect";
 import { clockLabel } from "../format.ts";
 import type { BlockSeat } from "../agent-rung.ts";
+import type { Seat } from "../ladder.ts";
 import type { Spends } from "../account.ts";
 import type { AgentRole, Worker } from "../fleet.ts";
 import type { SendBack } from "../lap.ts";
 import type { Project } from "../projects.ts";
-import { DEFAULT_POLICY, type Policy, type ScopeChains, type Step } from "../policy.ts";
+import { DEFAULT_POLICY, type Policy } from "../policy.ts";
 import type { ProjectPipeline } from "../pipeline-file.ts";
-import type { StarvedBlock } from "../starved.ts";
+import type { Step } from "./steps.ts";
 import type { PullRequestReading } from "../pull-request-landing.ts";
 import type { EpicProgress, Item } from "../records.ts";
-import type { ProjectHoldReason } from "../repository.ts";
+import type { ProjectHoldReason, Stale } from "../repository.ts";
 import type { AgentNode, CommandNode, DoneNode, LandNode, Placement } from "../pipeline.ts";
 import type { Break, Usage } from "../quota.ts";
+import type { WallHold } from "../wall-hold.ts";
 import type { Power } from "../power-view.ts";
+import type { Idleness } from "./idle.ts";
 
 /** Everything the dashboard draws, and everything the loop decided from. */
 export interface FleetState {
@@ -56,6 +59,9 @@ export interface FleetState {
    */
   readonly targetRed: ReadonlyMap<string, string>;
 
+  /** Each project whose last push to its forge failed, by project, with the reason. */
+  readonly forgeStalled: ReadonlyMap<string, string>;
+
   /**
    * Branches holding commits the project never took, that no reviewer is
    * going to read on its own.
@@ -66,9 +72,8 @@ export interface FleetState {
    * Branches whose task is under review but that the trunk has moved past, so
    * a review of them could never be applied.
    *
-   * The review pass holds these tasks out — the branch is why — and the
-   * operator decides what to do with the work. So this column is where the
-   * fleet says "about to spend a review that cannot land", before it happens.
+   * The review pass holds these tasks out — the branch is why — and settle
+   * returns each to its author in the same tick, so a row lasts one tick.
    */
   readonly stale: ReadonlyArray<StaleRow>;
 
@@ -108,8 +113,8 @@ export interface FleetState {
    * numbers it stopped on.
    */
   readonly providers: ReadonlyArray<Provider>;
-  /** The agent blocks that cannot run now because every seat they may use is on a spent account. */
-  readonly starved: ReadonlyArray<StarvedBlock>;
+  /** What the plan does with each task it was offered, by task id (`stepsOf`). */
+  readonly steps: ReadonlyMap<string, Step>;
   /** The operator's policy as this reading found it. */
   readonly policy: Policy;
   /** The fleet's workspaces of known tasks: the roster slots are counted from. */
@@ -126,17 +131,13 @@ export interface FleetState {
   readonly placed: ReadonlyArray<{ readonly task: Item; readonly placement: Placement }>;
   /** The epics being driven over the queued and claimed tasks, each with its direct children. */
   readonly epics: ReadonlyArray<EpicProgress>;
-  /** Each task's scopes, most specific first: its own id, then each epic out to the root. */
-  readonly scopeChains: ScopeChains;
-  /** Steps the policy holds for one approval; see `Ask`. */
-  readonly asks: ReadonlyArray<Ask>;
   /** The GitHub repo of each project whose checkout is on GitHub, whatever its tracker. */
   readonly repos: ReadonlyMap<string, string>;
   /** The web page of each queued and claimed task whose tracker has one. */
   readonly urls: ReadonlyMap<string, string>;
   /** What the pull request of each task at a pull-request land block reads. */
   readonly pullRequests: ReadonlyMap<string, PullRequestReading>;
-  /** The tasks whose pull request the plan merges this reading: every land gate permits it. */
+  /** The tasks whose pull request the plan merges this reading. */
   readonly merging: ReadonlySet<string>;
 
   /**
@@ -151,6 +152,15 @@ export interface FleetState {
    * inside something long. `undefined` before the first read completes.
    */
   readonly observedAt: DateTime.Utc | undefined;
+
+  /**
+   * Why the fleet has sat idle for `idleGraceMinutes`, and since when:
+   * no agent holds a slot and the plan starts nothing. `undefined` while work
+   * is under way, the fleet is paused, or the idleness is younger than the
+   * grace. The start is the dispatcher process's own memory, so a reading
+   * taken by a one-shot command has none.
+   */
+  readonly idle: { readonly why: Idleness; readonly since: Date } | undefined;
 
   /**
    * Bytes of RAM the kernel still has for new work (`MemAvailable`), or
@@ -188,10 +198,11 @@ export interface Unreviewed {
 /**
  * A branch the trunk has overtaken, under a task that is still in review.
  *
- * The task rides whole because the operator acts on it — releasing it is what
- * sends the work back to the queue instead of paying for a review that could
- * never land. `paths` and `modifyDelete` are the fact `Branch.stale` carries,
- * so the row can say what a rebase would have to face.
+ * The task rides whole because settle acts on it: the task goes back to its
+ * author instead of paying for a review that could never land. The row
+ * exists only while the branch conflicts, so it ends with the review.
+ * `paths` and `modifyDelete` are the fact `Branch.stale` carries, so the row
+ * can say what the author has to merge.
  */
 export interface StaleRow {
   readonly project: string;
@@ -240,6 +251,11 @@ export interface Provider extends Usage {
   readonly unreadable: string | undefined;
   /** Set when the account's spend is ahead of its clock (`breakOf`), judged at the reading: until when, and why. */
   readonly onBreak: Break | undefined;
+  /**
+   * The usage walls holding seats of this account, which has no readable quota
+   * to show them (`wallHoldsOf`). Each stops its own seats until its end.
+   */
+  readonly holds: ReadonlyArray<WallHold>;
 }
 
 /**
@@ -301,15 +317,21 @@ export const breakEndFor = (
   providers: ReadonlyArray<Provider>,
   model: string,
 ): Date | undefined => {
-  const ends = providers.flatMap((provider) =>
-    provider.onBreak !== undefined &&
-    (model === "ladder" ||
+  const ends = providers.flatMap((provider) => {
+    const stops = (rungs: ReadonlyArray<string>, reviewers: ReadonlyArray<string>) =>
+      model === "ladder" ||
       model === "reviewers" ||
-      provider.rungs.includes(model) ||
-      provider.reviewers.includes(model))
-      ? [provider.onBreak.until.getTime()]
-      : [],
-  );
+      rungs.includes(model) ||
+      reviewers.includes(model);
+    return [
+      ...(provider.onBreak !== undefined && stops(provider.rungs, provider.reviewers)
+        ? [provider.onBreak.until.getTime()]
+        : []),
+      ...provider.holds.flatMap((hold) =>
+        stops(hold.rungs, hold.reviewers) ? [hold.until.getTime()] : [],
+      ),
+    ];
+  });
   return ends.length === 0 ? undefined : new Date(Math.min(...ends));
 };
 
@@ -368,13 +390,18 @@ export interface Interpretation extends FleetState {
   readonly owned: ReadonlyArray<Owned>;
 
   /**
-   * Tasks whose next agent would run on an account with nothing left.
-   *
-   * Not part of `FleetState`: the dashboard shows the accounts themselves,
-   * which is what an operator can act on, while this is the same reading
-   * folded onto the tasks fill would otherwise have started.
+   * Why this reading's plan leaves the fleet idle, before the grace is
+   * counted. Not part of `FleetState`: `idle` is the same fact once it has
+   * lasted.
    */
-  readonly outOfQuota: ReadonlySet<string>;
+  readonly idleness: Idleness | undefined;
+
+  /**
+   * Tasks whose next agent has no seat to run on now, each with the seats
+   * that hold it back (`BlockSeat`'s `Waiting`): the quota reading folded
+   * onto the tasks fill would otherwise have started.
+   */
+  readonly outOfQuota: DispatchState["outOfQuota"];
 
   /**
    * Tasks handed back for review whose branch holds no commits.
@@ -384,6 +411,15 @@ export interface Interpretation extends FleetState {
    * dashboard could draw.
    */
   readonly unbacked: ReadonlyArray<Active>;
+
+  /**
+   * What each task branch that no longer merges into its target conflicts
+   * in, by task, whatever step the task stands at.
+   *
+   * Not part of `FleetState`: `stale` is the view of it a person reads. This
+   * is what the exit refusal and an author's stop decide from.
+   */
+  readonly conflicting: ReadonlyMap<string, Stale>;
 
   /** The approved branches the plan lands; settle runs them. */
   readonly lands: ReadonlyArray<PlannedLanding>;
@@ -403,22 +439,15 @@ export interface Interpretation extends FleetState {
 /**
  * Selects work for the free slots without performing any dispatch side effects.
  *
- * Each task is placed in its project's pipeline. A task waiting at a work block
- * is a candidate when every gate on its route permits it, and candidates are
- * taken nearest the end of the pipeline first (fewest work blocks left), then
- * in the order given: the review column, then the queue. In an author,
- * review, land pipeline that is landings, then reviews, then new work.
+ * Each task is placed in its project's pipeline. A task waiting at a work
+ * block is a candidate. Continuing work is taken nearest the end of its
+ * pipeline first (fewest work blocks left); new starts then follow the order
+ * given: the review column (a landing, a review, a returned task), then the
+ * work queue in the operator's order, then fallback in the task list's score
+ * order. Sorting a new start by pipeline length would make the operator's
+ * order and the score only tie breakers.
  *
- * A task the policy does not allow is passed over and keeps no slot.
- *
- * A task whose gate is set to `ask` is listed in `asks` and takes no slot: a
- * slot is spent when a step runs, not when the operator is asked about it. So
- * review and climb asks are listed whatever the free count, and an ask ahead
- * in the queue never holds back a task the policy allows behind it. Author
- * asks are capped at the policy's `slots`, so an `ask` author step does not
- * list the whole queue. Approving an ask sets the task's own mode for the
- * step to `on`, and the allowed dispatch then waits for a free slot like any
- * other. A landing and a command run no agent, so neither takes a slot.
+ * A landing and a command run no agent, so neither takes a slot.
  *
  * An agent block with `slots` runs at most that many of its tasks at once,
  * inside the fleet's own limit. The tasks running there are counted from
@@ -439,37 +468,47 @@ export const EMPTY_FLEET: FleetState = {
   resumable: new Set(),
   landingHolds: new Map(),
   targetRed: new Map(),
+  forgeStalled: new Map(),
   unreviewed: [],
   stale: [],
   orphans: [],
   held: [],
   providers: [],
-  starved: [],
+  steps: new Map(),
   policy: DEFAULT_POLICY,
   workers: [],
   policyError: undefined,
   pipelines: new Map(),
   placed: [],
   epics: [],
-  scopeChains: new Map(),
-  asks: [],
   repos: new Map(),
   urls: new Map(),
   pullRequests: new Map(),
   merging: new Set(),
   observedAt: undefined,
+  idle: undefined,
   availableMemory: undefined,
   power: undefined,
 };
 
 export interface DispatchState {
   readonly workers: ReadonlyArray<Worker>;
-  readonly outOfQuota: ReadonlySet<string>;
+  /**
+   * The offered tasks whose agent block has no seat to run them on now, each
+   * with the seats that hold it back (`BlockSeat`'s `Waiting`).
+   */
+  readonly outOfQuota: ReadonlyMap<string, ReadonlyArray<Seat>>;
+  /** Queued ready tasks, expanded in the operator's order. */
   readonly queue: ReadonlyArray<Item>;
+  /** Fallback ready tasks offered when no queued task is ready, in score order. */
+  readonly fallback?: ReadonlyArray<Item>;
+  /** How many of this pass's slots fallback may fill. */
+  readonly fallbackLimit?: number;
+  /** Fallback starts only when at least one account has spare allowance. */
+  readonly fallbackOnHold?: boolean;
   readonly held: ReadonlyArray<Held>;
   readonly review: ReadonlyArray<Pick<Active, "task" | "worker">>;
   readonly policy: Policy;
-  readonly scopeChains: ScopeChains;
   /** Each project's pipeline. A task whose project's pipeline is stopped or absent takes no step. */
   readonly pipelines: ReadonlyMap<string, ProjectPipeline>;
   /** Where every queued and owned task stands, from which each block's running tasks are counted. */
@@ -483,32 +522,41 @@ export interface DispatchState {
   readonly pullRequests: ReadonlyMap<string, PullRequestReading>;
 }
 
-/** What one tick would start, land, check, and hold for the operator's approval. */
+/** What one tick would start, land and check. */
 export interface Plan {
+  /** Steps that reached the quota gate with all other start conditions met. */
+  readonly quotaHolds: ReadonlyArray<{
+    readonly task: Item;
+    readonly block: AgentNode | undefined;
+    readonly fallback: boolean;
+  }>;
   readonly reviewHolds: ReadonlyMap<string, string>;
+  /**
+   * Why each candidate the plan takes no step for this tick waits, by task
+   * id, at the first rule that stopped it. A candidate the plan starts,
+   * lands or checks has no entry.
+   */
+  readonly waits: ReadonlyMap<string, Wait>;
   readonly dispatches: ReadonlyArray<PlannedDispatch>;
   readonly checks: ReadonlyArray<PlannedCheck>;
   readonly lands: ReadonlyArray<PlannedLanding>;
-  readonly asks: ReadonlyArray<Ask>;
 }
 
 /**
- * A step the policy holds for one approval. Derived from each reading and
- * stored nowhere: each reading derives the steps that need approval.
- *
- * `rung` is the rung the decision turns on: the author's for a review, the
- * reviewer's for a landing. An author's rung is chosen at dispatch, so it is
- * absent here.
- *
- * `sendBack` is where an operator can return the task to its author from this
- * gate, absent when the work waiting here came from no review.
+ * Why a candidate takes no step: it waits on quota (`Quota`), or another rule
+ * holds it (`Held`). `seats` says which quota rule: the seats its block's own
+ * choice waits on, or, when absent, only the fleet has no account with room
+ * to spare for fallback work.
  */
-export interface Ask {
-  readonly task: Pick<Item, "id" | "title" | "project">;
-  readonly step: Step;
-  readonly rung: string | undefined;
-  readonly sendBack: SendBack | undefined;
-}
+export type Wait =
+  | {
+      readonly _tag: "Quota";
+      readonly task: Item;
+      readonly block: AgentNode | undefined;
+      readonly fallback: boolean;
+      readonly seats: ReadonlyArray<Seat> | undefined;
+    }
+  | { readonly _tag: "Held"; readonly why: string };
 
 /**
  * An agent the plan starts, at the agent block the task waits at.
@@ -524,14 +572,13 @@ export interface PlannedLanding {
   readonly task: Item;
   readonly worker: Worker | undefined;
   readonly block: LandNode | DoneNode;
-  /** For a pull-request land block: what its PR reads, and whether the land step permits the merge. */
+  /** For a pull-request land block: what its PR reads. */
   readonly pullRequest: PullRequestLanding | undefined;
 }
 
-/** A pull-request landing's reading, and whether its land step permits the merge. */
+/** A pull-request landing's reading. */
 export interface PullRequestLanding {
   readonly reading: PullRequestReading;
-  readonly merge: boolean;
 }
 
 /** A command block the plan runs on the task's branch tip. */

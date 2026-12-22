@@ -1,9 +1,15 @@
 import { Clock, Effect, Exit, Option, Ref, Schedule, Schema as S } from "effect";
-import { type Dependency, Item, type ListFilterInput, type Status } from "tasks";
+import { Item, type ListFilterInput, type Status } from "tasks";
 import { Github, GithubError } from "./github.ts";
 import type { Policy } from "./policy.ts";
 import { projectSet } from "./projects.ts";
-import { type Adapter, defineAdapter, type TaskEdit } from "./tracker.ts";
+import {
+  type Adapter,
+  defineAdapter,
+  keepOpenOrClosedSince,
+  type TaskEdit,
+  type TrackedDependency,
+} from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
 
@@ -21,6 +27,9 @@ import { allTrackerPages } from "./tracker-pages.ts";
  * its project, so the next read sees the write. A failed read is kept until
  * the next refresh too, so two reads in one reading cannot disagree about
  * whether the project answered.
+ *
+ * The snapshot carries each issue's latest comments, so `recentLogs` costs no
+ * call per issue; `logs` reads the whole log with a call of its own.
  *
  * Below a tenth of the GraphQL allowance left, `refresh` reads only on every
  * fifth call until the allowance resets, and keeps the last snapshot between.
@@ -64,7 +73,7 @@ export const githubTracker = (
           }
           // `issues` is the open list; every other key is a closed issue asked for by number.
           const { issues: list, ...aliases } = page.repository;
-          const open = yield* decode(OpenIssues, `read ${project}`)(list);
+          const open = yield* decode(IssuePage, `read ${project}`)(list);
           const asked = yield* decode(
             S.Array(S.NullOr(IssueNode)),
             `read ${project}`,
@@ -127,40 +136,54 @@ export const githubTracker = (
         ),
       );
 
-    const labeled = (project: string, label: string) =>
+    /** Every page of an issue query of its own, which leaves the snapshot as it was. */
+    const paged = (
+      project: string,
+      command: string,
+      query: string,
+      variables: Readonly<Record<string, string>>,
+    ) =>
       Effect.gen(function* () {
         const repo = yield* repoOf(project);
         const [owner = "", name = ""] = repo.split("/");
         const found = yield* allTrackerPages(
           (after) =>
             Effect.gen(function* () {
-              const data = yield* github.graphql(labeledIssuesQuery, {
+              const data = yield* github.graphql(query, {
                 owner,
                 name,
-                label,
+                ...variables,
                 ...(after === undefined ? {} : { after }),
               });
-              const page = yield* decode(SnapshotData, `list ${label}`)(data);
+              const page = yield* decode(SnapshotData, command)(data);
               if (page.repository === null)
                 return yield* new TrackerError({
-                  command: `list ${label}`,
+                  command,
                   detail: `no repository ${repo}`,
                 });
-              const issues = yield* decode(OpenIssues, `list ${label}`)(page.repository.issues);
+              const issues = yield* decode(IssuePage, command)(page.repository.issues);
               return {
                 nodes: issues.nodes,
                 hasNextPage: issues.pageInfo.hasNextPage,
                 endCursor: issues.pageInfo.endCursor,
               };
             }),
-          () =>
-            new TrackerError({
-              command: `list ${label}`,
-              detail: "GitHub omitted the cursor for another page",
-            }),
+          () => new TrackerError({ command, detail: "GitHub omitted the cursor for another page" }),
         );
         return found.map((issue) => itemOf(project, repo, issue));
-      }).pipe(Effect.mapError(fail(`list ${label}`)));
+      }).pipe(Effect.mapError(fail(command)));
+
+    const labeled = (project: string, label: string) =>
+      paged(project, `list ${label}`, labeledIssuesQuery, { label });
+
+    const openOrClosedSince = (project: string, since: Date) =>
+      Effect.gen(function* () {
+        const held = yield* items(project);
+        const closedSince = yield* paged(project, `read closed of ${project}`, closedSinceQuery, {
+          since: since.toISOString(),
+        });
+        return keepOpenOrClosedSince([...held, ...closedSince], since);
+      });
 
     const issueOf = (task: string) => {
       const parsed = parseId(task);
@@ -271,6 +294,13 @@ export const githubTracker = (
           .graphql(addBlockedByMutation, { issue: blockedId, blocker: blockerId })
           .pipe(Effect.ensuring(forget(blocked.project)));
       }).pipe(Effect.mapError(fail(`blocks ${first} ${second}`)));
+
+    const blocked = (task: string) =>
+      Effect.gen(function* () {
+        const { project, number } = yield* issueOf(task);
+        const issue = (yield* snapshot(project)).issues.get(number);
+        return issue !== undefined && hasOpenBlocker(issue);
+      }).pipe(Effect.mapError(fail(`blocked ${task}`)));
 
     const claim = (task: string) =>
       writing("claim")(task, (repo, number) =>
@@ -459,6 +489,7 @@ export const githubTracker = (
       propose: hold("proposed"),
       draft: hold("draft"),
       blocks,
+      blocked,
       list: (filter) =>
         filter.project === undefined && filter.parent === undefined
           ? Effect.fail(
@@ -467,18 +498,32 @@ export const githubTracker = (
           : items(filter.project ?? parseId(filter.parent ?? "")?.project ?? "").pipe(
               Effect.map((all) => all.filter(matches(filter))),
             ),
+      openOrClosedSince: (project, since) =>
+        project === undefined
+          ? Effect.fail(
+              new TrackerError({ command: "list", detail: "a GitHub list needs a project" }),
+            )
+          : openOrClosedSince(project, since),
       labeled,
       dependencies: (project) =>
         snapshot(project).pipe(
           Effect.map(({ repo, issues }) =>
             [...issues.values()].flatMap((issue) =>
-              issue.blockedBy.nodes.map((blocker): Dependency => ({
-                item: `${project}#${issue.number}`,
-                dependsOn:
-                  blocker.repository.nameWithOwner === repo
-                    ? `${project}#${blocker.number}`
-                    : `${blocker.repository.nameWithOwner}#${blocker.number}`,
-              })),
+              issue.blockedBy.nodes.map((blocker): TrackedDependency => {
+                const item = `${project}#${issue.number}`;
+                if (blocker.repository.nameWithOwner === repo)
+                  return { item, dependsOn: `${project}#${blocker.number}` };
+                // A closed blocker reads as `done`: GitHub's `blockedBy` here carries no
+                // state reason, and consumers only ask whether the blocker is finished.
+                return {
+                  item,
+                  dependsOn: `${blocker.repository.nameWithOwner}#${blocker.number}`,
+                  outside: {
+                    status: blocker.state === "OPEN" ? "open" : "done",
+                    project: blocker.repository.nameWithOwner,
+                  },
+                };
+              }),
             ),
           ),
         ),
@@ -512,11 +557,14 @@ export const githubTracker = (
             "comments",
           ]);
           const { comments } = yield* decode(S.fromJsonString(Comments), `log of ${task}`)(out);
-          return comments.map((comment) => ({
-            message: `${comment.author?.login ?? "ghost"}: ${comment.body}`,
-            createdAt: new Date(comment.createdAt),
-          }));
+          return comments.map(logOf);
         }).pipe(Effect.mapError(fail(`log of ${task}`))),
+      recentLogs: (task) =>
+        Effect.gen(function* () {
+          const { project, number } = yield* issueOf(task);
+          const held = (yield* snapshot(project)).issues.get(number);
+          return held === undefined ? [] : held.comments.nodes.map(logOf);
+        }).pipe(Effect.mapError(fail(`recent log of ${task}`))),
       add: (task) =>
         Effect.gen(function* () {
           const repo = yield* repoOf(task.project);
@@ -664,7 +712,7 @@ export const itemOf = (project: string, repo: string, issue: IssueNode): Item =>
     return value === undefined ? [] : [Number(value)];
   })[0];
   const updatedAt = new Date(issue.updatedAt);
-  const lastComment = issue.comments.nodes[0]?.createdAt;
+  const lastComment = issue.comments.nodes.at(-1)?.createdAt;
   return Item.make({
     id: `${project}#${issue.number}`,
     project,
@@ -682,6 +730,10 @@ export const itemOf = (project: string, repo: string, issue: IssueNode): Item =>
     labels: labels.filter((name) => !reserved(name)),
     createdAt: new Date(issue.createdAt),
     updatedAt,
+    closedAt:
+      issue.state === "CLOSED"
+        ? Option.map(Option.fromNullishOr(issue.closedAt), (at) => new Date(at))
+        : Option.none(),
     lastActivityAt:
       lastComment !== undefined && new Date(lastComment) > updatedAt
         ? new Date(lastComment)
@@ -699,9 +751,13 @@ const statusOf = (issue: IssueNode, labels: ReadonlyArray<string>): Status => {
   const label = labels.find((name) => name.startsWith(STATUS_PREFIX))?.slice(STATUS_PREFIX.length);
   if (label === "proposed" || label === "draft" || label === "in_progress") return label;
   if (issue.assignees.nodes.length > 0) return "in_progress";
-  if (issue.blockedBy.nodes.some((blocker) => blocker.state === "OPEN")) return "blocked";
+  if (hasOpenBlocker(issue)) return "blocked";
   return "open";
 };
+
+/** Whether an open issue blocks `issue`: what holds it out of `ready`. */
+const hasOpenBlocker = (issue: IssueNode): boolean =>
+  issue.blockedBy.nodes.some((blocker) => blocker.state === "OPEN");
 
 /** The body less its `## Definition of done` section, and that section. */
 export const splitBody = (
@@ -721,15 +777,18 @@ export const splitBody = (
   };
 };
 
+/** How many of an issue's latest comments a snapshot holds: what `recentLogs` answers. */
+const SNAPSHOT_COMMENTS = 10;
+
 const ISSUE_FIELDS = `
-  number title body state stateReason createdAt updatedAt
+  number title body state stateReason createdAt updatedAt closedAt
   labels(first: 50) { nodes { name } }
   assignees(first: 10) { nodes { login } }
   parent { number repository { nameWithOwner } }
   subIssuesSummary { total }
   issueType { name }
   blockedBy(first: 20) { nodes { number state repository { nameWithOwner } } }
-  comments(last: 1) { nodes { createdAt } }`;
+  comments(last: ${SNAPSHOT_COMMENTS}) { nodes { author { login } body createdAt } }`;
 
 /** The project's read: open issues by page, and on the first page the closed issues asked for by number. */
 const snapshotQuery = (numbers: ReadonlyArray<number>) => `
@@ -749,6 +808,22 @@ const labeledIssuesQuery = `
 query($owner: String!, $name: String!, $label: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $after, states: [OPEN, CLOSED], labels: [$label], orderBy: { field: CREATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ...issue }
+    }
+  }
+  rateLimit { remaining limit resetAt }
+}
+fragment issue on Issue { ${ISSUE_FIELDS} }`;
+
+/**
+ * The issues closed since a time, and some closed before it: GitHub's `since`
+ * filters on the last update, which a closure sets and a later comment moves.
+ */
+const closedSinceQuery = `
+query($owner: String!, $name: String!, $since: DateTime!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $after, states: CLOSED, filterBy: { since: $since }, orderBy: { field: CREATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes { ...issue }
     }
@@ -779,6 +854,12 @@ const NodeIdData = S.Struct({
 
 const Repo = S.Struct({ nameWithOwner: S.String });
 
+const CommentNode = S.Struct({
+  author: S.NullOr(S.Struct({ login: S.String })),
+  body: S.String,
+  createdAt: S.String,
+});
+
 const IssueNode = S.Struct({
   number: S.Finite,
   title: S.String,
@@ -787,6 +868,7 @@ const IssueNode = S.Struct({
   stateReason: S.NullOr(S.String),
   createdAt: S.String,
   updatedAt: S.String,
+  closedAt: S.NullOr(S.String),
   labels: S.Struct({ nodes: S.Array(S.Struct({ name: S.String })) }),
   assignees: S.Struct({ nodes: S.Array(S.Struct({ login: S.String })) }),
   parent: S.NullOr(S.Struct({ number: S.Finite, repository: Repo })),
@@ -795,14 +877,14 @@ const IssueNode = S.Struct({
   blockedBy: S.Struct({
     nodes: S.Array(S.Struct({ number: S.Finite, state: S.String, repository: Repo })),
   }),
-  comments: S.Struct({ nodes: S.Array(S.Struct({ createdAt: S.String })) }),
+  comments: S.Struct({ nodes: S.Array(CommentNode) }),
 });
 export type IssueNode = typeof IssueNode.Type;
 
 const RateLimit = S.Struct({ remaining: S.Finite, limit: S.Finite, resetAt: S.String });
 type RateLimit = typeof RateLimit.Type;
 
-const OpenIssues = S.Struct({
+const IssuePage = S.Struct({
   pageInfo: S.Struct({ hasNextPage: S.Boolean, endCursor: S.NullOr(S.String) }),
   nodes: S.Array(IssueNode),
 });
@@ -822,6 +904,12 @@ const RestIssue = S.Struct({
   assignees: S.Array(S.Struct({ login: S.String })),
 });
 type RestIssue = typeof RestIssue.Type;
+
+const logOf = (comment: typeof CommentNode.Type) => ({
+  message: comment.body,
+  author: comment.author?.login ?? "ghost",
+  createdAt: new Date(comment.createdAt),
+});
 
 const Comments = S.Struct({
   comments: S.Array(

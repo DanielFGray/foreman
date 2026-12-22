@@ -1,13 +1,13 @@
 import { Effect, Layer } from "effect";
 import { FleetError } from "./errors.ts";
-import { Fleet, type Worker } from "./fleet.ts";
+import { Fleet, type CallerRole, type Worker } from "./fleet.ts";
 
 /**
  * A Fleet for tests of verbs that never start an agent: it answers who the
- * caller is, and refuses every call that would reach hc. `worker` says whether
- * the caller is inside a fleet worker's terminal.
+ * caller is, and refuses every call that would reach hc. `role` is the party the
+ * caller acts for.
  */
-export const callerFleet = (worker: boolean) =>
+export const callerFleet = (role: CallerRole, overrides: Partial<Fleet["Service"]> = {}) =>
   Layer.succeed(
     Fleet,
     Fleet.of({
@@ -16,6 +16,7 @@ export const callerFleet = (worker: boolean) =>
       spawn: () => Effect.fail(new FleetError({ operation: "spawn", detail: "unused" })),
       roster: Effect.succeed([] as ReadonlyArray<Worker>),
       awaitTurn: () => Effect.void,
+      sessionOf: () => Effect.succeedNone,
       say: () => Effect.void,
       screen: () => Effect.succeedNone,
       preview: () => Effect.succeed("preview"),
@@ -24,7 +25,9 @@ export const callerFleet = (worker: boolean) =>
       stop: () => Effect.void,
       close: () => Effect.void,
       notify: () => Effect.void,
-      inWorker: Effect.succeed(worker),
+      callerRole: Effect.succeed(role),
       terminals: Effect.succeed([]),
+      checkup: () => Effect.fail(new FleetError({ operation: "checkup", detail: "unused" })),
+      ...overrides,
     }),
   );

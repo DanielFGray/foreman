@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { quotaJson, resetsLabel, usedLabel, type QuotaReading } from "./format.ts";
-import type { Usage } from "./quota.ts";
+import { DEFAULT_PACE, type Usage } from "./quota.ts";
 import { spendsAccount, unread } from "./account.ts";
+import type { WallHold } from "./wall-hold.ts";
 
 describe("resetsLabel", () => {
   // A fixed local noon, so an offset of hours never crosses midnight by chance.
@@ -65,7 +66,14 @@ describe("quotaJson", () => {
         detail: "codex is not signed in",
       },
     ];
-    const report = JSON.parse(quotaJson(readings, (account) => [account]));
+    const report = JSON.parse(
+      quotaJson(
+        readings,
+        (account) => [account],
+        () => DEFAULT_PACE,
+        [],
+      ),
+    );
 
     expect(report.accounts).toHaveLength(3);
 
@@ -90,6 +98,7 @@ describe("quotaJson", () => {
       vendor: "anthropic",
       login: "subscription",
       unreadable: "oauth token expired",
+      holds: [],
     });
     // An unread login names who holds it and why, and no vendor it cannot know.
     expect(report.accounts[2]).toEqual({
@@ -97,7 +106,38 @@ describe("quotaJson", () => {
       vendor: null,
       login: null,
       unreadable: "codex is not signed in",
+      holds: [],
     });
+  });
+
+  test("an unreadable account names each usage wall that holds it, with its end and text", () => {
+    const readings: ReadonlyArray<QuotaReading> = [
+      {
+        _tag: "unreadable",
+        spends: unread("anthropic subscription", "oauth token expired", false),
+        detail: "oauth token expired",
+      },
+    ];
+    const hold: WallHold = {
+      account: "anthropic subscription",
+      scope: { _tag: "Account", account: "anthropic subscription" },
+      spends: readings[0]!.spends,
+      until: new Date("2026-09-08T04:30:00.000Z"),
+      wall: "usage limit reached",
+      rungs: [],
+      reviewers: [],
+    };
+    const report = JSON.parse(
+      quotaJson(
+        readings,
+        () => [],
+        () => DEFAULT_PACE,
+        [hold],
+      ),
+    );
+    expect(report.accounts[0].holds).toEqual([
+      { scope: "account", breakUntil: "2026-09-08T04:30:00.000Z", wall: "usage limit reached" },
+    ]);
   });
 
   test("a healthy account has a null freeAt and no exhausted flag", () => {
@@ -110,7 +150,14 @@ describe("quotaJson", () => {
         ]),
       },
     ];
-    const report = JSON.parse(quotaJson(readings, () => []));
+    const report = JSON.parse(
+      quotaJson(
+        readings,
+        () => [],
+        () => DEFAULT_PACE,
+        [],
+      ),
+    );
     expect(report.accounts[0]).toMatchObject({ exhausted: false, freeAt: null });
   });
 });

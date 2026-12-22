@@ -10,16 +10,17 @@
  * `version` and is encoded through a schema rather than whatever
  * `JSON.stringify` makes of the state.
  */
+import { protectedHoldOf } from "./protected-hold.ts";
 import { accountView } from "./account.ts";
+import { holdLabel } from "./format.ts";
 import { DateTime, Effect, FileSystem, Option, Path, Schema as S } from "effect";
-import { EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
+import { EMPTY_FLEET, isLive, type FleetState } from "./dispatcher/index.ts";
+import type { Step } from "./dispatcher/steps.ts";
 import type { EpicProgress, Item } from "./records.ts";
 import type { Placement } from "./pipeline.ts";
 import { terminalOf } from "./fleet.ts";
 import { columnOf, recentlyLanded } from "./board.ts";
-import { gatedSteps, modesOf } from "./pipeline-graph.ts";
-import type { GraphView } from "./pipeline-graph-view.ts";
-import { modeOf, stepModesFor, trackerOf } from "./policy.ts";
+import { modeOf, trackerOf } from "./policy.ts";
 import { commandName, type ViewName } from "./view-names.ts";
 import { actionsFor, pullRequestView, queueRows, rowsForView, type ColumnRow } from "./view.ts";
 import {
@@ -29,6 +30,9 @@ import {
   Published,
   PublishedPlacement,
   PublishedRow,
+  type PublishedStep,
+  type BlockStage,
+  type Stage,
 } from "./published-schema.ts";
 
 /** The status of a dispatcher that is running, read off its last reading's policy. */
@@ -39,13 +43,7 @@ export const publishedOf = (
   state: FleetState,
   dispatcher: Option.Option<DispatcherStatus>,
 ): Published => {
-  const gatedOf = (project: string): Pick<GraphView, "steps" | "heldSteps"> => {
-    const found = state.pipelines.get(project);
-    return found?._tag === "Runs"
-      ? gatedSteps(found.pipeline, state.policy, project)
-      : { steps: [], heldSteps: [] };
-  };
-  const asksYou = new Set([...state.asks, ...state.decisions].map(({ task }) => task.id));
+  const decisionIds = new Set(state.decisions.map(({ task }) => task.id));
   return {
     version: PUBLISHED_VERSION,
     dispatcher: Option.getOrNull(dispatcher),
@@ -67,13 +65,11 @@ export const publishedOf = (
     ].map(({ name, directory }) => ({
       name,
       directory,
-      heldSteps: gatedOf(name).heldSteps,
       tracker: trackerOf(state.policy, name),
       repo: state.repos.get(name) ?? null,
       unreachable:
         state.held.find((held) => held.project === name && held.reason === "unreachable")?.detail ??
         null,
-      steps: stepModesFor(state.policy, name),
     })),
     accounts: state.providers.map((account) => ({
       account: account.account,
@@ -96,14 +92,21 @@ export const publishedOf = (
                 until: over.until.toISOString(),
               })),
             },
+      holds: account.holds.map((hold) => ({
+        label: holdLabel(hold),
+        until: hold.until.toISOString(),
+        wall: hold.wall,
+        rungs: hold.rungs,
+        reviewers: hold.reviewers,
+      })),
       rungs: account.rungs,
       reviewers: account.reviewers,
     })),
-    starved: state.starved.map(({ project, node, accounts }) => ({
-      project,
-      node,
-      accounts: [...accounts],
-    })),
+    agents: state.workers.flatMap((worker) =>
+      [...worker.roles].flatMap(([role, pane]) =>
+        isLive(pane) ? [{ task: worker.task, role }] : [],
+      ),
+    ),
     rows: PUBLISHED_VIEWS.flatMap((view) =>
       rowsForView(view, state).map(publishedRow(view, state)),
     ),
@@ -117,9 +120,11 @@ export const publishedOf = (
               project: task.project,
               parent: Option.getOrNull(task.parent),
               ...placementOf(placement),
-              column: columnOf(task, placement, asksYou.has(task.id)),
+              column: columnOf(task, placement, decisionIds.has(task.id)),
+              stage: placement._tag === "At" ? stageOf(placement.node) : null,
+              handedBy: handedBy(state, task.project, placement),
+              step: stepOf(state.steps.get(task.id)),
               ...linksOf(state, task.id),
-              modes: modesOf(state.policy, state.scopeChains, task, gatedOf(task.project).steps),
               terminal:
                 terminalOf(
                   state.workers.find((worker) => worker.task === task.id),
@@ -166,9 +171,7 @@ export const taskRowOf = (state: FleetState, task: string) => {
   const views = PUBLISHED_VIEWS.flatMap((view) =>
     rowsForView(view, state).map((row) => ({ view, row })),
   );
-  const found = views.find(
-    ({ row }) => row.task?.id === task || row.ready?.id === task || row.ask?.task.id === task,
-  );
+  const found = views.find(({ row }) => row.task?.id === task || row.ready?.id === task);
   const queued =
     found ??
     queueRows(state.queue, state.epics)
@@ -181,8 +184,57 @@ export const taskRowOf = (state: FleetState, task: string) => {
     label: published.label,
     detail: published.detail,
     actions: published.actions,
-    ask: queued.row.ask,
   };
+};
+
+/** The stage of the block that handed a task on to where it waits (`handedBy` on a placement). */
+const handedBy = (state: FleetState, project: string, placement: Placement): Stage | null => {
+  if (placement._tag !== "At" || placement.handedBy === null) return null;
+  const found = state.pipelines.get(project);
+  const node =
+    found?._tag === "Runs"
+      ? found.pipeline.nodes.find((candidate) => candidate.id === placement.handedBy)
+      : undefined;
+  switch (node?.kind) {
+    case "source":
+      return "queue";
+    case "agent":
+    case "command":
+    case "land":
+    case "done":
+      return stageOf(node);
+    default:
+      return null;
+  }
+};
+
+/** The stage a work block belongs to (`BLOCK_STAGES`). */
+const stageOf = (node: Extract<Placement, { readonly _tag: "At" }>["node"]): BlockStage => {
+  switch (node.kind) {
+    case "agent":
+      return node.role;
+    case "command":
+      return "proof";
+    case "land":
+    case "done":
+      return "landing";
+  }
+};
+
+const stepOf = (step: Step | undefined): PublishedStep | null => {
+  if (step === undefined) return null;
+  switch (step._tag) {
+    case "Moves":
+      return { _tag: "moves" };
+    case "NoPower":
+      return {
+        _tag: "no-power",
+        accounts: [...step.accounts],
+        freeAt: step.freeAt?.toISOString() ?? null,
+      };
+    case "Held":
+      return { _tag: "held", why: step.why };
+  }
 };
 
 const placementOf = (
@@ -218,19 +270,24 @@ const placementOf = (
  */
 export const publishedRow =
   (view: ViewName, state: FleetState | undefined) =>
-  (row: ColumnRow): PublishedRow => ({
-    view,
-    key: row.key,
-    label: row.label,
-    detail: row.detail ?? null,
-    project: row.project ?? row.task?.project ?? row.ready?.project ?? null,
-    parent: Option.getOrNull(row.task?.parent ?? row.ready?.parent ?? Option.none()),
-    epic: row.task?.type === "epic",
-    actions: actionsFor(row.column, row).map(commandName),
-    ...(state === undefined
-      ? { url: null, pr: null }
-      : linksOf(state, row.task?.id ?? row.ready?.id ?? row.key)),
-  });
+  (row: ColumnRow): PublishedRow => {
+    const hold = protectedHoldOf(row.ready?.parked);
+    return {
+      view,
+      key: row.key,
+      label: row.label,
+      detail: row.detail ?? null,
+      project: row.project ?? row.task?.project ?? row.ready?.project ?? null,
+      parent: Option.getOrNull(row.task?.parent ?? row.ready?.parent ?? Option.none()),
+      epic: row.task?.type === "epic",
+      actions: actionsFor(row.column, row).map(commandName),
+      queued: null,
+      ...(hold === undefined ? {} : { protectedHold: hold.id }),
+      ...(state === undefined
+        ? { url: null, pr: null }
+        : linksOf(state, row.task?.id ?? row.ready?.id ?? row.key)),
+    };
+  };
 
 const linksOf = (state: FleetState, task: string): Pick<PublishedRow, "url" | "pr"> => {
   const pr = pullRequestView(state, task);
@@ -240,11 +297,22 @@ const linksOf = (state: FleetState, task: string): Pick<PublishedRow, "url" | "p
   };
 };
 
-/** The queue as a reader sees it, each epic before its first task: what `foreman queue --json` prints. */
+/**
+ * The queue as a reader sees it, each epic before its first task: what `foreman queue --json` prints.
+ * `workQueue` is the policy's work queue in the operator's order; a row whose key is in it carries its place.
+ */
 export const publishedQueue = (
   queue: ReadonlyArray<Item>,
   epics: ReadonlyArray<EpicProgress>,
-): ReadonlyArray<PublishedRow> => queueRows(queue, epics).map(publishedRow("queue", undefined));
+  workQueue: ReadonlyArray<string>,
+): ReadonlyArray<PublishedRow> =>
+  queueRows(queue, epics).map((row) => {
+    const place = workQueue.indexOf(row.key);
+    return {
+      ...publishedRow("queue", undefined)(row),
+      queued: place === -1 ? null : place + 1,
+    };
+  });
 /** An action as a command line writes it: `takeOver` is `take-over`. */
 /**
  * Replaces the published file whole.
@@ -275,11 +343,15 @@ export const writePublished = (path: string, published: Published) =>
  * drives no decision, because the world is what the dispatcher reads.
  */
 export const lastPublished = (path: string) =>
+  readPublished(path).pipe(Effect.orElseSucceed(() => publishedOf(EMPTY_FLEET, Option.none())));
+
+/** The reading file at `path`, decoded; fails when it is missing or unreadable. */
+export const readPublished = (path: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(path);
     return yield* S.decodeUnknownEffect(S.fromJsonString(Published))(text);
-  }).pipe(Effect.orElseSucceed(() => publishedOf(EMPTY_FLEET, Option.none())));
+  });
 
 /** ISO start of the task's latest open run that kept a start, or null. */
 const openStart = (runs: Item["runs"]): string | null => {

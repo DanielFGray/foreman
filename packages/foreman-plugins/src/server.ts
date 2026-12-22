@@ -11,6 +11,7 @@ import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Effect, Exit, Layer, Option, Queue, Scope, Stream, SubscriptionRef } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcServer } from "effect/rpc";
+import { type Gate, admits } from "foreman/ui-server";
 import { layerUiSerialization } from "foreman/ui-serialization";
 import { type CanvasAction, type Frame, PluginContract } from "./contract.ts";
 import type { PluginHost, RegisteredView } from "./plugin-host.ts";
@@ -183,30 +184,42 @@ export const pluginHandlers = (host: PluginHost) =>
   );
 
 /**
- * Admit a request with no `Origin` header and a `Host` that names this
- * listener. A browser page always sends `Origin`, so no web page can drive a
- * plugin's buttons; the canvas client sends none.
+ * The gate the plugin host serves: the loopback names of its own listener,
+ * and the page origins the Factory web app is served from. A request with no
+ * `Origin` (the canvas client) or with one of those origins is admitted; any
+ * other page is refused, so no web page it does not serve can drive a
+ * plugin's buttons. `admits` is the UI server's check, so both listeners
+ * share one rule.
  */
-const gateMiddleware = (port: number) =>
+const gateMiddleware = (port: number, pageOrigins: ReadonlyArray<string>) =>
   HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
         const { headers } = yield* HttpServerRequest.HttpServerRequest;
-        const host = headers.host;
-        const admitted =
-          headers.origin === undefined &&
-          (host === `127.0.0.1:${port}` || host === `localhost:${port}`);
-        return admitted ? yield* httpEffect : HttpServerResponse.empty({ status: 403 });
+        const gate: Gate = {
+          hosts: new Set([`127.0.0.1:${port}`, `localhost:${port}`]),
+          origins: pageOrigins,
+        };
+        return admits(gate, { host: headers.host, origin: headers.origin })
+          ? yield* httpEffect
+          : HttpServerResponse.empty({ status: 403 });
       }),
     { global: true },
   );
 
-/** Listen on 127.0.0.1 at `port` and serve `PluginContract` for `host`. */
-export const pluginServer = (host: PluginHost, port: number) =>
+/**
+ * Listen on 127.0.0.1 at `port` and serve `PluginContract` for `host`.
+ * `pageOrigins` are the `Origin` values of the web pages allowed to call it.
+ */
+export const pluginServer = (
+  host: PluginHost,
+  port: number,
+  pageOrigins: ReadonlyArray<string> = [],
+) =>
   HttpRouter.serve(
     Layer.mergeAll(
       RpcServer.layerHttp({ group: PluginContract, path: PLUGIN_RPC_PATH, protocol: "websocket" }),
-      gateMiddleware(port),
+      gateMiddleware(port, pageOrigins),
     ).pipe(Layer.provide(layerUiSerialization), Layer.provide(pluginHandlers(host))),
     { disableLogger: true },
   ).pipe(

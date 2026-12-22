@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,16 +6,14 @@ import { join } from "node:path";
 import { Settings, settingsLayer } from "./config.ts";
 import { Paths } from "./paths.ts";
 
-const repoRoot = join(import.meta.dir, "..");
+const repoRoot = join(import.meta.dirname, "..");
 
+// Fresh layers: each test sets FOREMAN_CONFIG and the working directory before it reads.
 const loadPollInterval = () =>
   Effect.gen(function* () {
     const config = yield* Settings;
     return config.pollInterval;
-  }).pipe(
-    Effect.provide(Layer.fresh(settingsLayer).pipe(Layer.provide(Layer.fresh(Paths.layer)))),
-    Effect.runPromise,
-  );
+  }).pipe(Effect.provide(Layer.fresh(settingsLayer).pipe(Layer.provide(Layer.fresh(Paths.layer)))));
 
 describe("settings", () => {
   const savedCwd = process.cwd();
@@ -27,50 +25,59 @@ describe("settings", () => {
     else process.env["FOREMAN_CONFIG"] = saved;
   });
 
-  test("resolves a relative FOREMAN_CONFIG against the working directory", async () => {
-    process.chdir(repoRoot);
-    process.env["FOREMAN_CONFIG"] = join("e2e", "config.jsonc");
-    expect(await loadPollInterval()).toBe(5);
-  });
+  it.live("resolves a relative FOREMAN_CONFIG against the working directory", () =>
+    Effect.gen(function* () {
+      process.chdir(repoRoot);
+      process.env["FOREMAN_CONFIG"] = join("e2e", "config.jsonc");
+      expect(yield* loadPollInterval()).toBe(5);
+    }),
+  );
 
-  test("reads an absolute FOREMAN_CONFIG from any working directory", async () => {
-    process.chdir("/tmp");
-    process.env["FOREMAN_CONFIG"] = join(repoRoot, "e2e", "config.jsonc");
-    expect(await loadPollInterval()).toBe(5);
-  });
+  it.live("reads an absolute FOREMAN_CONFIG from any working directory", () =>
+    Effect.gen(function* () {
+      process.chdir("/tmp");
+      process.env["FOREMAN_CONFIG"] = join(repoRoot, "e2e", "config.jsonc");
+      expect(yield* loadPollInterval()).toBe(5);
+    }),
+  );
 
-  const intakeModelOf = (contents: string) => {
-    const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
-    writeFileSync(file, contents);
-    process.env["FOREMAN_CONFIG"] = file;
-    return Effect.gen(function* () {
-      return (yield* Settings).intakeModel;
-    }).pipe(
-      Effect.provide(Layer.fresh(settingsLayer).pipe(Layer.provide(Layer.fresh(Paths.layer)))),
-      Effect.runPromise,
-    );
-  };
+  it.live("a missing config file loads every default", () =>
+    Effect.gen(function* () {
+      process.env["FOREMAN_CONFIG"] = join(
+        mkdtempSync(join(tmpdir(), "foreman-config-")),
+        "absent.jsonc",
+      );
+      expect(yield* loadPollInterval()).toBe(60);
+    }),
+  );
 
-  test("a missing config file loads every default", async () => {
-    process.env["FOREMAN_CONFIG"] = join(
-      mkdtempSync(join(tmpdir(), "foreman-config-")),
-      "absent.jsonc",
-    );
-    expect(await loadPollInterval()).toBe(60);
-  });
+  it.live("pacing defaults to today's rule, and an account overrides one number", () =>
+    Effect.gen(function* () {
+      const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
+      writeFileSync(
+        file,
+        '{ "pacing": { "accounts": { "openai subscription": { "marginPercent": 4 } } } }',
+      );
+      process.env["FOREMAN_CONFIG"] = file;
+      const paces = yield* Effect.gen(function* () {
+        const config = yield* Settings;
+        return [config.paceOf("anthropic subscription"), config.paceOf("openai subscription")];
+      }).pipe(
+        Effect.provide(Layer.fresh(settingsLayer).pipe(Layer.provide(Layer.fresh(Paths.layer)))),
+      );
+      expect(paces).toEqual([
+        { freeSharePercent: 10, marginPercent: 0 },
+        { freeSharePercent: 10, marginPercent: 4 },
+      ]);
+    }),
+  );
 
-  test("a config file that does not parse still fails", async () => {
-    const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
-    writeFileSync(file, "{ not json");
-    process.env["FOREMAN_CONFIG"] = file;
-    expect(loadPollInterval()).rejects.toThrow();
-  });
-
-  test("intake.model defaults to opus", async () => {
-    expect(await intakeModelOf("{}")).toBe("opus");
-  });
-
-  test("intake.model reads the configured model", async () => {
-    expect(await intakeModelOf('{ "intake": { "model": "sonnet" } }')).toBe("sonnet");
-  });
+  it.live("a config file that does not parse still fails", () =>
+    Effect.gen(function* () {
+      const file = join(mkdtempSync(join(tmpdir(), "foreman-config-")), "config.jsonc");
+      writeFileSync(file, "{ not json");
+      process.env["FOREMAN_CONFIG"] = file;
+      yield* Effect.flip(loadPollInterval());
+    }),
+  );
 });

@@ -1,8 +1,8 @@
+import { protectedDetails, protectedHoldOf } from "./protected-hold.ts";
 import { DateTime, Match, Option } from "effect";
 import { VIEWS, type Action, type ViewName } from "./view-names.ts";
 import type {
   Active,
-  Ask,
   Climbing,
   DecisionCause,
   FleetState,
@@ -14,7 +14,8 @@ import type {
 import { reviewedBy } from "./lap.ts";
 import { blockOf } from "./pipeline.ts";
 import { exhausted, type Allowance } from "./quota.ts";
-import { breakLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
+import { idleText } from "./dispatcher/idle.ts";
+import { breakLabel, holdLabel, idleLabel, resetsLabel, usedLabel } from "./format.ts";
 import { askOf, type Worker } from "./fleet.ts";
 import { diagnosticIntent, failuresOf, needsYou, type EpicProgress, type Item } from "./records.ts";
 
@@ -34,7 +35,6 @@ const COLUMNS = [
   "review",
   "landed",
   "decisions",
-  "asks",
   "yours",
   "held",
   "unreviewed",
@@ -42,6 +42,7 @@ const COLUMNS = [
   "orphans",
   "target",
   "quota",
+  "idle",
 ] as const;
 export type ColumnName = (typeof COLUMNS)[number];
 
@@ -128,8 +129,6 @@ export interface ColumnRow {
   readonly unreviewed: Unreviewed | undefined;
   /** The overtaken branch behind a stale row, whose review could not land. */
   readonly stale: StaleRow | undefined;
-  /** The step an asks row is waiting for approval; see `Ask`. */
-  readonly ask: Ask | undefined;
   /** The account behind a quota row, whose every window the preview reads. */
   readonly provider: Provider | undefined;
   /** The project's preview script, on a row whose task has a worktree for it to serve. */
@@ -154,7 +153,7 @@ export interface ColumnRow {
  * take back. `unassign` only reaches a row whose
  * open review run has no live reviewer behind it.
  *
- * `yours` takes no answer key, and that is the design rather than an omission.
+ * An ordinary park has no answer action. A protected park takes a decision on its patch.
  * A task waits there because a question about it is unanswered, and a single
  * key to put it back would hand the next agent the same unanswered question —
  * the exact failure the column exists to prevent. It leaves when the operator
@@ -169,11 +168,7 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   review: ["focus", "preview", "kill", "intervene", "descend", "release"],
   landed: [],
   decisions: ["retry", "takeOver", "intervene", "release", "close", "unassign"],
-  // An ask takes approval, or a return to the author where a review put it
-  // here. Release and kill stay on the
-  // column the work is in, where they already apply.
-  asks: ["approve", "reject"],
-  yours: ["intervene", "descend", "unassign"],
+  yours: ["approve", "return", "intervene", "descend", "unassign"],
   // The fix is reopening a space for the project — an edit outside the
   // screen. Restoring resumes the pipeline as-is because everything is
   // derived from the world.
@@ -192,6 +187,8 @@ const ACTIONS: Record<ColumnName, ReadonlyArray<Action>> = {
   // rung on another account — which is a key on that task, in the queue, not
   // on the row naming the account.
   quota: [],
+  // The remedy is outside the screen: queue work, unblock it, or wait.
+  idle: [],
 };
 
 /**
@@ -206,8 +203,10 @@ const DECISION_ACTIONS: Record<DecisionKind, ReadonlyArray<Action>> = {
   "author vanished": ["retry", "takeOver", "intervene", "release"],
   "reviewer vanished": ["retry", "takeOver", "intervene", "release"],
   "orphaned workspace": ["intervene", "close", "unassign"],
-  // A one-shot action cannot clear the running dispatcher's failure tally.
-  "dispatch failed": [],
+  // Only retry ends the run of failures in the task's log, so the task is
+  // offered again. Release changes nothing on a task the queue already holds,
+  // and an intervention neither ends the run nor runs without a branch's work.
+  "dispatch failed": ["retry"],
   // No retry: nothing says which block the task would go to. The operator
   // releases it to the queue, or sends an agent at it by hand.
   "exit gone": ["release", "intervene"],
@@ -222,6 +221,9 @@ export const actionsFor = (
   row: ColumnRow | undefined,
 ): ReadonlyArray<Action> => {
   if (!row) return [];
+  if (column === "yours" && protectedHoldOf(row.ready?.parked) !== undefined) {
+    return ["approve", "return"];
+  }
   // An epic has no branch and no worker, so every action is meaningless on it.
   if (row.task?.type === "epic") return [];
   const actions =
@@ -236,6 +238,7 @@ export const actionsFor = (
 
   return actions.filter((action) =>
     Match.value(action).pipe(
+      Match.whenOr("approve", "return", () => false),
       Match.when("takeOver", () => row.worker !== undefined),
       Match.when("focus", () => row.worker !== undefined),
       Match.when(
@@ -272,8 +275,6 @@ export const actionsFor = (
       ),
       Match.when("onboard", () => row.project !== undefined && row.reason === "dirty"),
       Match.when("adopt", () => row.unreviewed !== undefined),
-      Match.when("approve", () => row.ask !== undefined),
-      Match.when("reject", () => row.ask?.sendBack !== undefined),
       Match.when("preview", () => row.preview !== undefined),
       Match.exhaustive,
     ),
@@ -290,19 +291,22 @@ const rowsFor = (column: ColumnName, state: FleetState): ReadonlyArray<ColumnRow
     Match.when("review", () => state.review.map((active) => activeRow(active, "review", state))),
     Match.when("landed", () => state.landed.map((task) => landedRow(task, state))),
     Match.when("decisions", () => state.decisions.map((active) => decisionRow(active, state))),
-    Match.when("asks", () => state.asks.map(askRow)),
     Match.when("yours", () => state.yours.map((task) => yoursRow(task, state))),
     Match.when("held", () => state.held.map(heldRow)),
     Match.when("unreviewed", () => state.unreviewed.map(unreviewedRow)),
     Match.when("stale", () => state.stale.map(staleRow)),
     Match.when("orphans", () => state.orphans.map(orphanRow)),
     Match.when("target", () => rowsForTarget(state)),
+    Match.when("idle", () => (state.idle === undefined ? [] : [idleRow(state.idle)])),
     // Only the spent accounts and those on break. One with room left is the ordinary case rather
     // than news, and a permanent row per provider would push the work that
     // needs a person down the column.
     Match.when("quota", () =>
       state.providers
-        .filter((provider) => exhausted(provider) || provider.onBreak !== undefined)
+        .filter(
+          (provider) =>
+            exhausted(provider) || provider.onBreak !== undefined || provider.holds.length > 0,
+        )
         .map(quotaRow),
     ),
     Match.exhaustive,
@@ -323,6 +327,8 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
   if (view === "quota") return state.providers.map(quotaRow);
   if (view !== "attention") return rowsFor(view, state);
   return [
+    // Nothing is running, so nothing below competes with it for the operator.
+    ...rowsFor("idle", state),
     ...rowsFor("decisions", state),
     // A live agent waiting on a person holds its slot until somebody answers.
     ...(["working", "review"] as const).flatMap((column) =>
@@ -330,7 +336,6 @@ export const rowsForView = (view: ViewName, state: FleetState): ReadonlyArray<Co
         .filter(({ worker }) => askOf(worker) !== undefined)
         .map((active) => attentionRow("blocked")(activeRow(active, column, state))),
     ),
-    ...rowsFor("asks", state),
     ...rowsFor("yours", state).map(attentionRow("needs you")),
     ...rowsFor("stale", state),
     ...rowsFor("unreviewed", state),
@@ -388,7 +393,6 @@ export const queueRow = (task: Item): ColumnRow => ({
   reason: undefined,
   unreviewed: undefined,
   stale: undefined,
-  ask: undefined,
   cause: undefined,
   provider: undefined,
   preview: undefined,
@@ -409,7 +413,6 @@ const epicRow = ({ epic, children }: EpicProgress): ColumnRow => ({
   reason: undefined,
   unreviewed: undefined,
   stale: undefined,
-  ask: undefined,
   cause: undefined,
   provider: undefined,
   preview: undefined,
@@ -420,13 +423,22 @@ const epicRow = ({ epic, children }: EpicProgress): ColumnRow => ({
 // A parked task with a branch behind it is a resumption: the author committed
 // and the task returned. Marked rather than counted, because the commit count
 // is a read per branch per tick to say what "resume" already says.
-const yoursRow = (task: Item, state: FleetState): ColumnRow => ({
-  ...queueRow(task),
-  column: "yours",
-  label: `${task.project}  ${state.resumable.has(task.id) ? "resume  " : ""}${task.title}`,
-  hasWork: state.resumable.has(task.id),
-  committed: state.committed.has(task.id),
-});
+const yoursRow = (task: Item, state: FleetState): ColumnRow => {
+  const hold = protectedHoldOf(task.parked);
+  return {
+    ...queueRow(task),
+    column: "yours",
+    label: `${task.project}  ${state.resumable.has(task.id) ? "resume  " : ""}${task.title}`,
+    detail:
+      hold !== undefined
+        ? protectedDetails(hold)
+        : task.parked === undefined
+          ? undefined
+          : parkOf(task.parked),
+    hasWork: state.resumable.has(task.id),
+    committed: state.committed.has(task.id),
+  };
+};
 
 // The kind is shown rather than the project: in the middle columns the question
 // is which model is on the work, and the project is already visible upstream.
@@ -437,12 +449,6 @@ const activeRow = (
 ): ColumnRow => {
   const placement = state.placed.find((entry) => entry.task.id === task.id)?.placement;
   const step = placement === undefined ? undefined : blockOf(placement);
-  // A claim between two agents waits at the gates before the next one; the
-  // step a gate holds is what explains why no agent is running.
-  const held =
-    placement?._tag === "At" && placement.state === "waiting"
-      ? placement.gates.map((gate) => gate.step)
-      : [];
   return {
     column,
     key: task.id,
@@ -452,11 +458,7 @@ const activeRow = (
     // sign of whether anybody is on it.
     detail: joined([
       askOf(worker),
-      held.length > 0
-        ? `held at ${held.join(", ")}`
-        : step === undefined
-          ? undefined
-          : `at ${step}`,
+      step === undefined ? undefined : `at ${step}`,
       worker === undefined ? idleOf(task, state) : undefined,
       reviewHold,
       holdOf(task, state),
@@ -468,7 +470,6 @@ const activeRow = (
     reason: undefined,
     unreviewed: undefined,
     stale: undefined,
-    ask: undefined,
     cause: undefined,
     provider: undefined,
     // A preview serves the task's worktree, so a task in the operator's checkout has none.
@@ -493,7 +494,6 @@ const landedRow = (task: Item, state: FleetState): ColumnRow => ({
   reason: undefined,
   unreviewed: undefined,
   stale: undefined,
-  ask: undefined,
   cause: undefined,
   provider: undefined,
   preview: undefined,
@@ -522,7 +522,6 @@ const decisionRow = ({ task, worker, kind, cause }: Active, state: FleetState): 
   reason: undefined,
   unreviewed: undefined,
   stale: undefined,
-  ask: undefined,
   cause,
   provider: undefined,
   preview: undefined,
@@ -551,9 +550,20 @@ const decisionWhy = (
 /** Why a task at a landing did not land, in one line, when its last attempt said. */
 const holdOf = (task: Item, state: FleetState): string | undefined => {
   const why = state.landingHolds.get(task.id);
-  if (why === undefined) return undefined;
-  const line = why.trim().replace(/\s+/g, " ");
-  return `landing held: ${line.length > 240 ? `${line.slice(0, 239)}…` : line}`;
+  return why === undefined ? undefined : `landing held: ${oneLine(why)}`;
+};
+
+/**
+ * Why a task is parked for the operator, in one line. A park reason leads with
+ * the blocked exit and its summary, then the agent's notes after a blank line,
+ * so the first paragraph is the why.
+ */
+const parkOf = (reason: string): string => oneLine(reason.trim().split(/\n\s*\n/)[0] ?? reason);
+
+/** Text on one line, cut to fit a row's second line. */
+const oneLine = (text: string): string => {
+  const line = text.trim().replace(/\s+/g, " ");
+  return line.length > 240 ? `${line.slice(0, 239)}…` : line;
 };
 
 const idleOf = (task: Item, state: FleetState): string | undefined =>
@@ -575,40 +585,6 @@ const joined = (parts: ReadonlyArray<string | undefined>): string | undefined =>
  * what the operator has to look in to decide: nothing else records what the
  * worktree still holds.
  */
-/**
- * A step the policy holds for approval. The detail says what approving starts,
- * because the operator is deciding whether that work should run, not whether
- * the task exists.
- */
-const askRow = (ask: Ask): ColumnRow => ({
-  column: "asks",
-  key: ask.task.id,
-  label: `${ask.step}  ${ask.task.title}`,
-  detail: askDetail(ask),
-  task: undefined,
-  ready: undefined,
-  worker: undefined,
-  project: ask.task.project,
-  reason: undefined,
-  unreviewed: undefined,
-  stale: undefined,
-  ask,
-  cause: undefined,
-  provider: undefined,
-  preview: undefined,
-  hasWork: false,
-  committed: false,
-});
-
-const askDetail = ({ step, rung }: Ask): string =>
-  step === "land"
-    ? `reviewed by ${rung ?? "?"} and approved; approve to land it`
-    : step === "publish"
-      ? `reviewed by ${rung ?? "?"} and approved; approve to push it and open its pull request`
-      : step === "review"
-        ? `authored by ${rung ?? "?"}; approve to start the review`
-        : `approve to start the ${step}`;
-
 const orphanRow = (worker: Worker): ColumnRow => ({
   column: "orphans",
   key: worker.task,
@@ -621,7 +597,6 @@ const orphanRow = (worker: Worker): ColumnRow => ({
   reason: undefined,
   unreviewed: undefined,
   stale: undefined,
-  ask: undefined,
   cause: undefined,
   provider: undefined,
   preview: undefined,
@@ -650,7 +625,6 @@ const targetRedRow = (project: string, output: string): ColumnRow => {
     reason: undefined,
     unreviewed: undefined,
     stale: undefined,
-    ask: undefined,
     cause: undefined,
     provider: undefined,
     preview: undefined,
@@ -659,8 +633,47 @@ const targetRedRow = (project: string, output: string): ColumnRow => {
   };
 };
 
-const rowsForTarget = (state: FleetState): ReadonlyArray<ColumnRow> =>
-  [...state.targetRed].map(([project, output]) => targetRedRow(project, output));
+/**
+ * The fleet sitting idle, with the reason and what the operator can do.
+ * The row names no task: it is the whole fleet that waits.
+ */
+const idleRow = ({ why, since }: NonNullable<FleetState["idle"]>): ColumnRow => {
+  const { reason, remedy } = idleText(why);
+  return {
+    column: "idle",
+    key: "idle",
+    label: `fleet idle  ${reason}`,
+    detail: `${remedy}  ·  idle ${idleLabel(since, new Date())}`,
+    task: undefined,
+    ready: undefined,
+    worker: undefined,
+    project: undefined,
+    reason: undefined,
+    unreviewed: undefined,
+    stale: undefined,
+    cause: undefined,
+    provider: undefined,
+    preview: undefined,
+    hasWork: false,
+    committed: false,
+  };
+};
+
+/**
+ * One project whose last push to its forge failed. The merge stands; the forge
+ * is behind the landing target until a later landing's push succeeds.
+ */
+const forgeStalledRow = (project: string, reason: string): ColumnRow => ({
+  ...targetRedRow(project, reason),
+  key: `forge ${project}`,
+  label: "forge behind",
+  detail: `${project}: ${reason}`,
+});
+
+const rowsForTarget = (state: FleetState): ReadonlyArray<ColumnRow> => [
+  ...[...state.targetRed].map(([project, output]) => targetRedRow(project, output)),
+  ...[...state.forgeStalled].map(([project, reason]) => forgeStalledRow(project, reason)),
+];
 
 const heldRow = (held: Held): ColumnRow => ({
   column: "held",
@@ -676,7 +689,6 @@ const heldRow = (held: Held): ColumnRow => ({
   reason: held.reason,
   unreviewed: undefined,
   stale: undefined,
-  ask: undefined,
   cause: undefined,
   provider: undefined,
   preview: undefined,
@@ -696,13 +708,15 @@ const heldRow = (held: Held): ColumnRow => ({
 const quotaRow = (provider: Provider): ColumnRow => {
   const name = `${provider.account}${provider.plan === undefined ? "" : ` [${provider.plan}]`}`;
   const news =
-    provider.unreadable !== undefined
-      ? "unreadable"
-      : exhausted(provider)
-        ? "out of quota"
-        : provider.onBreak !== undefined
-          ? "on break"
-          : "";
+    provider.holds.length > 0
+      ? "on hold"
+      : provider.unreadable !== undefined
+        ? "unreadable"
+        : exhausted(provider)
+          ? "out of quota"
+          : provider.onBreak !== undefined
+            ? "on break"
+            : "";
   // A reviewer may share a rung's name, so it is named as one.
   const seats = [...provider.rungs, ...provider.reviewers.map((name) => `reviewer ${name}`)];
   const stopped = exhausted(provider) && seats.length > 0 ? `  ·  stops: ${seats.join(", ")}` : "";
@@ -711,10 +725,12 @@ const quotaRow = (provider: Provider): ColumnRow => {
     key: provider.account,
     label: news.length > 0 ? `${news}  ${name}` : name,
     detail:
-      provider.unreadable ??
-      `${provider.allowances.map(windowLabel).join("  ·  ")}${stopped}${
-        provider.onBreak === undefined ? "" : `  ·  ${breakLabel(provider.onBreak)}`
-      }`,
+      provider.holds.length > 0
+        ? provider.holds.map((hold) => holdLabel(hold)).join("  ·  ")
+        : (provider.unreadable ??
+          `${provider.allowances.map(windowLabel).join("  ·  ")}${stopped}${
+            provider.onBreak === undefined ? "" : `  ·  ${breakLabel(provider.onBreak)}`
+          }`),
     task: undefined,
     ready: undefined,
     worker: undefined,
@@ -722,7 +738,6 @@ const quotaRow = (provider: Provider): ColumnRow => {
     reason: undefined,
     unreviewed: undefined,
     stale: undefined,
-    ask: undefined,
     cause: undefined,
     provider,
     preview: undefined,
@@ -748,7 +763,6 @@ const unreviewedRow = (branch: Unreviewed): ColumnRow => ({
   reason: undefined,
   unreviewed: branch,
   stale: undefined,
-  ask: undefined,
   cause: undefined,
   provider: undefined,
   preview: undefined,
@@ -773,7 +787,6 @@ const staleRow = (branch: StaleRow): ColumnRow => ({
   reason: undefined,
   unreviewed: undefined,
   stale: branch,
-  ask: undefined,
   cause: undefined,
   provider: undefined,
   preview: undefined,
@@ -790,16 +803,15 @@ const staleRow = (branch: StaleRow): ColumnRow => ({
  * checks of any other head say nothing about the merge. `waiting` is absent
  * when nothing outside foreman holds the merge: foreman merges at its next
  * tick, or the PR already merged or closed, or a failed check returns the task.
- * It is `you` while a land gate asks, and `github` while a land gate denies
- * the merge, so a person merges it on GitHub. Both come from the plan's own
- * gate decision (`FleetState.merging`), scope modes included.
+ * It is `github` while the plan does not merge it, so a person merges it on
+ * GitHub. That comes from the plan's own decision (`FleetState.merging`).
  */
 export interface PullRequestView {
   readonly number: number;
   readonly url: string;
   readonly state: "open" | "merged" | "closed";
   readonly checks: "pending" | "passing" | "failing" | undefined;
-  readonly waiting: "checks" | "you" | "github" | undefined;
+  readonly waiting: "checks" | "github" | undefined;
 }
 
 export const pullRequestView = (state: FleetState, task: string): PullRequestView | undefined => {
@@ -823,17 +835,14 @@ export const pullRequestView = (state: FleetState, task: string): PullRequestVie
           : reading.checks.verdict === "fail"
             ? "failing"
             : "passing";
-      const asked = state.asks.some((ask) => ask.task.id === task && ask.step === "land");
       const waiting =
         checks === "pending"
           ? "checks"
           : checks === "failing"
             ? undefined
-            : asked
-              ? "you"
-              : state.merging.has(task)
-                ? undefined
-                : "github";
+            : state.merging.has(task)
+              ? undefined
+              : "github";
       return { ...opened(reading.pr), checks, waiting };
     }
   }

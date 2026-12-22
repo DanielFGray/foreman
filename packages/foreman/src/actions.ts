@@ -67,6 +67,13 @@ export const performClose = (dispatcher: Dispatcher["Service"], row: ColumnRow) 
 export const performFocus = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.worker ? dispatcher.focus(row.worker) : undefined;
 
+export const performProtectionDecision = (
+  dispatcher: Dispatcher["Service"],
+  row: ColumnRow,
+  decision: "approve" | "return",
+  hold: string,
+) => (row.ready ? dispatcher.decideProtection(row.ready.id, decision, hold) : undefined);
+
 export const performDescend = (dispatcher: Dispatcher["Service"], row: ColumnRow) => {
   const target = row.task ?? row.ready;
   return target ? dispatcher.descend(target) : undefined;
@@ -82,12 +89,6 @@ export const performOnboard = (dispatcher: Dispatcher["Service"], row: ColumnRow
 
 export const performAdopt = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.unreviewed ? dispatcher.adopt(row.unreviewed) : undefined;
-
-export const performApprove = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
-  row.ask ? dispatcher.approve(row.ask) : undefined;
-
-export const performReject = (dispatcher: Dispatcher["Service"], row: ColumnRow, notes: string) =>
-  row.ask?.sendBack ? dispatcher.reject(row.ask, notes) : undefined;
 
 export const performPreview = (dispatcher: Dispatcher["Service"], row: ColumnRow) =>
   row.worker && row.preview ? dispatcher.preview(row.worker, row.preview) : undefined;

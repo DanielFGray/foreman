@@ -1,6 +1,8 @@
 import { DateTime, Duration } from "effect";
-import { type Break, breakOf, exhausted, freeAt, type Usage } from "./quota.ts";
+import { type Break, breakOf, exhausted, freeAt, type Pace, type Usage } from "./quota.ts";
 import { accountView, type Spends } from "./account.ts";
+import { usageWallLabel } from "./ladder.ts";
+import type { WallHold } from "./wall-hold.ts";
 
 /**
  * When a window's allowance resets, as "in 37m at 11:23 PM".
@@ -36,6 +38,13 @@ export const breakLabel = (onBreak: Break, now: Date = new Date()): string =>
         `${over.window} ${usedLabel(over.usedPercent)} used, ${usedLabel(over.elapsedPercent)} elapsed`,
     )
     .join(", ")}`;
+
+/** Why a usage wall holds seats of an account with no readable quota: when it ends and what the wall said. */
+export const holdLabel = (
+  hold: Pick<WallHold, "scope" | "until" | "wall">,
+  now: Date = new Date(),
+): string =>
+  `${usageWallLabel(hold.scope)} on break until ${clockLabel(hold.until, now)}: a usage wall said "${hold.wall}"`;
 
 /**
  * How long something has been still, coarsely: "40m", "5h", "4d".
@@ -76,6 +85,8 @@ export type QuotaReading =
 export const quotaJson = (
   readings: ReadonlyArray<QuotaReading>,
   rungsOf: (account: string) => ReadonlyArray<string>,
+  paceOf: (account: string) => Pace,
+  holds: ReadonlyArray<WallHold>,
 ): string =>
   JSON.stringify(
     {
@@ -85,7 +96,12 @@ export const quotaJson = (
               ...accountFields(reading.spends),
               plan: reading.usage.plan ?? null,
               exhausted: exhausted(reading.usage),
-              breakUntil: breakOf(reading.usage, new Date())?.until.toISOString() ?? null,
+              breakUntil:
+                breakOf(
+                  reading.usage,
+                  new Date(),
+                  paceOf(reading.usage.account),
+                )?.until.toISOString() ?? null,
               rungs: rungsOf(reading.usage.account),
               freeAt: freeAt(reading.usage)?.toISOString() ?? null,
               allowances: reading.usage.allowances.map((allowance) => ({
@@ -94,7 +110,18 @@ export const quotaJson = (
                 resetsAt: allowance.resetsAt?.toISOString() ?? null,
               })),
             }
-          : { ...accountFields(reading.spends), unreadable: reading.detail },
+          : {
+              ...accountFields(reading.spends),
+              unreadable: reading.detail,
+              // One entry per scope a usage wall holds: `breakUntil` and the wall's text.
+              holds: holds
+                .filter((hold) => hold.account === accountView(reading.spends).name)
+                .map((hold) => ({
+                  scope: hold.scope._tag === "Account" ? "account" : "workspace",
+                  breakUntil: hold.until.toISOString(),
+                  wall: hold.wall,
+                })),
+            },
       ),
     },
     null,

@@ -1,32 +1,21 @@
-// The popup that a right-click on the floor opens (`menu.js` makes its items).
-// It is another copy of this mod (`part: "menu"`), so it holds its own state:
-// the item armed to confirm, and the text input of a rename. A mod's text input
-// must be made in `init` or a handler, never in `render`.
+// The popup that a right-click on the floor or a pane header opens (`menu.js` and `pane.js` make its items).
+// Each popup is a separate mod instance. Its text input must be created in
+// init or a handler because render can run more than once.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, props, run } from "herdr";
-import { doneText, refusedItems } from "./menu.js";
+import { checking, closeOverlay, openOverlay, props, run, setShared, shared } from "herdr";
+import { colourItems, doneText, ITEM_HEIGHT, refusedItems } from "./menu.js";
 import { row } from "./parts.js";
 import { reasonOf } from "./reason.js";
 import { UiClient } from "./rpc.js";
 import { sendAnswer } from "./question-send.js";
 import { showTerminal, windowTerminal } from "./show.js";
 
-const ITEM_HEIGHT = 26;
-const PAD = 12;
-const RENAME_HEIGHT = 70;
-const REFUSAL_HEIGHT = 110;
-
-// The popup's size for a menu of `count` items. A menu with a project call
-// (`calls`) has room for a refusal's text and the items that follow it.
-export const menuSize = (count, calls = false) => ({
-  width: calls ? 340 : 260,
-  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22) + (calls ? REFUSAL_HEIGHT : 0),
-});
-
 export const initMenu = (view, cx) => {
   view.armed = null;
   view.renaming = null;
+  // The space whose colour picker is open, or null for the menu's own items.
+  view.colouring = null;
   // The items a project call left in place of the menu's (`refusedItems`), and
   // whether a call is in flight.
   view.after = null;
@@ -48,7 +37,7 @@ export const initMenu = (view, cx) => {
 
 export const menuView = (t, view) => {
   const { title } = props();
-  const items = view.after ?? props().items;
+  const items = view.colouring !== null ? colourItems(view.colouring) : (view.after ?? props().items);
   if (view.renaming !== null)
     return v_flex()
       .size_full()
@@ -84,8 +73,6 @@ export const menuView = (t, view) => {
     );
 };
 
-// A click on an item: one that needs a confirm arms first, a rename opens its
-// input, the rest run and close the popup.
 const pick = (view, item, cx) => {
   if (item.confirm !== undefined && view.armed !== item.id) {
     view.armed = item.id;
@@ -95,6 +82,17 @@ const pick = (view, item, cx) => {
   const { act } = item;
   if (act.do === "none") return;
   if (act.do === "project") return callProject(view, act, cx);
+  if (act.do === "colours") {
+    view.colouring = act.space;
+    cx.notify();
+    return;
+  }
+  // The shared store is what the avatar colours read (`move-pane-view.js`).
+  if (act.do === "colour") {
+    setShared("space.colors", { ...(shared("space.colors") ?? {}), [act.space]: act.colour });
+    close();
+    return;
+  }
   if (act.do === "rename") {
     view.renaming = act;
     view.input.set_value(act.current);
@@ -115,6 +113,8 @@ const pick = (view, item, cx) => {
   close();
   if (act.do === "show") showTerminal(act.chip);
   else if (act.do === "window") windowTerminal(act.chip);
+  else if (act.do === "move") openMovePane(act);
+  else if (act.do === "worktree") openWorktree(act);
   else run(act.command, act.args);
 };
 
@@ -140,5 +140,28 @@ const callProject = (view, act, cx) => {
     cx.notify();
   });
 };
+
+// The move-pane overlay (`move-pane-view.js`), placed like herdr-app's own.
+const openMovePane = (act) =>
+  openOverlay({
+    mod: "factory",
+    kind: "popup",
+    at: "top",
+    offset: 40,
+    width: 420,
+    height: 0.7,
+    props: { part: "move-pane", terminal: act.terminal, pane: act.pane },
+  });
+
+// herdr-app's shipped worktree dialog, which owns the worktree rules (root,
+// folder layout, branch slug, remove checks): `{ space, action }`, or
+// `{ folder, action }` for a project with no open space.
+const openWorktree = ({ do: _do, ...worktree }) =>
+  openOverlay({
+    mod: "worktree",
+    kind: "dialog",
+    ...(worktree.action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
+    props: worktree,
+  });
 
 const close = () => closeOverlay(props().overlay);

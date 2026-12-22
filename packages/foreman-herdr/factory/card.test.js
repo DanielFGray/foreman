@@ -17,9 +17,23 @@ const box = (tokens, extra = {}) => ({
   tokens,
   stopped: [],
   unreachable: null,
+  stalls: {},
   ...extra,
 });
 const stat = (node, perHour) => ({ project: "foreman", node, passed: 1, perHour, time: null });
+
+describe("cardOf stalls", () => {
+  test("a card carries its box's stall lines", () => {
+    const stalls = {
+      author: { _tag: "output-full", waitsOn: "review" },
+      review: { _tag: "working" },
+    };
+    expect(cardOf(box([], { stalls }), null, null, [], null).stalls).toEqual([
+      { stage: "author", text: "author: output full: waits on review", stopped: true },
+      { stage: "review", text: "review: working", stopped: false },
+    ]);
+  });
+});
 
 describe("beltOf", () => {
   test("with a drawing: blocked, queued, then agent, check and landing blocks in drawing order", () => {

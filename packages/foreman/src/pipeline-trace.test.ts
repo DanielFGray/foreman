@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { spendsUnder } from "./scratch-store.ts";
 import type { Ladder } from "./ladder.ts";
 import { type Pipeline } from "./pipeline.ts";
@@ -115,5 +115,56 @@ describe("a command block offers its own exits", () => {
     const last = trace.steps.at(-1)!;
     expect(last.placement).toMatchObject({ _tag: "At", node: { id: "notify" } });
     expect(last.offers).toEqual(["sent"]);
+  });
+});
+
+describe("a route that goes on past its land", () => {
+  const pipeline: Pipeline = {
+    nodes: [
+      { kind: "source", id: "queue", filter: "", next: "branch" },
+      { kind: "branch", id: "branch", next: "author" },
+      {
+        kind: "agent",
+        id: "author",
+        role: "author",
+        model: "ladder",
+        exits: [{ id: "done", name: "done", to: "land" }],
+      },
+      { kind: "land", id: "land", exits: [{ id: "landed", name: "landed", to: "smoke" }] },
+      {
+        kind: "command",
+        id: "smoke",
+        of: "check",
+        set: { command: "bun run smoke" },
+        exits: [
+          { id: "passed", name: "passed", to: "finished" },
+          { id: "failed", name: "failed", to: "held" },
+        ],
+      },
+      { kind: "done", id: "finished" },
+      { kind: "park", id: "held" },
+    ],
+  };
+
+  test("a landed task goes on to the check after the land, at the tip it landed as", () => {
+    const trace = traceOf(REQUEST.task, ["exit:done", "landed"], { ...RULES, pipeline });
+    expect(trace.refused).toBeUndefined();
+    const [handedOff, landed] = trace.steps.slice(-2);
+    expect(landed!.placement).toMatchObject({ _tag: "At", node: { id: "smoke" } });
+    expect(landed!.tip).toBe(handedOff!.tip);
+    expect(landed!.offers).toEqual(["passed", "failed"]);
+  });
+
+  test("a passed check ends the route at the done after the land, and a failed one parks it", () => {
+    const trace = traceOf(REQUEST.task, ["exit:done", "landed", "passed", "landed"], {
+      ...RULES,
+      pipeline,
+    });
+    expect(trace.refused).toBeUndefined();
+    expect(trace.steps.at(-2)!.placement).toMatchObject({ _tag: "At", node: { id: "finished" } });
+    expect(trace.steps.at(-1)!.placement).toEqual({ _tag: "Outside" });
+
+    const failed = traceOf(REQUEST.task, ["exit:done", "landed", "failed"], { ...RULES, pipeline });
+    expect(failed.steps.at(-1)!.placement).toEqual({ _tag: "Parked", node: "held" });
   });
 });

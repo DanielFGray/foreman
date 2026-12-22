@@ -321,7 +321,102 @@ export const MIGRATIONS = Migrator.fromRecord({
     const sql = yield* SqlClient;
     for (const statement of SCHEDULE_FIRINGS) yield* sql.unsafe(statement);
   }),
+  // A land block's landing is a run of its own when the route goes on past it:
+  // closed, with the exit it names and the commit that holds the work on the
+  // target, so placement walks on from the land as it does from a check.
+  // SQLite cannot alter a CHECK, so the table is rebuilt as in `0004_exits`.
+  "0021_land_runs": withViewsRebuilt(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql.unsafe(`PRAGMA defer_foreign_keys = ON`);
+      const columns = yield* sql.unsafe<{ name: string }>(
+        `SELECT name FROM pragma_table_info('runs')`,
+      );
+      const list = columns.map((column) => `"${column.name}"`).join(", ");
+      yield* sql.unsafe(RUNS_LANDS.replace("CREATE TABLE runs (", "CREATE TABLE runs_next ("));
+      yield* sql.unsafe(`INSERT INTO runs_next (${list}) SELECT ${list} FROM runs`);
+      yield* sql.unsafe(`DROP TABLE runs`);
+      yield* sql.unsafe(`ALTER TABLE runs_next RENAME TO runs`);
+      yield* sql.unsafe(`CREATE INDEX idx_runs_task ON runs(task)`);
+    }),
+  ),
+  // A correction round is a run of its own, but the lap's build run carries its
+  // rounds, tokens and outcome: counted as a slice it would double the model's
+  // slices and success rate. `run_identity` leaves it out, as it leaves checks,
+  // and the views are rebuilt around it.
+  "0022_rounds_are_no_slices": withViewsRebuilt(Effect.void),
+  // A heavy run names its directory within the checkout (`git rev-parse --show-prefix`): one tree holds many packages, and a green run of a command in one is no evidence for the same command in another. A row without it never matches a reuse.
+  "0023_heavy_run_prefix": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('heavy_runs')`,
+    );
+    if (!columns.some((column) => column.name === "prefix")) {
+      yield* sql.unsafe(`ALTER TABLE heavy_runs ADD COLUMN prefix TEXT`);
+    }
+  }),
+  // A spelling is a name one harness reports, so an alias belongs to that
+  // harness: `claude-opus-5-5` is the claude harness's spelling of `opus`, and
+  // antigravity's own model of the same name. The harness is the model row's.
+  "0024_alias_per_harness": withViewsRebuilt(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const columns = yield* sql.unsafe<{ name: string }>(
+        `SELECT name FROM pragma_table_info('aliases')`,
+      );
+      if (columns.some((column) => column.name === "harness")) return;
+      yield* sql.unsafe(`CREATE TABLE aliases_next (
+        harness TEXT NOT NULL,
+        alias   TEXT NOT NULL,
+        model   TEXT NOT NULL REFERENCES models(model),
+        PRIMARY KEY (harness, alias)
+      )`);
+      yield* sql.unsafe(`INSERT INTO aliases_next (harness, alias, model)
+        SELECT m.harness, a.alias, a.model FROM aliases a JOIN models m ON m.model = a.model`);
+      yield* sql.unsafe(`DROP TABLE aliases`);
+      yield* sql.unsafe(`ALTER TABLE aliases_next RENAME TO aliases`);
+    }),
+  ),
+  // When the run's harness last reported that its agent's turn ended. Cleared
+  // when the next turn starts; settle reads it to judge a stall from the agent
+  // instead of the screen.
+  "0025_run_turn_ended": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('runs')`,
+    );
+    if (!columns.some((column) => column.name === "turn_ended_at")) {
+      yield* sql.unsafe(`ALTER TABLE runs ADD COLUMN turn_ended_at TEXT`);
+    }
+  }),
+  // When an item moved into `done` or `canceled`; NULL while it is in neither.
+  // Nothing recorded that time for rows already closed, so they take their last
+  // change: late for one edited after it closed. Triggers hold the rule, so a process built before the column follows it too.
+  "0026_item_closed_at": Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const columns = yield* sql.unsafe<{ name: string }>(
+      `SELECT name FROM pragma_table_info('items')`,
+    );
+    if (!columns.some((column) => column.name === "closed_at")) {
+      yield* sql.unsafe(`ALTER TABLE items ADD COLUMN closed_at TEXT`);
+      yield* sql.unsafe(
+        `UPDATE items SET closed_at = updated_at WHERE status IN ('done', 'canceled')`,
+      );
+    }
+    for (const statement of CLOSED_AT_TRIGGERS) yield* sql.unsafe(statement);
+  }),
 });
+
+const CLOSED_AT_TRIGGERS = [
+  `CREATE TRIGGER IF NOT EXISTS items_added_closed AFTER INSERT ON items
+    WHEN NEW.status IN ('done', 'canceled')
+    BEGIN UPDATE items SET closed_at = datetime('now') WHERE id = NEW.id; END`,
+  `CREATE TRIGGER IF NOT EXISTS items_status_closed AFTER UPDATE OF status ON items
+    WHEN (OLD.status IN ('done', 'canceled')) <> (NEW.status IN ('done', 'canceled'))
+    BEGIN UPDATE items
+      SET closed_at = CASE WHEN NEW.status IN ('done', 'canceled') THEN datetime('now') END
+      WHERE id = NEW.id; END`,
+];
 
 /**
  * Runs `rebuild` with the registry's views dropped, then recreates them.
@@ -590,6 +685,59 @@ const RUNS = `CREATE TABLE runs (
   )`;
 
 /**
+ * The runs table that `0021_land_runs` makes: every column the earlier
+ * migrations added, and a `land` run beside the `check` run. Both are a
+ * pipeline block's run, written closed with no model; a check ends `passed` or
+ * `failed`, a land with the exit it names.
+ */
+const RUNS_LANDS = `CREATE TABLE runs (
+    id                 INTEGER PRIMARY KEY,
+    project            TEXT NOT NULL,
+    task               TEXT NOT NULL,
+    slice              TEXT NOT NULL,
+    kind               TEXT,             -- NULL only for a check or a land, which run no model
+    pool               TEXT,
+    model              TEXT,
+    rung               TEXT,             -- foreman rung; NULL for a run launched by hand
+    node               TEXT,             -- the pipeline block it ran at; NULL outside a pipeline
+    work               TEXT NOT NULL CHECK (work IN ('build', 'correction', 'research', 'review', 'check', 'land')),
+    started_at         TEXT,             -- NULL for runs recorded before starts were kept
+    closed_at          TEXT DEFAULT (datetime('now')),  -- NULL while the run is open
+    outcome            TEXT CHECK (outcome IN ('committed', 'dropped', 'handed-off', 'answered')),
+    "commit"           TEXT,             -- agent: the tip its exit was named on, or the branch tip when it closed; check: the tip it ran on; land: the commit that holds the work on the target
+    ending             TEXT,             -- an exit the agent named, which may stand on an open run, or a process ending, which needs a closed one
+    rounds             INTEGER,
+    report_accurate    INTEGER CHECK (report_accurate IN (0, 1)),
+    source             TEXT NOT NULL DEFAULT 'live' CHECK (source IN ('live', 'backfill')),
+    evidence           TEXT,
+    notes              TEXT,
+    session            TEXT,
+    active_minutes     REAL,
+    input_tokens       INTEGER,
+    cache_read_tokens  INTEGER,
+    cache_write_tokens INTEGER,
+    output_tokens      INTEGER,
+    reasoning_tokens   INTEGER,
+    actual_cost_usd    REAL,
+    size               INTEGER CHECK (size >= 1),  -- 1 one file or rule, 2 one package, 3 crosses packages
+    base               TEXT,             -- direct author: the commit it started from; land: the landed commit's first parent
+    wall               TEXT,
+    turn_ended_at      TEXT,
+    fork_point         TEXT,
+    raw_model          TEXT,
+    CHECK (CASE WHEN work IN ('check', 'land')
+      THEN kind IS NULL AND pool IS NULL AND model IS NULL AND outcome IS NULL
+           AND closed_at IS NOT NULL AND ending IS NOT NULL
+      ELSE kind IS NOT NULL AND pool IS NOT NULL AND model IS NOT NULL
+           AND (closed_at IS NULL) = (outcome IS NULL) END),
+    CHECK (ending IS NULL OR closed_at IS NOT NULL OR ending NOT IN (${PROCESS_ENDINGS_SQL})),
+    CHECK (ending IS NULL
+      OR (work = 'check' AND ending IN ('passed', 'failed'))
+      OR (work <> 'check' AND ending <> '' AND ending NOT GLOB '*[^a-z-]*'
+          AND (work <> 'land' OR ending NOT IN (${PROCESS_ENDINGS_SQL}))))
+  )`;
+
+/**
  * The registry tables. Migrations update their columns and recreate the views
  * after table changes.
  */
@@ -624,8 +772,10 @@ const REGISTRY = [
     council     INTEGER NOT NULL DEFAULT 0  -- sits on the council
   )`,
   `CREATE TABLE aliases (
-    alias TEXT PRIMARY KEY,              -- spelling found in runs.model
-    model TEXT NOT NULL REFERENCES models(model)
+    harness TEXT NOT NULL,               -- the harness that reports the spelling: the target model's harness
+    alias   TEXT NOT NULL,               -- spelling found in runs.model
+    model   TEXT NOT NULL REFERENCES models(model),
+    PRIMARY KEY (harness, alias)
   )`,
   `CREATE TABLE ladder (
     rank      INTEGER PRIMARY KEY,       -- cheapest first; the order only, rewritten by every ladder write
@@ -677,8 +827,8 @@ const REGISTRY = [
     COALESCE(a.model, t.model) AS cmodel
   FROM runs t
   LEFT JOIN pool_aliases pa ON pa.alias = t.pool
-  LEFT JOIN aliases a ON a.alias = t.model
-  WHERE t.closed_at IS NOT NULL AND t.work <> 'check'`,
+  LEFT JOIN aliases a ON a.alias = t.model AND a.harness = t.kind
+  WHERE t.closed_at IS NOT NULL AND t.work NOT IN ('check', 'land', 'correction')`,
   `CREATE VIEW run_cost AS
   SELECT t.id, t.project, t.task, t.cmodel AS model, t.active_minutes,
          t.input_tokens + coalesce(t.cache_read_tokens, 0) + coalesce(t.cache_write_tokens, 0) + t.output_tokens AS total_tokens,

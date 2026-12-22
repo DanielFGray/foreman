@@ -1,6 +1,6 @@
 /**
- * What a process that runs the dispatcher needs from foreman, and the service
- * set the command line runs on too, so the two cannot be composed differently.
+ * The shared service composition for the dispatcher and one-shot commands.
+ * The dispatcher probes usage; one-shot commands read its published usage.
  *
  * The dispatcher has one way to run: inside `foreman serve` (`serve.ts`), which
  * builds a `Host` in a scope, runs its `run` supervised, and writes each
@@ -24,16 +24,19 @@ import { Paths } from "./paths.ts";
 import { publishedOf, publishedQueue } from "./published.ts";
 import { readPolicy } from "./policy-file.ts";
 import { Machine } from "./machine.ts";
-import { breakLabel } from "./format.ts";
+import { breakLabel, holdLabel } from "./format.ts";
+import { spendsName } from "./account.ts";
+import { accountsWithHolds, holdsOn, readWallHolds } from "./wall-hold.ts";
 import { breakOf, pacedSeats, Quota, walledSeats } from "./quota.ts";
 import { authorFor, accountsOf, rungsOn } from "./ladder.ts";
-import { queueFrom } from "./queue.ts";
-import { Registry, readLadder } from "./registry.ts";
+import { epicChainsOf, queueEntriesOf, queueFrom } from "./queue.ts";
+import { Registry, readLadder, readReviewers } from "./registry.ts";
 import { Logins } from "./logins.ts";
 import { Repository } from "./repository.ts";
 import { RepositoryError } from "./errors.ts";
 import { Signals } from "./signals.ts";
 import { telemetry } from "./telemetry.ts";
+import { quotaOn } from "./quota-reading.ts";
 
 /**
  * Every service the dispatcher and the one-shot commands read.
@@ -53,28 +56,29 @@ import { telemetry } from "./telemetry.ts";
  * `store` is the one connection to the task store: Records, the registry in
  * `Settings` and run recording all read it, and a layer value is built once.
  */
-export const services = Layer.provideMerge(
-  Dispatcher.Default,
-  Layer.mergeAll(
-    HcFleet,
-    settingsLayer,
-    Registry.layerSql,
-    Records.layer,
-    Prompts.Default,
-    Quota.Default,
-    Machine.Default,
-    Repository.Default,
-    Signals.live,
-    logging(),
-    telemetry.pipe(Layer.provide(settingsLayer)),
-  ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
-).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
+const servicesOn = <QE, QR>(quota: Layer.Layer<Quota, QE, QR>) =>
+  Layer.provideMerge(
+    Dispatcher.Default,
+    Layer.mergeAll(
+      HcFleet,
+      settingsLayer,
+      Registry.layerSql,
+      Records.layer,
+      Prompts.Default,
+      quota,
+      Machine.Default,
+      Repository.Default,
+      Signals.live,
+      logging(),
+      telemetry.pipe(Layer.provide(settingsLayer)),
+    ).pipe(Layer.provideMerge(Paths.layer), Layer.provideMerge(Logins.layer)),
+  ).pipe(Layer.provideMerge(BunServices.layer), Layer.provide(store));
 
-/** What `foreman intake` needs: the policy's registry, the multiplexer, the instructions and the model. */
-export const intakeServices = Layer.mergeAll(HcFleet, Prompts.Default, settingsLayer).pipe(
-  Layer.provideMerge(Paths.layer),
-  Layer.provideMerge(BunServices.layer),
-);
+/** One-shot CLI commands read the running serve's published quota. */
+export const services = servicesOn(quotaOn(Quota.Default));
+
+/** The supervised dispatcher is the sole live prober. */
+const hostServices = servicesOn(Quota.Default);
 
 /** What `foreman project add` needs: git, to read a checkout and its remote, and the multiplexer, to tell a worker's terminal from the operator's. */
 export const projectServices = Layer.merge(Repository.Default, HcFleet);
@@ -83,9 +87,20 @@ export const projectServices = Layer.merge(Repository.Default, HcFleet);
 export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Registry.layerSql).pipe(
   Layer.provideMerge(Paths.layer),
   Layer.provideMerge(BunServices.layer),
-  Layer.provide(store),
+  Layer.provideMerge(store),
   Layer.provide(Logins.layer),
 );
+
+/**
+ * What `foreman intake` needs: the store's registry, the quota reading that
+ * refuses a held rung, the multiplexer and the instructions.
+ */
+export const intakeServices = Layer.mergeAll(
+  quotaOn(Quota.Default),
+  HcFleet,
+  Prompts.Default,
+  settingsLayer,
+).pipe(Layer.provideMerge(storeServices));
 
 /**
  * Services the UI server's handlers need for the life of serve. No long-lived
@@ -119,16 +134,16 @@ export const uiServicesOn = <E, R, QE, QR, SE, SR, LE, LR>(
     Layer.provideMerge(logins),
   );
 
-/** The services of `uiServicesOn` over hc, the providers' own quota endpoints and this machine's logins. */
-export const uiServices = uiServicesOn(HcFleet, Quota.Default, store, Logins.layer);
+/** The UI services over hc, serve's published quota and this machine's logins. */
+export const uiServices = uiServicesOn(HcFleet, quotaOn(Quota.Default), store, Logins.layer);
 
 /**
- * The queue in the order the fleet would dispatch it, for one project or for
- * every registered project that takes work, with the epics it falls under.
+ * The work queue and the task list for one project or for every registered
+ * project that takes work, with the epics they fall under.
  *
  * `queueFrom` is the tick's own split, so this and a tick cannot disagree,
- * with one exception: a task whose dispatch failed twice is held out by the
- * dispatcher's in-process tally, which this read does not see.
+ * with one exception: a task whose dispatches keep failing is held out by the
+ * tally in its log, which this read does not take.
  */
 export const queueOf = (project: Option.Option<string>) =>
   Effect.gen(function* () {
@@ -144,63 +159,106 @@ export const queueOf = (project: Option.Option<string>) =>
     });
     const ready = yield* records.ready(project);
     const epics = yield* records.epicsOver(ready);
-    const { queue } = queueFrom({
+    const entries = yield* queueEntriesOf(policy.queue, records.lookup);
+    const chains = yield* epicChainsOf(ready, records.lookup, entries);
+    const split = queueFrom({
       ready,
       ladder: yield* readLadder,
       projects,
       epics,
       failed: new Set(),
-      next: policy.next,
+      entries,
+      chains,
       now: new Date(),
     });
-    return { queue, epics };
+    return { ...split, entries, epics, policy };
   });
 
 /**
- * Why no author starts, when the break of an account holds the next one back:
- * one line naming each account on break, its end and the windows behind it.
- * Empty when nothing is held. An account foreman cannot read has no break.
+ * Why no author starts, when the break of an account or a usage wall's hold
+ * holds the next one back: one line naming each account on break or hold, its
+ * end and the reason. Empty when nothing is held. An account foreman cannot
+ * read has no break, but a usage wall holds it (`readWallHolds`).
  *
  * The same reading and the same `authorFor` as a tick, so the line and the
- * tick agree. It reads the ladder alone, as `foreman queue` has no fleet.
+ * tick agree. It reads the registry and run history without a fleet.
  */
 export const breakNotes = Effect.gen(function* () {
   const ladder = yield* readLadder;
+  // A wall a reviewer hit holds the account's author seats too, and only the
+  // reviewers resolve a review run to its account.
+  const reviewers = yield* readReviewers;
   const quota = yield* Quota;
+  const settings = yield* Settings;
+  const records = yield* Records;
   const now = new Date();
+  const holds = yield* readWallHolds(
+    records.closedSince,
+    settings.wallHold,
+    { ladder, reviewers },
+    now,
+  );
   const accounts = yield* Effect.forEach(
-    accountsOf(ladder),
+    accountsWithHolds(accountsOf(ladder), holds),
     (spends) =>
       quota.usage(spends).pipe(
         Effect.map((usage) => ({
           ...usage,
           rungs: rungsOn(ladder, usage.account),
           reviewers: [],
-          onBreak: breakOf(usage, now),
+          onBreak: breakOf(usage, now, settings.paceOf(usage.account)),
+          holds: holdsOn(holds, usage.account),
         })),
-        Effect.option,
+        // A hold stands without a reading: its account has no usage to read.
+        Effect.catch(() =>
+          Effect.succeed({
+            account: spendsName(spends),
+            plan: undefined,
+            allowances: [],
+            rungs: rungsOn(ladder, spendsName(spends)),
+            reviewers: [],
+            onBreak: undefined,
+            holds: holdsOn(holds, spendsName(spends)),
+          }),
+        ),
       ),
     { concurrency: "unbounded" },
-  ).pipe(Effect.map(Arr.getSomes));
+  );
+  // The bottom level holds the size-1 and size-2 starts, so a break there stops those. A
+  // larger or unlabeled task may still start above it, which the note does not claim.
   const next = authorFor(
     ladder,
     [],
+    1,
     walledSeats(accounts).author,
     new Set(),
     new Map(),
     pacedSeats(accounts).author,
   );
-  if (next._tag !== "Waiting" || next.onBreak.length === 0) return [];
-  return accounts.flatMap(({ account, onBreak, rungs }) =>
-    onBreak !== undefined && rungs.some((rung) => next.onBreak.includes(rung))
+  if (next._tag !== "Waiting") return [];
+  return accounts.flatMap(({ account, onBreak, rungs, holds: held }) => [
+    ...(onBreak !== undefined && rungs.some((rung) => next.onBreak.includes(rung))
       ? [`no author starts: ${account} ${breakLabel(onBreak, now)}`]
-      : [],
-  );
+      : []),
+    ...held
+      .filter((hold) => hold.rungs.some((rung) => next.walled.includes(rung)))
+      .map((hold) => `no author starts: ${account} ${holdLabel(hold, now)}`),
+  ]);
 });
 
-/** The queue as the rows `foreman queue --json` prints and the page draws. */
+/**
+ * The ready work as the rows `foreman queue --json` prints and the page draws:
+ * the work queue first in the operator's order, then the rest of the task
+ * list in score order.
+ */
 export const queueRowsOf = (project: Option.Option<string>) =>
-  queueOf(project).pipe(Effect.map(({ queue, epics }) => publishedQueue(queue, epics)));
+  queueOf(project).pipe(
+    Effect.map(({ queue, taskList, epics, policy }) => {
+      const queued = new Set(queue.map(({ id }) => id));
+      const ordered = [...queue, ...taskList.filter(({ id }) => !queued.has(id))];
+      return publishedQueue(ordered, epics, policy.queue);
+    }),
+  );
 
 /**
  * Builds the services in the caller's scope and hands back one dispatcher with
@@ -211,15 +269,15 @@ export const queueRowsOf = (project: Option.Option<string>) =>
  * tracer foreman sets apply to them and to nothing else in the host.
  */
 export const buildHost = Effect.gen(function* () {
-  const context = yield* Layer.build(services);
+  const context = yield* Layer.build(hostServices);
   const dispatcher = Context.get(context, Dispatcher);
   const repository = Context.get(context, Repository);
-  const headOfCode = repository.head(import.meta.dir).pipe(Effect.option);
+  const headOfCode = repository.head(import.meta.dirname).pipe(Effect.option);
   if (loadedCommit === undefined) {
     const head = yield* headOfCode;
     if (Option.isSome(head)) loadedCommit = head.value;
   }
-  const codeMoved = codeMovedFrom(repository, loadedCommit, import.meta.dir);
+  const codeMoved = codeMovedFrom(repository, loadedCommit, import.meta.dirname);
   return {
     /** Each reading of the world, replaced whole. */
     state: dispatcher.state,

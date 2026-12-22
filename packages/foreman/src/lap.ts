@@ -14,28 +14,59 @@ interface Runs {
   readonly runs: ReadonlyArray<Run>;
 }
 
-/** The runs of the current lap, oldest first. */
+/** Whether a run is a correction round: the lap's author answering a reviewer's findings. */
+export const isRound = (run: Run): boolean => run.work === "correction";
+
+/**
+ * The runs of the current lap, oldest first. A correction round belongs to the
+ * lap it answers and starts none, so the reviewer it was sent by stays in it.
+ */
 export const lapOf = ({ runs }: Runs): ReadonlyArray<Run> => {
-  const start = runs.findLastIndex((run) => run.role === "author");
+  const start = runs.findLastIndex((run) => run.role === "author" && !isRound(run));
   return start < 0 ? runs : runs.slice(start);
 };
 
-/** The rung of the task's latest author run: who authored its branch. Empty before any author ran. */
-const lastAuthor = (task: Runs): Option.Option<Run> =>
-  Option.fromNullishOr(task.runs.findLast((run) => run.role === "author"));
+/** The run that started the current lap: who authored its branch. Empty before any author ran. */
+export const lapAuthor = (task: Runs): Option.Option<Run> =>
+  Option.fromNullishOr(task.runs.findLast((run) => run.role === "author" && !isRound(run)));
+
+/** The outside author of the current lap, if this branch entered through submit. */
+export const submissionOf = (task: Runs): Run | undefined => {
+  const author = Option.getOrUndefined(lapAuthor(task));
+  return author?.submission === undefined ? undefined : author;
+};
 
 export const authoredBy = (task: Runs): string | undefined =>
-  lastAuthor(task).pipe(
+  lapAuthor(task).pipe(
     Option.flatMap((run) => run.rung),
     Option.getOrUndefined,
   );
 
-/** The correction rounds the current author has been sent. */
-export const roundsOf = (task: Runs): number =>
-  lastAuthor(task).pipe(
-    Option.flatMap((run) => run.rounds),
-    Option.getOrElse(() => 0),
-  );
+/**
+ * Rounds a review allows: an author that cannot act on clear mechanical
+ * findings by then is telling the reviewer its rung is too low, and only a
+ * returned task records that.
+ */
+export const MAX_ROUNDS = 2;
+
+/** The correction rounds the current author has been sent: the lap's correction runs. */
+export const roundsOf = (task: Runs): number => lapOf(task).filter(isRound).length;
+
+/**
+ * The role of the agent run at work: the newest open agent run's, which is the
+ * author's while it answers a correction round the open reviewer sent. With no
+ * run open, the reviewer when the lap has one, else the author.
+ */
+export const roleAtWork = (task: Runs): "author" | "review" => {
+  const open = task.runs.findLast((run) => run.open && run.role !== "check");
+  return open === undefined
+    ? reviewedBy(task) === undefined
+      ? "author"
+      : "review"
+    : open.role === "review"
+      ? "review"
+      : "author";
+};
 
 /** The name of the lap's open review run: the reviewer that owns the task now. */
 export const reviewedBy = (task: Runs): string | undefined =>
@@ -55,15 +86,41 @@ export const reportedWall = (task: Runs, role: Run["role"]): string | undefined 
     ),
   );
 
+/**
+ * When the harness last reported that the task's open run of this role ended
+ * its turn. Cleared when the next turn starts; absent for a busy turn or a
+ * harness that reports no turn hooks.
+ */
+export const reportedTurnEnd = (task: Runs, role: Run["role"]): Date | undefined =>
+  Option.getOrUndefined(
+    Option.fromNullishOr(task.runs.findLast((run) => run.role === role && run.open)).pipe(
+      Option.flatMap((run) => run.turnEndedAt),
+    ),
+  );
+
 /** The reviewers that stopped this lap without naming an exit. */
 export const reviewFailedBy = (task: Runs): ReadonlyArray<string> =>
   lapOf(task).flatMap((run) =>
     run.role === "review" && Option.contains(run.ending, "stopped") ? Option.toArray(run.rung) : [],
   );
 
-/** The lap's last run that named an exit: the one that placed the task where it is. */
+/**
+ * The lap's last run that named an exit: the one that placed the task where it
+ * is. A correction round's exit places nothing: the task stays at the review
+ * its author's exit placed it at, the open one or, when the round took the
+ * reviewer's slot, the one that follows the round.
+ */
 export const lastExit = (task: Runs): Run | undefined =>
-  lapOf(task).findLast((run) => Option.exists(run.ending, isExit));
+  lapOf(task).findLast((run) => !isRound(run) && Option.exists(run.ending, isExit));
+
+/**
+ * Whether the lap's last exit is a review verdict named on `tip`: a verdict
+ * no later commit has voided, so its own route settles the task.
+ */
+export const judgedAt = (task: Runs, tip: string | undefined): boolean => {
+  const run = lastExit(task);
+  return run?.role === "review" && tip !== undefined && Option.contains(run.commit, tip);
+};
 
 /**
  * The commit a land or a done takes: the one the exit that routed the task
@@ -72,6 +129,22 @@ export const lastExit = (task: Runs): Run | undefined =>
  */
 export const routedCommit = (task: Runs): string | undefined =>
   Option.fromNullishOr(lastExit(task)).pipe(
+    Option.flatMap((run) => run.commit),
+    Option.getOrUndefined,
+  );
+
+/**
+ * The lap's land run: the landing of a task whose route goes on past its land.
+ * Its work is then in its target, so the commit the land run names is the
+ * task's tip, and its base the target before the landing, for every block
+ * after it; the branch and worktree are gone.
+ */
+export const landingOf = (task: Runs): Run | undefined =>
+  lapOf(task).findLast((run) => run.role === "land");
+
+/** The commit the task's work landed as, on a route that goes on past its land. */
+export const landedCommit = (task: Runs): string | undefined =>
+  Option.fromNullishOr(landingOf(task)).pipe(
     Option.flatMap((run) => run.commit),
     Option.getOrUndefined,
   );

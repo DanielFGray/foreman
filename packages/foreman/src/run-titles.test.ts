@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Item as TaskItem, type RunRecord } from "tasks";
 import { runTitles } from "./run-titles.ts";
 
 const run: RunRecord = {
   id: 1,
+  wall: Option.none(),
   project: "demo",
   task: "demo#7",
   work: "build",
@@ -37,21 +38,22 @@ const closed = new TaskItem({
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   updatedAt: new Date("2026-01-01T00:00:00.000Z"),
   lastActivityAt: new Date("2026-01-01T00:00:00.000Z"),
+  closedAt: Option.none(),
 });
 
 describe("runTitles", () => {
-  test("looks up a closed task missing from the active list", async () => {
-    const titles = await Effect.runPromise(
-      runTitles(
+  it.effect("looks up a closed task missing from the active list", () =>
+    Effect.gen(function* () {
+      const titles = yield* runTitles(
         {
           list: () => Effect.succeed([]),
           lookup: () => Effect.succeedSome(closed),
         },
         "demo",
         [run],
-      ),
-    );
+      );
 
-    expect(titles.get(run.task)).toBe("Closed task title");
-  });
+      expect(titles.get(run.task)).toBe("Closed task title");
+    }),
+  );
 });

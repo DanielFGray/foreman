@@ -1,7 +1,15 @@
 import { fileURLToPath } from "node:url";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
-import { storedPolicy, startUiServer, stopUiServer } from "./test/browser/commands.ts";
+import {
+  startPluginHost,
+  startTerminal,
+  stopTerminal,
+  startUiServer,
+  stopPluginHost,
+  stopUiServer,
+  storedPolicy,
+} from "./test/browser/commands.ts";
 
 const react = fileURLToPath(new URL("./node_modules/react", import.meta.url));
 const reactDom = fileURLToPath(new URL("./node_modules/react-dom", import.meta.url));
@@ -57,6 +65,10 @@ export default defineConfig({
               startUiServer,
               stopUiServer,
               storedPolicy,
+              startPluginHost,
+              startTerminal,
+              stopTerminal,
+              stopPluginHost,
             },
             // Give Chromium time to start before the first test.
             connectTimeout: 120_000,

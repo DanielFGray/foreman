@@ -1,15 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { spendsUnder } from "./scratch-store.ts";
 import { Option } from "effect";
 import type { Run } from "tasks";
-import { planFrom, reviewable } from "./dispatcher/index.ts";
 import type { Ladder } from "./ladder.ts";
-import { authoredBy, reviewedBy } from "./lap.ts";
-import { DEFAULT_POLICY, type Policy } from "./policy.ts";
-import { isUnderReview, place, type Placement } from "./pipeline.ts";
+import { place, type Placement } from "./pipeline.ts";
 import { factsOf } from "./pipeline-facts.ts";
 import type { Item, TaskStatus } from "./records.ts";
-import { queueFrom } from "./queue.ts";
 import type { Landing } from "./repository.ts";
 import type { TaskPhase } from "./task-phase.ts";
 import { authorRun, authorDone, charged, reviewRun, withRuns } from "./task-fixture.ts";
@@ -76,6 +72,7 @@ const task = (
       description: "",
       parent: Option.none(),
       lastActivityAt: new Date(),
+      closedAt: Option.none(),
       createdAt: new Date(),
       updatedAt: new Date(0),
       definitionOfDone: Option.none(),
@@ -163,13 +160,6 @@ const PHASES: ReadonlyArray<{
     at: "review waiting via review-gate",
   },
   {
-    phase: "ReviewExpired",
-    after: "the author's pane stopped",
-    task: task("in_progress", {}, [authorDone("cheap", "c1")]),
-    step: "review",
-    at: "review waiting via review-gate",
-  },
-  {
     phase: "ReviewStopped",
     after: "the review run ended without a verdict, a rung left",
     task: task("in_progress", {}, [authorDone("cheap", "c1"), stoppedReview("cheap")]),
@@ -246,13 +236,6 @@ const LANDINGS: ReadonlyArray<{
   },
 ];
 
-/** Every step on `ask`, so each step the tick would take shows as an ask for it. */
-const ASKING: Policy = {
-  ...DEFAULT_POLICY,
-  slots: 3,
-  default: { author: "ask", climb: "ask", review: "ask", publish: "off", land: "ask" },
-};
-
 /** Where the task stands in the example pipeline, in words. */
 const at = (placement: Placement): string =>
   placement._tag === "Outside"
@@ -265,46 +248,18 @@ const at = (placement: Placement): string =>
           ...placement.gates.map((gate) => `via ${gate.id}`),
         ].join(" ");
 
-/** The step the placed plan takes: the queue and the review column, planned by placement. */
+/** The step the placed task takes: the work block it waits at, or none when no step is due. */
 const placedStep = (item: Item): string => {
-  const queue =
-    item.status === "open"
-      ? queueFrom({
-          ready: [item],
-          ladder: LADDER,
-          projects: [item.project],
-          epics: [],
-          failed: new Set(),
-          now: new Date(),
-        }).queue
-      : [];
-  // Under review when placement puts the task past the author's running turn.
+  if (item.parked !== undefined) return "none";
   const placement = place(EXAMPLE_PIPELINES.worktree, factsOf(item, EXAMPLE_PIPELINES.worktree));
-  const review = isUnderReview(placement)
-    ? reviewable(
-        [{ task: item, worker: undefined, kind: reviewedBy(item) ?? authoredBy(item) }],
-        new Set([item.id]),
-        new Map([
-          [item.project, { _tag: "Runs", pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
-        ]),
-      ).review
-    : [];
-  const steps = planFrom({
-    workers: [],
-    outOfQuota: new Set<string>(),
-    queue,
-    held: [],
-    review,
-    policy: ASKING,
-    scopeChains: new Map<string, ReadonlyArray<string>>(),
-    pipelines: new Map([
-      ["foreman", { _tag: "Runs", pipeline: EXAMPLE_PIPELINES.worktree, drawn: false }],
-    ]),
-    placed: [],
-    changes: new Map(),
-    pullRequests: new Map(),
-  }).asks.map(({ step }) => step);
-  return steps.length === 0 ? "none" : steps.join(",");
+  if (placement._tag !== "At" || placement.state !== "waiting") return "none";
+  const { node } = placement;
+  if (node.kind === "agent") {
+    if (node.role === "review") return "review";
+    return placement.gates.some((gate) => gate.step === "climb") ? "climb" : "author";
+  }
+  if (node.kind === "land") return "land";
+  return "none";
 };
 
 describe("the next step after a run ends", () => {

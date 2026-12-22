@@ -5,6 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { catalogLayer } from "./model-advice-catalog.ts";
+import { Paths } from "./paths.ts";
+import { quotaOn } from "./quota-reading.ts";
 import { NonNegativeTokenCount, runSuggest } from "./model-advice-run.ts";
 import { Quota } from "./quota.ts";
 import {
@@ -12,7 +14,6 @@ import {
   changeRow,
   moveRow,
   type LadderRow,
-  knownModels,
   parseRows,
   readModels,
   readReviewers,
@@ -164,8 +165,30 @@ const size = Command.make("size", {}, () =>
 
 /**
  * Where the registry and the world disagree: a rung whose model is absent from
- * `opencode models`, and a free opencode model no registry row names.
+ * `opencode models`, and a free opencode model no rung names.
  *
+ * The free check compares against the ladder, not the model registry: a model
+ * row with no rung is capacity foreman has not put to work, and reading the
+ * whole registry as "named" hid every such row.
+ */
+export const driftFindings = (
+  listed: ReadonlySet<string>,
+  rungs: ReadonlyArray<Pick<RungStatus, "harness" | "state" | "rung" | "model">>,
+): ReadonlyArray<string> => {
+  const named = new Set(rungs.map((row) => row.model));
+  return [
+    ...rungs
+      .filter(
+        (row) => row.harness === "opencode" && row.state !== "disabled" && !listed.has(row.model),
+      )
+      .map((row) => `drift: rung ${row.rung} names ${row.model}, which opencode no longer lists`),
+    ...[...listed]
+      .filter((model) => /\bfree\b/.test(model) && !named.has(model))
+      .map((model) => `candidate: ${model} is free in opencode and named by no rung`),
+  ];
+};
+
+/**
  * An empty listing is a failed probe, not proof that every rung is gone, so it
  * stops the check instead of reporting every rung as drifted.
  */
@@ -190,22 +213,10 @@ const drift = Command.make("drift", {}, () =>
         detail: `\`opencode models\` listed nothing (exit ${probe.code}); run it again. ${probe.err.trim()}`,
       });
     }
-    const known = yield* knownModels;
-    const findings = [
-      ...(yield* readStatus)
-        .filter(
-          (row) => row.harness === "opencode" && row.state !== "disabled" && !listed.has(row.model),
-        )
-        .map((row) => `drift: rung ${row.rung} names ${row.model}, which opencode no longer lists`),
-      ...[...listed]
-        .filter((model) => /\bfree\b/.test(model) && !known.has(model))
-        .map((model) => `candidate: ${model} is free in opencode and in no registry row`),
-    ];
+    const findings = driftFindings(listed, yield* readStatus);
     yield* Console.log(findings.length ? findings.join("\n") : "no drift");
   }),
-).pipe(
-  Command.withDescription("Rungs opencode no longer lists, and free models no registry row names"),
-);
+).pipe(Command.withDescription("Rungs opencode no longer lists, and free models no rung names"));
 
 const edit = Command.make("edit", {}, () =>
   Effect.gen(function* () {
@@ -470,11 +481,13 @@ const suggest = Command.make(
     }).pipe(
       Effect.tap((text) => Console.log(text)),
       Effect.asVoid,
-      Effect.provide(Layer.mergeAll(Quota.Default, catalogLayer)),
+      Effect.provide(
+        Layer.mergeAll(quotaOn(Quota.Default), catalogLayer).pipe(Layer.provideMerge(Paths.layer)),
+      ),
     ),
 ).pipe(
   Command.withDescription(
-    "Show the rung dispatch would pick next, with catalog list prices and current quotas (advisory only)",
+    "Show the rung dispatch would pick next for a size-1 task, with catalog list prices and current quotas (advisory only)",
   ),
 );
 

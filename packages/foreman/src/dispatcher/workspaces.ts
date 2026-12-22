@@ -1,8 +1,8 @@
 import { DateTime, Effect, Option, SubscriptionRef } from "effect";
 import type { CommitRangeInput } from "tasks";
-import { directBase } from "../lap.ts";
+import { directBase, landedCommit, landingOf } from "../lap.ts";
 import { Fleet, labelFor, taskOf, type Worker } from "../fleet.ts";
-import { Paths, worktreeIn } from "../paths.ts";
+import { legacyWorktreeFolder, Paths, worktreeIn } from "../paths.ts";
 import { type AgentNode, type Pipeline, targetsOf } from "../pipeline.ts";
 import { Prompts } from "../prompt.ts";
 import { type Project, projectSet } from "../projects.ts";
@@ -47,6 +47,8 @@ export const makeWorkspaces = Effect.gen(function* () {
    */
   const tipOf = (task: Item, project: Project) =>
     Effect.gen(function* () {
+      const landed = landedCommit(task);
+      if (landed !== undefined) return landed;
       return (yield* routeOf(task)) === "none"
         ? yield* repository.head(project.directory)
         : yield* repository.tip(project.directory, labelFor(task.id));
@@ -58,6 +60,8 @@ export const makeWorkspaces = Effect.gen(function* () {
    */
   const baseOf = (task: Item, project: Project) =>
     Effect.gen(function* () {
+      const landing = landingOf(task);
+      if (landing !== undefined) return Option.getOrUndefined(landing.base);
       return (yield* routeOf(task)) === "none"
         ? directBase(task)
         : yield* repository.base(project.directory, labelFor(task.id));
@@ -81,22 +85,24 @@ export const makeWorkspaces = Effect.gen(function* () {
       const tip = named ?? (yield* tipOf(task, project));
       if (base === undefined || tip === undefined) return undefined;
       const since = task.runs.findLast((run) => run.role === "author" && run.open)?.startedAt;
-      return yield* repository
-        .commitsBetween(project.directory, base, tip, Option.getOrUndefined(since ?? Option.none()))
-        .pipe(
-          Effect.map((commits): CommitRangeInput => ({
-            forkPoint: base,
-            commits: commits.map(({ commit, patchId }) =>
-              patchId === undefined ? { commit } : { commit, patchId },
-            ),
-          })),
-          Effect.catch((error) =>
-            Effect.logWarning(
-              `the commits of ${base}..${tip} were not recorded: ${String(error)}`,
-            ).pipe(Effect.as(undefined)),
-          ),
-        );
+      return yield* rangeBetween(project, base, tip, Option.getOrUndefined(since ?? Option.none()));
     });
+
+  /** The commits from `base` to `tip` as a run records them, those since `since` when given. */
+  const rangeBetween = (project: Project, base: string, tip: string, since?: Date) =>
+    repository.commitsBetween(project.directory, base, tip, since).pipe(
+      Effect.map((commits): CommitRangeInput => ({
+        forkPoint: base,
+        commits: commits.map(({ commit, patchId }) =>
+          patchId === undefined ? { commit } : { commit, patchId },
+        ),
+      })),
+      Effect.catch((error) =>
+        Effect.logWarning(
+          `the commits of ${base}..${tip} were not recorded: ${String(error)}`,
+        ).pipe(Effect.as(undefined)),
+      ),
+    );
 
   /**
    * The commit an author's work starts from, which its prompt names as
@@ -192,7 +198,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     Effect.gen(function* () {
       // The task's route chooses where a new workspace goes. One that
       // exists is adopted wherever git has the branch out.
-      const directory = newWorkspace(paths.checkouts, yield* routeOf(task), project, task.id);
+      const directory = newWorkspace(paths.worktrees, yield* routeOf(task), project, task.id);
       return directory === undefined
         ? yield* fleet.attach({ task: task.id, repository: project.directory })
         : yield* fleet.open({
@@ -200,6 +206,7 @@ export const makeWorkspaces = Effect.gen(function* () {
             repository: project.directory,
             branch: labelFor(task.id),
             directory,
+            earlier: `${legacyWorktreeFolder(paths.checkouts, project.name)}/${task.id}`,
             onto: yield* targetOfTask(task),
           });
     });
@@ -331,16 +338,16 @@ export const makeWorkspaces = Effect.gen(function* () {
   const worktreeForTask = (
     worktrees: ReadonlyArray<Worktree>,
     task: Item,
-    project: Pick<Project, "name">,
+    project: Pick<Project, "name" | "directory">,
   ): Worktree | undefined => {
     const branch = labelFor(task.id);
+    const atForemansPaths = [
+      worktreeIn(paths.worktrees, project.directory, task.id),
+      `${legacyWorktreeFolder(paths.checkouts, project.name)}/${task.id}`,
+    ];
     return (
       worktrees.find((worktree) => worktree.branch === branch && !worktree.prunable) ??
-      worktrees.find(
-        (worktree) =>
-          worktree.path === worktreeIn(paths.checkouts, project.name, task.id) &&
-          !worktree.prunable,
-      )
+      worktrees.find((worktree) => atForemansPaths.includes(worktree.path) && !worktree.prunable)
     );
   };
 
@@ -359,19 +366,37 @@ export const makeWorkspaces = Effect.gen(function* () {
   ) =>
     repository.worktrees(project.directory).pipe(
       Effect.flatMap((worktrees) =>
-        Effect.forEach(tasks, (task) => {
-          const holding = worktreeForTask(worktrees, task, project);
-          return holding === undefined
-            ? Effect.succeed([] as ReadonlyArray<string>)
-            : repository.holdsWork(holding.path, labelFor(task.id)).pipe(
-                Effect.map((holds) => (holds ? [task.id] : [])),
-                Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-              );
-        }),
+        Effect.forEach(tasks, (task) =>
+          holdsWorkIn(worktrees, task, project).pipe(
+            Effect.map((holds) => (holds ? [task.id] : [])),
+            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+          ),
+        ),
       ),
       Effect.map((held) => held.flat()),
       Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
     );
+
+  const holdsWorkIn = (
+    worktrees: ReadonlyArray<Worktree>,
+    task: Item,
+    project: Pick<Project, "name" | "directory">,
+  ) => {
+    const holding = worktreeForTask(worktrees, task, project);
+    return holding === undefined
+      ? Effect.succeed(false)
+      : repository.holdsWork(holding.path, labelFor(task.id));
+  };
+
+  /**
+   * Whether the task's worktree holds uncommitted work, failing when git
+   * cannot say. For a caller about to remove the worktree: there an unread
+   * status is not evidence the tree is clean.
+   */
+  const worktreeHoldsWork = (task: Item, project: Pick<Project, "name" | "directory">) =>
+    repository
+      .worktrees(project.directory)
+      .pipe(Effect.flatMap((worktrees) => holdsWorkIn(worktrees, task, project)));
 
   const holdsUncommittedWork = (task: Item, project: Pick<Project, "name" | "directory">) =>
     holdingUncommittedWork([task], project).pipe(Effect.map((held) => held.length > 0));
@@ -484,6 +509,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     tipOf,
     baseOf,
     rangeOf,
+    rangeBetween,
     authorBaseOf,
     trunkNameOf,
     targetOfTask,
@@ -497,6 +523,7 @@ export const makeWorkspaces = Effect.gen(function* () {
     targetHoldsOf,
     branchCommitted,
     holdingUncommittedWork,
+    worktreeHoldsWork,
     holdsIntervenableWork,
     repositoryFor,
     teardown,

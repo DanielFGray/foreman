@@ -54,21 +54,15 @@ import {
   pipelineSimulate,
   pipelineTrace,
 } from "./pipeline-command.ts";
-import {
-  policyClear,
-  policyPause,
-  policyResume,
-  policySet,
-  policySlots,
-} from "./policy-command.ts";
+import { policyDrain, policyPause, policyResume, policySlots } from "./policy-command.ts";
+import { addToWorkQueue, moveInWorkQueue, removeFromWorkQueue } from "./store-commands.ts";
 import { projectAdd, projectList, projectRemove } from "./project-command.ts";
 import {
   taskAdopt,
-  taskApprove,
-  taskReject,
   taskClose,
   taskComplete,
   taskDescend,
+  taskProtectionDecision,
   taskFocus,
   taskIntervene,
   taskKill,
@@ -85,9 +79,10 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
+import { termRoute } from "./terminal-stream.ts";
 import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import type { FactoryView } from "./factory-view.ts";
-import { canvasPlace, floorPlace, readFloorLayout } from "./floor-layout-file.ts";
+import { canvasPlace, floorOrder, readFloorLayout } from "./floor-layout-file.ts";
 import { taskEvidence } from "./task-evidence.ts";
 import { changeSummaries, taskChanges, taskDiff } from "./task-changes.ts";
 import { heavyReading } from "./heavy-queue.ts";
@@ -273,7 +268,7 @@ export const uiHandlersLayer = UiContract.toLayer(
         ),
       AgentHistory: (payload) => agentHistory(payload),
       FloorLayout: () => floorLayoutChanges,
-      FloorPlace: (payload) => infraAsDefects(floorPlace(payload)),
+      FloorOrder: (payload) => infraAsDefects(floorOrder(payload)),
       CanvasPlace: (payload) => infraAsDefects(canvasPlace(payload)),
       Pipeline: (payload) => pipelineChanges(payload.project, payload.flow),
       Queue: (payload) =>
@@ -294,26 +289,13 @@ export const uiHandlersLayer = UiContract.toLayer(
       Models: () => infraAsDefects(ladderDocument()),
       ModelsCandidates: () => catalog.candidates,
       ModelsWrite: (payload) => infraAsDefects(modelsWrite(payload.write)),
-      PolicySet: (payload) =>
-        infraAsDefects(
-          policySet({
-            step: payload.step,
-            setting: payload.mode,
-            project: payload.project,
-            scope: payload.scope,
-          }),
-        ),
-      PolicyClear: (payload) =>
-        infraAsDefects(
-          policyClear({
-            scope: Option.some(payload.scope),
-            project: Option.none(),
-            step: payload.step,
-          }),
-        ),
       PolicyPause: (payload) => infraAsDefects(policyPause(payload)),
       PolicyResume: (payload) => infraAsDefects(policyResume(payload)),
+      PolicyDrain: () => infraAsDefects(policyDrain()),
       PolicySlots: (payload) => infraAsDefects(policySlots(payload)),
+      QueueAdd: (payload) => infraAsDefects(addToWorkQueue(payload.id)),
+      QueueRemove: (payload) => infraAsDefects(removeFromWorkQueue(payload.id)),
+      QueueMove: (payload) => infraAsDefects(moveInWorkQueue(payload.id, payload.position)),
       ProjectList: () => infraAsDefects(projectList),
       ProjectAdd: (payload) => infraAsDefects(projectAdd(payload)),
       ProjectRemove: (payload) =>
@@ -607,6 +589,7 @@ export const pageRoutesLayer = (assets: PageAssets) =>
 export const uiRoutesLayer = (gate: Gate) =>
   Layer.mergeAll(
     RpcServer.layerHttp({ group: UiContract, path: UI_RPC_PATH, protocol: "websocket" }),
+    termRoute,
     // Global middleware is itself a Layer (route middleware would use `.layer`).
     gateMiddleware(gate),
   ).pipe(Layer.provide(layerUiSerialization));
@@ -660,8 +643,6 @@ const runRowAction = (id: string, action: RowAction) =>
     switch (action._tag) {
       case "complete":
         return yield* Effect.asVoid(taskComplete({ id, reason: action.reason }));
-      case "reject":
-        return yield* Effect.asVoid(taskReject({ id, notes: action.notes }));
       case "kill":
         return yield* Effect.asVoid(taskKill({ id, reason: action.reason }));
       case "intervene":
@@ -680,6 +661,9 @@ const runRowAction = (id: string, action: RowAction) =>
         return yield* Effect.asVoid(taskTakeOver({ id }));
       case "focus":
         return yield* Effect.asVoid(taskFocus({ id }));
+      case "approve":
+      case "return":
+        return yield* taskProtectionDecision({ id, decision: action._tag, hold: action.hold });
       case "descend":
         return yield* Effect.asVoid(taskDescend({ id }));
       case "unassign":
@@ -688,8 +672,6 @@ const runRowAction = (id: string, action: RowAction) =>
         return yield* Effect.asVoid(taskOnboard({ id }));
       case "adopt":
         return yield* Effect.asVoid(taskAdopt({ id }));
-      case "approve":
-        return yield* Effect.asVoid(taskApprove({ id }));
       case "preview":
         return yield* Effect.asVoid(taskPreview({ id }));
     }

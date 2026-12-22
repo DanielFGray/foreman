@@ -19,7 +19,7 @@ a claim made by hand.
 | How many tries has this rung had? | its author runs on the rung that ended `stopped` or `vanished` since the rung's last charge                                                                                                                                            |
 | Is this one waiting on a person?  | every configured rung has failed it, or it has a park                                                                                                                                                                                  |
 | Is this task mine to review?      | it has an author run                                                                                                                                                                                                                   |
-| Is this worker mine?              | the `fm.fleet` label marks foreman's; a foreman terminal's `fm.repo` checkout scopes it; a hand terminal (`fm.task` only) is read and never acted on                                                                                   |
+| Is this worker mine?              | the `fm.fleet` label marks foreman's, and `fm.task` beside it a worker (the checkup has none); a foreman terminal's `fm.repo` checkout scopes it; a hand terminal (`fm.task` only) is read and never acted on                                                                                   |
 | Which projects are in play?       | `projects.<name>.checkout` in the policy file, minus a project marked `removing` for new work                                                                                                                                          |
 | Is this project free to work in?  | `git` in its checkout                                                                                                                                                                                                                  |
 
@@ -32,27 +32,31 @@ the pipelines file (`src/pipeline-file.ts`), the drafts file beside it
 Schemas and pure rules in `src/command-kinds.ts`) and the instructions files in
 `prompts/` beside them (`src/prompt.ts`) are the only durable things foreman
 holds, because nothing in the world records the operator's intention. The
-policy holds `paused`, `slots`, `next` (task ids the queue takes first, in
-the operator's order, set with `foreman queue next`; the dispatcher drops an id
-once its task starts, closes or is gone), a default for each spending step
-(`author`, `climb`, `review`, `publish`, `land`)
-(`on` runs it, `ask` holds it for one approval per task, `off` does nothing),
-and `scopes`: a mode for any step on one epic or task, and `projects`: a
-project's `checkout` and `removing` registration, its own `paused`, its own
-mode for any step, which replace the default for that project's tasks only,
-and its `schedules` (recurring patterns filed from a template on a cadence). A paused project takes no step; slots stay
-fleet-wide, and an agent block's `slots` caps the tasks with an open run of
-foreman's at that block; a claim made outside foreman takes none. `foreman
-policy`, `foreman schedule` and the Foreman pane write it through
-`updatePolicy`. `updatePolicy` refuses a caller whose hc terminal, or a
-terminal it was started from, carries the fleet label (`Fleet.inWorker`), because any write, even a no-op change,
-re-encodes the file in the caller's schema. The dispatcher's own write passes
-because `serve` is not a worker terminal. The dispatcher reads it every pass, and
-writes only to drop a scope whose task or epic is closed or gone. It is a
-file, not process state, because a
-restart of the host is not an operator. The dispatcher also watches the file
-and publishes a change at once, outside the tick, because a tick can take
-seconds and the operator's click should show in the reading before it ends.
+policy holds `mode` (`running`, `draining` or `paused`), `slots`, `fallback` (how many slots may take the top of
+the task list while no queued task is ready and quota is spare), `queue` (the
+work queue: task and epic ids in the operator's order, the only grant of new
+work; the dispatcher drops an entry once its task or epic is done, canceled or
+gone), and `projects`: a project's `checkout` and `removing` registration, its
+own `paused`, `tracker`, `linear`, `pullRequest` landing settings and
+`schedules` (recurring patterns filed from a template on a cadence). A paused
+project takes no step; slots stay fleet-wide, and an agent block's `slots`
+caps the tasks with an open run of foreman's at that block; a claim made
+outside foreman takes none. `foreman policy`, `foreman queue`, `foreman
+schedule` and the Foreman pane write it through `updatePolicy` or `updateQueue`.
+Each admits only the callers its row names in `docs/design/policy-scopes.md`,
+"Writes", because any write, even a no-op change, re-encodes the file in the
+caller's schema. The dispatcher's own write passes because `serve` is an operator
+process, not a fleet terminal. The
+dispatcher reads it every pass, and writes only to drop a closed or gone
+work-queue entry and a drained project's registration. It is a file, not
+process state, because a restart of the host is not an operator. The
+dispatcher also watches the file and publishes a change at once, outside the
+tick, because a tick can take seconds and the operator's click should show in
+the reading before it ends.
+
+The operator moves a policy file in the retired shape over by hand, in the
+order `docs/design/queue.md` gives: the new code drops the retired keys on its
+first write.
 The pipelines file holds each project's pipeline (`docs/pipeline-engine.md`); it
 sits in the policy file's directory, and both are written through `rewrite` in
 `src/shared-file.ts`. The drafts file (`pipelines.draft.json`, beside it) holds
@@ -80,8 +84,9 @@ operator's copy in `prompts/`, which the next dispatch reads.
 **Durable state beyond the policy, pipelines, drafts, commands and instructions
 files and foreman's own records is a wall.** Foreman's own records are what it writes about its
 runs, in its database beside the task store: the runs, the charges (a rung
-charged with failing a task) and the parks (a task waiting for the operator),
-keyed by task id, so a tracker carries only task state; and the heavy runs
+charged with failing a task), the parks (a task waiting for the operator)
+and the fleet events (the feed of what each step did, written with its row and
+never changed, `docs/design/events.md`), keyed by task id, so a tracker carries only task state; and the heavy runs
 (`docs/heavy.md`), keyed by command with an optional task, because a heavy
 command run by hand belongs to no task and its time and peak memory are what
 the queue's estimates read. The runs ledger's commits and model names: docs/design/run-ledger.md. Needing any other state
@@ -102,8 +107,9 @@ registered is not read: its tasks are not queued, and its workers stand
 outside the roster, so foreman neither settles nor stops them. `project
 remove` refuses while work is under way unless `--stop` ends its foreman
 agents or `--drain` marks it. Removal clears only `checkout` and `removing`;
-the tracker, pipeline, schedules and tasks stay. `add` never guesses a
-tracker: `--tracker`, else a GitHub remote, else it refuses. A project's verify command is its own
+the tracker, forge, pipeline, schedules and tasks stay. `add` never guesses a
+tracker: `--tracker`, else a GitHub remote, else it refuses. A project's `forge` names
+a git remote, by name, that a landing pushes its target to (`landing.md`). A project's verify command is its own
 `scripts/verify`, and its preview command is its own `scripts/preview`:
 `foreman preview <task>` runs it in a task's worktree, in the hc terminal
 `preview-<task>`, which carries no fleet label, so the roster never reads it as

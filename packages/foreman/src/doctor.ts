@@ -45,7 +45,7 @@ export interface DoctorReading {
 
 /**
  * One precondition. `act` names what a front end can do for it without the
- * command: `resume` the paused fleet.
+ * command: `resume` the paused or draining fleet.
  * `project` is set on a check about one project, and absent on a fleet-level one.
  */
 export const Check = S.Struct({
@@ -162,7 +162,9 @@ const policyCheck = (policy: DoctorReading["policy"]): Check => {
   if (policy.error !== undefined)
     return fail(name, policy.error, "repair the policy file; `foreman policy show` reads it");
   if (policy.mode === "running") return pass(name, "running");
-  return policy.mode === "paused"
-    ? fail(name, "the fleet is paused", "foreman policy resume", { act: "resume" })
-    : fail(name, "idle: no step is on, so nothing is dispatched", "foreman policy set author on");
+  const why =
+    policy.mode === "draining"
+      ? "the fleet is draining: it starts nothing new"
+      : "the fleet is paused";
+  return fail(name, why, "foreman policy resume", { act: "resume" });
 };

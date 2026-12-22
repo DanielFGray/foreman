@@ -48,7 +48,7 @@ import {
   swapEnd,
   unpack,
 } from "./pipeline-belt.ts";
-import { STEPS } from "./policy.ts";
+import { STEPS } from "./pipeline.ts";
 import { type CommandKinds } from "./command-kinds.ts";
 
 /**
@@ -73,7 +73,16 @@ export const BlockSetting = S.Union([
     /** Absent leaves the block's own setting as it is. */
     heavy: S.optional(S.Boolean),
   }),
-  S.Struct({ kind: S.Literal("land"), how: S.Literals(LANDINGS), onto: LandNode.fields.onto }),
+  S.Struct({
+    kind: S.Literal("land"),
+    how: S.Literals(LANDINGS),
+    onto: LandNode.fields.onto,
+    /**
+     * Whether the route goes on past the land, by its `landed` exit. Absent
+     * leaves the block's own setting as it is.
+     */
+    goesOn: S.optional(S.Boolean),
+  }),
 ]);
 export type BlockSetting = typeof BlockSetting.Type;
 
@@ -279,7 +288,9 @@ export const applyChange = (
         : changed(removeExit(pipeline, change.id, change.name));
     }
     case "ChargeExit":
-      return changed(chargeExit(pipeline, change.id, change.name, change.fails));
+      return pipeline.nodes.some((node) => node.id === change.id && node.kind === "land")
+        ? { _tag: "Refused", reason: `${change.id} is a land, and a landing charges no one` }
+        : changed(chargeExit(pipeline, change.id, change.name, change.fails));
     case "SetEmpty": {
       const node = pipeline.nodes.find((one) => one.id === change.id);
       return change.empty !== undefined && (node?.kind !== "agent" || node.role !== "author")
@@ -477,6 +488,9 @@ const exitRefusal = (pipeline: Drawing, id: string, name: string | undefined) =>
   }
   if (node?.kind === "check") {
     return `${id} is a check, which is deleted; draw a command block with of "check"`;
+  }
+  if (node?.kind === "land") {
+    return `${id} is a land, whose one exit is landed; configure the land to go on past it`;
   }
   if (node?.kind === "agent" && node.exits.some((exit) => exit.name === name)) {
     return `${id} already has an exit named ${name}`;

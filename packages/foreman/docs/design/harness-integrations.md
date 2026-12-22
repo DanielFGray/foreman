@@ -11,24 +11,34 @@ which mechanism.
 One row per integration, one column per harness. A cell is "yes: the
 mechanism", "partial: what is missing" or "no".
 
-| Integration                                                                                                               | opencode                                                                                                                                                                                                                                                                                                                                                                      | Claude Code                                                                                                                                                                       | Codex                                                                                                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Terminal status (`state`, `app`, `kind`, `title`, `msg`)                                                                  | yes: OSC 7501 from its TUI: `state`, `app`, the session `title`, and `kind` and `msg` while blocked (read from source)                                                                                                                                                                                                                                                        | partial: `state`, `app` and `msg` seen live; `kind` and `title` never seen                                                                                                        | partial: `state`, `app`, and `kind` while blocked (read from source); no `title` or `msg`                                                                                                                                                                                 |
-| Extension loaded per launch, inert outside a worker                                                                       | yes: the `plugin` list in `OPENCODE_CONFIG_CONTENT` names `packages/opencode`; it does nothing without `FOREMAN_TASK`                                                                                                                                                                                                                                                         | not built: a plugin directory or settings passed at launch would carry hooks                                                                                                      | not built: hooks in a config passed at launch                                                                                                                                                                                                                             |
-| Agent shell environment (`GIT_OPTIONAL_LOCKS=0`, `FOREMAN_TASK`, `FOREMAN_ROLE`)                                          | yes: the launch environment; its shells inherit it (seen live)                                                                                                                                                                                                                                                                                                                | yes: the launch environment, which its Bash tool inherits (`foreman exit` already relies on it); a SessionStart hook writing `CLAUDE_ENV_FILE` is not needed                      | yes: the launch environment; `shell_environment_policy` inherits everything by default (read from source)                                                                                                                                                                 |
-| Usage wall                                                                                                                | yes: the plugin reads `session.execution.failed`, whose `error.type` names the limit, and runs `foreman wall`                                                                                                                                                                                                                                                                 | partial: a Stop hook fires on every end of a turn and carries no reason, so a wall and a finished turn look the same to it; the screen shows the wall text, which foreman matches | partial: as Claude Code: the Stop hook carries no reason, and the screen shows the wall text                                                                                                                                                                              |
-| Agent rules on shell commands (a project's `scripts/verify` queued; test output kept before it is filtered; bun projects use bun; no headless agents; for a foreman worker, `git push` and reverting verbs refused) | yes: the plugin's `tool` hook `execute.before` judges each shell call with `agent-rules`; it replaces the input with the queued command, or throws, and the agent reads the reason as the tool's error (seen live). A release is put to the operator with `context.permission.assert` (read from the bundle, not run live); a decline throws. It applies in every session that loads the plugin; the operator's own config must name it to cover sessions foreman did not launch                                                                                                                                                            | yes: `packages/agent-rules/src/claude-hook.ts`, a PreToolUse hook on Bash that calls the same `judge`: `permissionDecision: "deny"` or `"ask"` with the reason, or `updatedInput` with the queued command and no decision. The operator registers it in their own settings; foreman does not load it per launch. A release prompt seen live, also past an allow rule for `git push`   | possible, not built: a PreToolUse hook can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with `permissionDecision: "allow"`, which Codex applies to the call (read from source: `hooks/src/engine/output_parser.rs`, `core/src/tools/registry.rs`) |
-| Tokens and cost per run                                                                                                   | yes: the plugin keeps each session's latest `session.usage.updated` totals, sums them, and runs `foreman usage` after each execution ends. A step adds only to its own session's totals, and a fork starts at 0, so a subagent's session is summed without counting twice (read from source: `session/projector.ts`). A $0 route still counts tokens (seen live, one session) | possible, not built: the session transcript records each assistant message's `usage`; a Stop hook could sum it and run `foreman usage`                                            | possible, not built: the rollout file records `token_count` events with running totals; a hook or a reader at settle could report the last one                                                                                                                            |
+| Integration                                                                                                                                                                                                         | opencode                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Claude Code                                                                                                                                                                                                                                                                                                                                                                         | Codex                                                                                                                                                                                                                                                                     | Antigravity (`agy`)                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal status (`state`, `app`, `kind`, `title`, `msg`)                                                                                                                                                            | yes: `state`, `app`, the session `title`, and `kind` and `msg` seen live (`kind` and `msg` while blocked)                                                                                                                                                                                                                                                                                                                                                                        | partial: `state`, `app`, `kind` and `msg` seen live (`kind` and `msg` while blocked); `title` never seen                                                                                                                                                                                                                                                                            | partial: `state` and `app` seen live; `kind`, `msg` and `title` not seen. A question wait reports `working`, not `blocked`                                                                                                                                                | yes: `state`, `app`, `title`, `kind` and `msg` seen live (`kind` and `msg` while blocked)                                                                                                                                                                                                                                                               |
+| Extension loaded per launch, inert outside a worker                                                                                                                                                                 | yes: the `plugin` list in `OPENCODE_CONFIG_CONTENT` names `packages/opencode`; it does nothing without `FOREMAN_TASK`                                                                                                                                                                                                                                                                                                                                                            | partial: `--settings` carries `statusLine` (`src/claude-statusline.ts`) and turn hooks (see `foreman turn`), both inert without `FOREMAN_TASK`                                                                                                                                                                                                                                      | not built: hooks in a config passed at launch                                                                                                                                                                                                                             | not supported per launch: `agy` loads hooks from `~/.gemini/config/hooks.json` or `.agents/hooks.json`, not `--settings`                                                                                                                                                                                                                                |
+| Agent shell environment (`GIT_OPTIONAL_LOCKS=0`, `FOREMAN_TASK`, `FOREMAN_ROLE`)                                                                                                                                    | yes: the launch environment; its shells inherit it (seen live)                                                                                                                                                                                                                                                                                                                                                                                                                   | yes: the launch environment, which its Bash tool inherits (`foreman exit` already relies on it); a SessionStart hook writing `CLAUDE_ENV_FILE` is not needed                                                                                                                                                                                                                        | yes: the launch environment; `shell_environment_policy` inherits everything by default (read from source)                                                                                                                                                                 | yes: the launch environment; `run_command` inherits it                                                                                                                                                                                                                                                                                                  |
+| Usage wall                                                                                                                                                                                                          | yes: the plugin reads `session.execution.failed`, whose `error.type` names the limit, and runs `foreman wall`                                                                                                                                                                                                                                                                                                                                                                    | partial: a Stop hook fires on a normal end of a turn (an API error fires StopFailure instead) and carries no reason, so a wall and a finished turn look the same to it; the screen shows the wall text, which foreman matches                                                                                                                                                       | partial: as Claude Code: the Stop hook carries no reason, and the screen shows the wall text                                                                                                                                                                              | yes: `packages/agent-rules/src/agy-hook.ts` Stop hook checks `terminationReason` (`MAX_TOKEN_BUDGET_EXCEEDED` or quota `ERROR`) and runs `foreman wall`                                                                                                                                                                                                 |
+| Agent rules on shell commands (a project's `scripts/verify` queued; test output kept before it is filtered; bun projects use bun; no headless agents; for a foreman worker, `git push` and reverting verbs refused) | yes: the plugin's `tool` hook `execute.before` judges each shell call with `agent-rules`; it replaces the input with the queued command, or throws, and the agent reads the reason as the tool's error (seen live). A release is put to the operator with `context.permission.assert` (read from the bundle, not run live); a decline throws. It applies in every session that loads the plugin; the operator's own config must name it to cover sessions foreman did not launch | yes: `packages/agent-rules/src/claude-hook.ts`, a PreToolUse hook on Bash that calls the same `judge`: `permissionDecision: "deny"` or `"ask"` with the reason, or `updatedInput` with the queued command and no decision. The operator registers it in their own settings; foreman does not load it per launch. A release prompt seen live, also past an allow rule for `git push` | possible, not built: a PreToolUse hook can answer `permissionDecision: "deny"` with a reason, or `updatedInput` with `permissionDecision: "allow"`, which Codex applies to the call (read from source: `hooks/src/engine/output_parser.rs`, `core/src/tools/registry.rs`) | yes: `packages/agent-rules/src/agy-hook.ts`, a PreToolUse hook on `run_command` calling `judge`: `decision: "deny"` or `"force_ask"` with `reason`, or `overwrite: { CommandLine }`. Registered in `~/.gemini/config/hooks.json` or `.agents/hooks.json`; requires `--mode auto --sandbox` (not `--dangerously-skip-permissions`, which disables hooks) |
+| Tokens and cost per run                                                                                                                                                                                             | yes: the plugin keeps each session's latest `session.usage.updated` totals, sums them, and runs `foreman usage` after each execution ends. A step adds only to its own session's totals, and a fork starts at 0, so a subagent's session is summed without counting twice (read from source: `session/projector.ts`). A $0 route still counts tokens (seen live, one session)                                                                                                    | possible, not built: the session transcript records each assistant message's `usage`; a Stop hook could sum it and run `foreman usage`                                                                                                                                                                                                                                              | possible, not built: the rollout file records `token_count` events with running totals; a hook or a reader at settle could report the last one                                                                                                                            | yes: `packages/agent-rules/src/agy-hook.ts` Stop hook sums `PLANNER_RESPONSE` token counts from `transcriptPath` and runs `foreman usage --cost 0`                                                                                                                                                                                                      |
 
 ## The agent's environment
 
 `agentEnv` in `src/fleet.ts` is the environment every agent is launched
-with: `FOREMAN_ROLE`, `FOREMAN_TASK`, `GIT_OPTIONAL_LOCKS=0`, and
-`FOREMAN_CHECKOUT` when the task has a checkout. Each harness
+with: `FOREMAN_ROLE`, `FOREMAN_TASK`, `FOREMAN_RUN` (the run it was launched
+for, which fences its writes: `docs/design/workers.md`), `GIT_OPTIONAL_LOCKS=0`,
+and `FOREMAN_CHECKOUT` when the task has a checkout. Each harness
 passes its environment on to the shells it runs, so one launch variable
 reaches every command of every harness, and no plugin hook repeats it.
 `GIT_OPTIONAL_LOCKS=0` keeps an agent's read-only git from taking
 `index.lock` in a checkout that a landing writes.
+
+An unattended agent must not wait on a permission prompt, so each launch sets
+what its harness would otherwise ask (`harnessLaunch` in `src/harness.ts`).
+agy runs every role, reviewers included, in `--mode auto`: its plan mode asks
+before each command. agy keeps `--sandbox`, because it runs hooks only with
+it, and its session settings trust the worktree and allow reads outside it,
+which a linked worktree's `.git` file and the skills need. No harness
+launches a reviewer read-only: a reviewer commits valid uncommitted work and
+fixes trivia in place (`prompts/review.md`).
 
 ## The agent rules
 
@@ -50,7 +60,7 @@ asks.
 Every session:
 
 - A project's `scripts/verify` is queued through `foreman heavy --label
-  <name>-verify`; the name is the task, or the directory's name outside a
+<name>-verify`; the name is the task, or the directory's name outside a
   worker. It is the only heavy run foreman recognises: foreman knows nothing
   of a project's test tools, so `bun test`, `npm run build`, `tsc`, `cargo`
   and `test-changed.sh` run as they are, and the project's own `scripts/verify`
@@ -61,7 +71,7 @@ Every session:
   `go test`, `vitest`, `jest`, `pytest`, `scripts/verify`; whole or targeted)
   and then reaches `grep`, `rg`, `tail` or `head` with no `tee` between is
   refused, and the reason shows the form `... 2>&1 | tee ./test-result.log |
-  tail -6`. A filter on anything else (`tail -f app.log`, `git log | head`) is
+tail -6`. A filter on anything else (`tail -f app.log`, `git log | head`) is
   no test's and runs, so the test run is what tells the two apart. Verdict:
   deny, because a rewrite would have to invent a log file in the project.
 - In a bun project (`bunProject`: the nearest lockfile upward is `bun.lock` or
@@ -71,7 +81,7 @@ Every session:
   has no twin for them. Verdict: deny with the bun commands to use, because
   npm's flags and verbs do not map one to one onto bun's. The check reads the
   directory the call starts in; a `cd` inside the command does not change it.
-- A headless agent (`claude -p`, `pi -p`, `codex exec`, `opencode run`) is
+- A headless agent (`claude -p`, `pi -p`, `agy -p`, `codex exec`, `opencode run`) is
   refused, and the reason says to start it in an hc terminal. Verdict: deny.
 
 A worker only:
@@ -116,10 +126,13 @@ command with `env HERD_ROLE=delegate`, that the adapter would pass to `judge`.
 --cost` writes the caller's run's totals to the runs table's token and cost
 columns, the ones a hand-recorded run fills; `foreman show` prints the total
 tokens and the cost of each run. Each report replaces the last, so a lost one
-is made good by the next. It lands on the latest run of the role, open or
-closed, because the harness reports after the agent's last turn and settle may
-close the run first. The cost is what the harness reports: 0 on a
-subscription, with the tokens still counted.
+is made good by the next. It lands on the latest run of the role that
+carries a lap's totals, open or closed on an ending its agent named, because
+the harness reports after the agent's last turn and settle may close the run
+first. A report from a run foreman took from its agent (a process ending, or
+a newer row of its role) fails and changes nothing
+(`docs/design/workers.md`, "An agent's writes name its run"). The cost is what
+the harness reports: 0 on a subscription, with the tokens still counted.
 
 ## Loading the plugin
 
@@ -158,6 +171,20 @@ nothing and fails, so a fact cannot land on another role's run.
 Reading the plugin's output from hc instead would put the fact in the screen
 or the status record, which the harness owns and redraws.
 
+### `foreman turn`
+
+`foreman turn ended|started <task>` records when the caller's open run last
+ended its turn (`turn_ended_at`), or clears it when the next turn starts. Like
+`foreman wall`, it is fenced by `FOREMAN_RUN` and `FOREMAN_ROLE`, lasts only
+while the run is open, and never closes the run or moves the task.
+
+Claude Code ships three hooks per launch (`Stop` -> `ended`, `StopFailure` ->
+`ended` plus an error line in the task log, `UserPromptSubmit` -> `started`, in
+`src/claude-turn-hook.ts`). Settle stalls a run only while hc reports the pane not working and the pane has
+been idle past the grace; a recorded `turn_ended_at` must be past it too: hc's status comes from the agent's own
+terminal codes, and `Stop` fires while background work runs. opencode and codex
+wait until their turn-start events are verified.
+
 ### `foreman wall`
 
 `foreman wall <task> <reason>` records that the caller's run stopped on its
@@ -185,6 +212,8 @@ idle pane, and the harness has already said the run cannot go on.
 
 Every harness above writes its own status to the terminal as an OSC 7501
 record, and hc keeps the last one per terminal (`status` in `terminal.list`).
+A harness reports `blocked` only for the waits it names: Codex reports
+`working` while it waits on a question (see "Question tools").
 `AgentStatus` in `src/hc.ts` decodes every field the record has: `state`
 (idle, working, done, blocked or error), `app`, `kind` (permission, question
 or auth, only while blocked), `title`, `msg` and `progress`. Each pane of a
@@ -197,3 +226,34 @@ gets the row, with "waiting for input".
 
 This needs no plugin, so it is the base the plugins build on: a plugin adds
 only a fact the status cannot carry.
+
+## Question tools
+
+A harness asks a person a question through its own tool. The table names
+that tool and what hc reports while the question waits, from a live probe of
+each harness. A plain `hc send` is refused while the agent is blocked; `--force`
+types the text anyway.
+
+|                           | opencode               | Claude Code                      | Codex (plan mode)                              | Antigravity (`agy`, plan mode)                 |
+| ------------------------- | ---------------------- | -------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| Question tool             | `question`             | `AskUserQuestion`                | `request_user_input_async`                     | `ask_question`                                 |
+| hc `state` while it waits | `blocked`              | `blocked`                        | `working`                                      | `blocked`                                      |
+| hc `kind` while it waits  | `question`             | `question`                       | none                                           | `question`                                     |
+| hc `msg`                  | `Input needs response` | `answer: <question> (<options>)` | none                                           | `<question>`                                   |
+| Options in the hc report  | no                     | yes                              | no                                             | no                                             |
+| Answer by keys            | picks the option       | picks the option                 | `shift+left` opens the question, then picks it | picks the option                               |
+| Typed answer (`--force`)  | the text is the answer | the text is the answer           | the text is sent as a follow-up and answers    | the first option is taken, the text is ignored |
+
+opencode and Antigravity also report a `title`. It is the session title, set
+once per session, so it does not name the question that waits.
+
+Codex reports `working` while it waits on a question, so foreman's attention
+view lists no `blocked` row for a Codex question, and the floor shows no card.
+A Codex agent outside plan mode was not probed; it parks as today until its
+question tool is known.
+
+The floor's question card exists only for Claude Code. Foreman knows the keys
+that answer a Claude Code question (`down` once per option above the one
+picked, then `enter`) and no other harness's, so it builds the card for Claude
+Code agents alone. A question from any other harness gets no card and no
+answer buttons.

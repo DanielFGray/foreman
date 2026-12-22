@@ -8,7 +8,9 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRpc from "effect/reactivity/AtomRpc";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { RpcClient, RpcSerialization } from "effect/rpc";
-import { landingAlerts } from "./landing-alerts.ts";
+import { dashboardAlerts } from "./dashboard-alerts.ts";
+import { pluginHostUrl } from "./plugin/hud.ts";
+import { termUrl as termUrlOf } from "./terminal-card.ts";
 import { UiContract, type DashboardReading } from "foreman/ui-contract";
 import * as Stream from "effect/Stream";
 
@@ -23,6 +25,10 @@ export const connectionAtom: Atom.Writable<ConnectionState> = Atom.make<Connecti
 /** Where the page connects, and what it does when a reconnect succeeds. */
 export interface PageInputs {
   readonly rpcUrl: string;
+  /** The plugin host's WebSocket, which the HUD opens. */
+  readonly pluginUrl: string;
+  /** The UI server's terminal stream, which each terminal card opens. */
+  readonly termUrl: string;
   readonly reload: () => void;
 }
 
@@ -33,6 +39,8 @@ export interface PageInputs {
  */
 export const pageInputsAtom: Atom.Writable<PageInputs> = Atom.make<PageInputs>({
   rpcUrl: sameOriginRpcUrl(),
+  pluginUrl: pluginHostUrl(globalThis.location),
+  termUrl: termUrlOf(globalThis.location),
   reload: () => globalThis.location.reload(),
 });
 
@@ -85,7 +93,17 @@ export const readingsAtom: Atom.Atom<AsyncResult.AsyncResult<DashboardReading, u
   UiRpc.runtime.atom(
     Stream.unwrap(
       UiRpc.use((client) =>
-        Effect.sync(() => client("Readings", void 0 as never).pipe(Stream.map(landingAlerts()))),
+        Effect.sync(() => client("Readings", void 0 as never).pipe(Stream.map(dashboardAlerts()))),
       ),
     ),
   );
+
+/**
+ * One project's work queue and task list from the Queue stream, sent again
+ * with each reading. One atom per project, so each project's section reads its own.
+ */
+export const queueAtom = Atom.family((project: string) =>
+  UiRpc.runtime.atom(
+    Stream.unwrap(UiRpc.use((client) => Effect.sync(() => client("Queue", { project })))),
+  ),
+);

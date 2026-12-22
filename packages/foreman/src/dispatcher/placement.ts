@@ -1,6 +1,7 @@
-import { DateTime, Option } from "effect";
-import { authoredBy, authorClaim, directBase } from "../lap.ts";
-import { labelFor, type Worker } from "../fleet.ts";
+import { protectionVerdictOf, RETURNED_PROTECTION } from "../protected-hold.ts";
+import { Option } from "effect";
+import { authorClaim, directBase, lapOf } from "../lap.ts";
+import { labelFor, type Pane, type Worker } from "../fleet.ts";
 import {
   type AgentNode,
   type LandNode,
@@ -43,7 +44,8 @@ export const returnedFrom = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
   task: Item,
 ): LandNode | undefined => {
-  if (task.status !== "open") return undefined;
+  if (task.status !== "open" || protectionVerdictOf(lapOf(task)) === RETURNED_PROTECTION)
+    return undefined;
   const pipeline = runningPipeline(pipelines, task.project);
   if (pipeline === undefined) return undefined;
   const placement = place(pipeline, { ...factsOf(task, pipeline), status: "in_progress" });
@@ -126,17 +128,31 @@ export const waitingAt = (
 export const noSeatLeft = (role: AgentNode["role"]): string =>
   `the block it waits at has no ${role === "author" ? "rung" : "reviewer"} left that has not failed it.`;
 
-export const isBusy = (worker: Worker): boolean =>
+export const isBusy = (worker: Pick<Worker, "state">): boolean =>
   worker.state === "working" || worker.state === "blocked";
+
+/** Whether a role's pane has not ended: a live pane holds a slot. */
+export const isLive = (pane: Pane): boolean => pane.state !== "gone";
+
+/** The agents a worker still has: every role's pane that has not ended. */
+export const liveAgents = (worker: Worker): number =>
+  [...worker.roles.values()].filter(isLive).length;
 
 /**
  * Slots the policy leaves for one more agent: the tick fills them, and
- * `foreman dispatch` refuses when none is left.
+ * `foreman dispatch` refuses when none is left. A slot is a live agent, busy
+ * or idle at its prompt: it holds its model's memory either way.
  */
 export const freeSlots = (reading: {
   readonly workers: ReadonlyArray<Worker>;
   readonly policy: Policy;
-}): number => reading.policy.slots - reading.workers.filter(isBusy).length;
+}): number =>
+  reading.policy.slots - reading.workers.reduce((live, worker) => live + liveAgents(worker), 0);
+
+export const noFreeSlot = (state: Parameters<typeof freeSlots>[0]): string => {
+  const busy = state.policy.slots - freeSlots(state);
+  return `no free slot: ${busy} live agent${busy === 1 ? " is" : "s are"} running and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
+};
 
 export const runningPipeline = (
   pipelines: ReadonlyMap<string, ProjectPipeline>,
@@ -287,21 +303,6 @@ export const endedAt = (pipeline: Pipeline, task: Item): boolean => {
 };
 
 /**
- * Whether an author that handed off has waited too long to be worth keeping.
- *
- * Its pane outlives the handoff so a reviewer can send one mechanical finding
- * back to the session that holds the context, but that is a second resident
- * model per task in review, and a review backlog would otherwise keep one for
- * every task in it. Past the window foreman closes the pane and the reviewer
- * loses the option.
- *
- * The handoff is the last thing written to the task, so the wait is derivable
- * from the store and foreman still counts nothing of its own.
- */
-export const handoffExpired = (task: Item, cutoff: DateTime.Utc): boolean =>
-  DateTime.isLessThan(DateTime.fromDateUnsafe(task.lastActivityAt), cutoff);
-
-/**
  * A finished branch foreman may merge on this tick.
  *
  * Liveness belongs in the predicate rather than in a check beside it, because
@@ -321,13 +322,13 @@ export const readyToLand = (pipeline: Pipeline, task: Item, worker: Worker | und
  * works on the operator's own branch, which attaches to the checkout as it is.
  */
 export const newWorkspace = (
-  checkouts: string,
+  worktrees: string,
   workspace: Workspace | undefined,
-  project: Pick<Project, "name" | "directory">,
+  project: Pick<Project, "directory">,
   task: string,
 ): string | undefined =>
   workspace === "none"
     ? undefined
     : workspace === "branch"
       ? project.directory
-      : worktreeIn(checkouts, project.name, task);
+      : worktreeIn(worktrees, project.directory, task);

@@ -19,12 +19,15 @@
  */
 import { Effect, Graph, Option, Schema as S } from "effect";
 import { type CommandKinds } from "./command-kinds.ts";
-import { EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
+import { blockedReasonOf, EXIT_NAME, PROCESS_ENDINGS } from "tasks/endings";
 import type { TaskStatus } from "./records.ts";
 import { mayAuthor } from "./ladder.ts";
 import type { Seats } from "./reviewers.ts";
-import { STEPS, type Step } from "./policy.ts";
 import { taskOf } from "./fleet.ts";
+
+/** The step names a gate block can be configured with: the pipeline's structure, not a mode. */
+export const STEPS = ["author", "climb", "review", "publish", "land"] as const;
+export type Step = (typeof STEPS)[number];
 
 /** The `to` of an exit that returns the task to the queue. */
 export const QUEUE = "queue";
@@ -195,21 +198,33 @@ export const LANDINGS = ["merge", "fast-forward", "pull-request"] as const;
 export type Landing = (typeof LANDINGS)[number];
 
 /**
- * Proves and applies the task's branch to the branch `onto` names, which
- * completes it. `how` is `merge` (a merge commit) when absent. `onto`, when
- * absent, is the branch the checkout has out when the task's branch is cut; a pull-request landing names it
- * as the pull request's base.
+ * Proves and applies the task's branch to the branch `onto` names. `how` is
+ * `merge` (a merge commit) when absent. `onto`, when absent, is the branch the
+ * checkout has out when the task's branch is cut; a pull-request landing names
+ * it as the pull request's base.
+ *
+ * A land with no `exits` ends the route: the landing completes the task. A land
+ * that declares its one exit, `landed` (`LANDED_EXIT`), goes on: the landing
+ * records a land run that names it, the task stays claimed, and placement walks
+ * on from its wire to the blocks after the land, such as a deployment, until a
+ * done or a park ends the route.
  */
 export const LandNode = S.Struct({
   kind: S.Literal("land"),
   id: S.String,
   how: S.optional(S.Literals(LANDINGS)),
   onto: S.optional(S.String),
+  exits: S.optional(S.Array(Exit)),
 });
+
+/** The one exit a land declares when its route goes on past it. */
+export const LANDED = "landed";
+export const LANDED_EXIT: Exit = { id: LANDED, name: LANDED };
 
 /**
  * Completes the task with nothing to land: the end of a route with no branch,
- * whose author committed onto the operator's branch.
+ * whose author committed onto the operator's branch, or the end of a route
+ * that went on past its land.
  */
 export const DoneNode = S.Struct({ kind: S.Literal("done"), id: S.String });
 
@@ -365,6 +380,11 @@ export interface NamedExit {
  */
 export interface Facts {
   readonly status: TaskStatus;
+  /**
+   * Set when the lap's author is outside the fleet (`foreman submit`): whether
+   * the patch goes straight to landing or through review first.
+   */
+  readonly submission?: "land" | "review";
   readonly priority: number;
   readonly epic: string | undefined;
   /** 1 one file or rule, 2 one package, 3 crosses packages. */
@@ -453,6 +473,13 @@ export const Placement = S.Union([
      * and a running task is not queued on a wire.
      */
     via: S.NullOr(WireRef),
+    /**
+     * The block that handed the task on to this one: the source that took
+     * it, or the block whose exit moved it on. Null when the exit that placed
+     * it sends work back to a block (it `fails` a rung), and while the task
+     * runs. A task an exit returned to the queue is its source's again.
+     */
+    handedBy: S.NullOr(S.String),
   }),
 ]);
 export type Placement = typeof Placement.Type;
@@ -500,6 +527,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
   // leaves the walk at the source; one the drawing lacks places it nowhere;
   // a loose one leaves it idle at the block that named it.
   let viaExit = false;
+  let handedBy: string | null = source.id;
   let gone: NamedExit | undefined;
   for (let last = named.length - 1; last >= 0; last--) {
     const exit = named[last]!;
@@ -529,6 +557,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
     if (moved && binds) continue;
     reached = target;
     viaExit = true;
+    handedBy = returns(nodes.get(exit.node), exit.id) ? null : exit.node;
     break;
   }
 
@@ -545,6 +574,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
       ahead: aheadOf(nodes, runningAt, facts, bound),
       stands: runningAt.id,
       via: null,
+      handedBy: null,
     };
   }
   if (gone !== undefined) {
@@ -560,7 +590,15 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
   const { node, gates, idle } = reached;
   if (idle !== undefined) return { _tag: "Idle", node: idle.id, loose: looseEnds(idle) };
   if (node === undefined) return { _tag: "Outside" };
-  if (node.kind === "park") return { _tag: "Parked", node: node.id };
+  if (
+    node.kind === "park" ||
+    (facts.status === "in_progress" &&
+      facts.submission !== undefined &&
+      node.kind === "agent" &&
+      node.role === "author")
+  ) {
+    return { _tag: "Parked", node: node.id };
+  }
   const state = stateByStatus(node, facts, viaExit);
   const stands =
     state !== "waiting"
@@ -577,6 +615,7 @@ export const place = (pipeline: Pipeline, facts: Facts): Placement => {
     ahead: aheadOf(nodes, node, facts, bound),
     stands,
     via: state === "waiting" && arrived ? { from: arrived.from, port: arrived.port } : null,
+    handedBy: state === "waiting" ? handedBy : null,
   };
 };
 
@@ -766,8 +805,12 @@ export const problemsOf = (
   const work = pipeline.nodes.filter(isWork);
   const problems: Array<string> = [...cycleProblems(pipeline)];
 
+  // A land ends its route unless it declares `landed`, which goes on.
   const ends = pipeline.nodes.filter(
-    (node) => node.kind === "land" || node.kind === "done" || node.kind === "park",
+    (node) =>
+      (node.kind === "land" && exitsOf(node).length === 0) ||
+      node.kind === "done" ||
+      node.kind === "park",
   );
   // A loose end is a way out the operator has yet to wire, so it counts as an
   // end here. A block no source reaches takes no task, which harms nothing.
@@ -849,12 +892,37 @@ export const problemsOf = (
     }
   }
   // Work on a branch reaches the trunk only through a land, so a branch whose
-  // route ends at done leaves the work on a branch nothing merges.
-  for (const branch of pipeline.nodes.filter(isBranch)) {
-    for (const done of work.filter((node) => node.kind === "done")) {
-      if (wired.reaches(branch.id, done.id)) {
+  // route reaches a done with no land before it leaves the work on a branch
+  // nothing merges.
+  for (const [branch, done] of skipping(
+    pipeline,
+    (node) => node.kind === "land",
+    pipeline.nodes.filter(isBranch),
+    work.filter((node) => node.kind === "done"),
+  )) {
+    problems.push(`a route from ${branch.id} ends at ${done.id}: work on this branch never lands`);
+  }
+  // After a land the work is on its target and the task's branch is gone, so
+  // nothing after it writes the work again: no agent, no second land, no
+  // workspace block, and no wire back to the queue, which would reopen a task
+  // whose work has landed.
+  const lands = work.filter((node) => node.kind === "land");
+  for (const land of lands) {
+    const later = pipeline.nodes.filter(
+      (node) => node.id !== land.id && wired.reaches(land.id, node.id),
+    );
+    for (const after of later) {
+      if (
+        after.kind === "agent" ||
+        after.kind === "land" ||
+        after.kind === "branch" ||
+        after.kind === "worktree"
+      ) {
+        problems.push(`a route from ${land.id} reaches ${after.id}: the work has already landed`);
+      }
+      if (outputsOf(after).some((output) => output.to === QUEUE)) {
         problems.push(
-          `a route from ${branch.id} ends at ${done.id}: work on this branch never lands`,
+          `${after.id} returns to the queue after ${land.id}: a landed task cannot go back`,
         );
       }
     }
@@ -879,10 +947,20 @@ export const problemsOf = (
     (node) => node.kind !== "gate",
     (node) => !isWork(node),
   );
+  // A done after a land completes a task whose work has landed, which spends
+  // nothing, so like a command it needs no gate. It is after a land when no
+  // source or agent reaches it but through one.
+  const agents = work.filter((node) => node.kind === "agent");
+  const afterLand = (node: PipelineNode) =>
+    skipping(pipeline, (passed) => passed.kind === "land", [...sources, ...agents], [node])
+      .length === 0;
+  const gated = work.filter(
+    (node) => node.kind !== "command" && !(node.kind === "done" && afterLand(node)),
+  );
   for (const from of [...sources, ...work]) {
     for (const { to } of wiresOf(from)) {
       if (nodes.get(to)?.kind === "gate") continue;
-      for (const target of work.filter((node) => node.kind !== "command")) {
+      for (const target of gated) {
         if (ungated.reaches(to, target.id)) {
           problems.push(`a route from ${from.id} reaches ${target.id} through no gate`);
         }
@@ -1047,7 +1125,7 @@ const skipping = (
  * writes everything else an agent needs into the sections it generates, so
  * the operator's text stays the same whatever the drawing or the workspace.
  */
-export const PLACEHOLDERS = ["task", "branch", "base", "worktree"] as const;
+export const PLACEHOLDERS = ["task", "project", "branch", "base", "worktree"] as const;
 
 /** Whether `name` can be a var: it must stay readable as a `{{ name }}` placeholder. */
 export const isVarName = (name: string): boolean => /^[A-Za-z][A-Za-z0-9_-]*$/.test(name);
@@ -1264,9 +1342,7 @@ const shapeProblems = (
     if (node.id.includes("/")) problems.push(`${node.id}: a block id holds no "/"`);
   }
   const declared = new Set(
-    pipeline.nodes.flatMap((node) =>
-      node.kind === "agent" || node.kind === "command" ? node.exits.map((exit) => exit.name) : [],
-    ),
+    pipeline.nodes.flatMap((node) => exitsOf(node).map((exit) => exit.name)),
   );
   const byId = indexOf(pipeline);
   for (const node of pipeline.nodes) {
@@ -1290,10 +1366,7 @@ const shapeProblems = (
           problems.push(
             `${node.id}: the filter counts the exit ${name} at ${block}, which is no block`,
           );
-        } else if (
-          (target.kind !== "agent" && target.kind !== "command") ||
-          !target.exits.some((exit) => exit.name === name)
-        ) {
+        } else if (!exitsOf(target).some((exit) => exit.name === name)) {
           problems.push(
             `${node.id}: the filter counts the exit ${name} at ${block}, which declares no such exit`,
           );
@@ -1303,8 +1376,26 @@ const shapeProblems = (
     if (node.kind === "agent" || node.kind === "command") problems.push(...exitProblems(node));
     if (node.kind === "agent") problems.push(...modelProblems(node, offers), ...varProblems(node));
     if (node.kind === "command") problems.push(...commandProblems(node, kinds));
+    if (node.kind === "land") problems.push(...landExitProblems(node));
   }
   return problems;
+};
+
+/**
+ * Why a land's exits are not the one a land may declare: `landed`, with no
+ * charge and no claim. The landing names it, so no other name could be named.
+ */
+const landExitProblems = (node: LandNode): ReadonlyArray<string> => {
+  const exits = node.exits ?? [];
+  const [only] = exits;
+  return exits.length === 0 ||
+    (exits.length === 1 &&
+      only?.id === LANDED &&
+      only.name === LANDED &&
+      only.fails === undefined &&
+      only.empty === undefined)
+    ? []
+    : [`${node.id}: a land declares no exit, or only ${LANDED}, with no charge or claim`];
 };
 
 /**
@@ -1408,6 +1499,10 @@ const exitProblems = (node: AgentNode | CommandNode): ReadonlyArray<string> => {
     for (const word of new Set([exit.name, exit.id])) {
       if (endings.includes(word)) {
         problems.push(`${node.id}: ${word} is how a run stops with no exit, not an exit`);
+      }
+      // Every agent may name a blocked ending, and it routes nowhere.
+      if (blockedReasonOf(word) !== undefined) {
+        problems.push(`${node.id}: ${word} is a blocked ending every agent has, not a drawn exit`);
       }
     }
     if (unseated !== undefined && exit.fails === "self") {
@@ -1544,7 +1639,8 @@ const outputsOf = (
       return [{ port: "next", label: "", to: node.next }];
     case "agent":
     case "command":
-      return node.exits.map((exit) => ({
+    case "land":
+      return exitsOf(node).map((exit) => ({
         port: `exit ${exit.name}`,
         label: exit.name,
         to: exit.to,
@@ -1559,7 +1655,6 @@ const outputsOf = (
         })),
         { port: "else", label: "else", to: node.else },
       ];
-    case "land":
     case "done":
     case "park":
       return [];
@@ -1658,9 +1753,73 @@ export const exitAt = (
   exit: string | undefined,
 ): Exit | undefined => {
   const block = pipeline.nodes.find((candidate) => candidate.id === node);
-  return block?.kind === "agent" || block?.kind === "command"
-    ? block.exits.find((candidate) => candidate.id === exit)
-    : undefined;
+  return block === undefined
+    ? undefined
+    : exitsOf(block).find((candidate) => candidate.id === exit);
+};
+
+/**
+ * The exits a block declares by name: an agent's, a command's, a deleted
+ * check's in a drawing, and a land's when its route goes on past it. A
+ * composite instance's exits are wires by id, and other blocks have none.
+ */
+export const exitsOf = (node: DrawnNode): ReadonlyArray<Exit> =>
+  node.kind === "agent" || node.kind === "command" || node.kind === "check"
+    ? node.exits
+    : node.kind === "land"
+      ? (node.exits ?? [])
+      : [];
+
+/**
+ * Whether `exit` hands the branch on to be read or landed: some route from
+ * it reaches a review or a land before any author or park. A return to the
+ * queue, or an exit wired to nothing, hands nothing on. An author may not name such an exit while its
+ * branch conflicts with its target (`docs/design/review-gate.md`).
+ */
+export const handsOn = (pipeline: Pipeline, exit: Exit): boolean =>
+  routeReaches(
+    pipeline,
+    exit,
+    (node) => isRole("review")(node) || node.kind === "land",
+    (node) => isRole("author")(node) || node.kind === "park",
+  );
+
+/**
+ * Whether `exit` gives the work back to an author: it charges the author, it
+ * returns the task to the queue, or some route from it reaches an author
+ * block before any other work block. A patch submitted from outside the fleet
+ * has no fleet author to go back to, so such an exit parks it for the
+ * operator (`docs/design/landing.md`, "Submit").
+ */
+export const returnsToAuthor = (pipeline: Pipeline | undefined, exit: Exit): boolean =>
+  exit.fails === "author" ||
+  exit.to === QUEUE ||
+  (pipeline !== undefined &&
+    routeReaches(
+      pipeline,
+      exit,
+      isRole("author"),
+      (node) => node.kind === "land" || exitsOf(node).length > 0,
+    ));
+
+/** Whether some route from `exit` reaches a `found` block without passing a `blocked` one. */
+const routeReaches = (
+  pipeline: Pipeline,
+  exit: Exit,
+  found: (node: PipelineNode) => boolean,
+  blocked: (node: PipelineNode) => boolean,
+): boolean => {
+  const nodes = new Map(pipeline.nodes.map((node) => [node.id, node] as const));
+  const seen = new Set<string>();
+  const visit = (id: string): boolean => {
+    const node = nodes.get(id);
+    if (node === undefined || seen.has(id)) return false;
+    seen.add(id);
+    if (found(node)) return true;
+    if (blocked(node)) return false;
+    return wiresOf(node).some((wire) => visit(wire.to));
+  };
+  return exit.to !== undefined && exit.to !== QUEUE && visit(exit.to);
 };
 
 /** An author block's claim exit (`empty: claim`), if it declares one. */
@@ -1681,9 +1840,7 @@ const wireOf = (
   | { readonly _tag: "Gone" } => {
   const node = nodes.get(named.node);
   const exit =
-    node?.kind === "agent" || node?.kind === "command"
-      ? node.exits.find((candidate) => candidate.id === named.id)
-      : undefined;
+    node === undefined ? undefined : exitsOf(node).find((candidate) => candidate.id === named.id);
   if (node === undefined || exit === undefined) return { _tag: "Gone" };
   if (exit.to === undefined) return { _tag: "Loose", node };
   return exit.to === QUEUE ? { _tag: "Queue" } : { _tag: "Wire", to: exit.to };
@@ -1696,9 +1853,51 @@ const wireOf = (
 type WiredExit = Exit & { readonly to: string };
 
 const advanceOf = (node: WorkNode): WiredExit | undefined =>
-  node.kind === "agent" || node.kind === "command"
-    ? node.exits.find((exit): exit is WiredExit => exit.to !== undefined && exit.to !== QUEUE)
-    : undefined;
+  exitsOf(node).find((exit): exit is WiredExit => exit.to !== undefined && exit.to !== QUEUE);
+
+/** The ordinary forward exit for a submitted patch. */
+const submissionAdvance = (node: WorkNode): WiredExit | undefined =>
+  exitsOf(node).find(
+    (exit): exit is WiredExit =>
+      exit.to !== undefined &&
+      exit.to !== QUEUE &&
+      exit.fails === undefined &&
+      exit.empty === undefined,
+  );
+
+/** Find an author handoff that takes a submitted patch to the requested steps. */
+export const submissionRoute = (pipeline: Pipeline, facts: Facts, mode: "land" | "review") => {
+  const initial = place(pipeline, { ...facts, status: "open", running: undefined });
+  if (initial._tag !== "At" || initial.node.kind !== "agent" || initial.node.role !== "author") {
+    return undefined;
+  }
+  const author = initial.node;
+  const exit = submissionAdvance(author);
+  if (exit === undefined) return undefined;
+  const named: NamedExit = { node: author.id, id: exit.id, name: exit.name, commit: facts.tip };
+  const submitted = {
+    ...facts,
+    status: "in_progress" as const,
+    submission: mode,
+    named: [named],
+    exit: exit.name,
+    exitNode: author.id,
+  };
+  const nodes = indexOf(pipeline);
+  let node = walk(nodes, exit.to, submitted, nodes.size).node;
+  let reviewed = false;
+  for (let steps = 0; node !== undefined && steps <= nodes.size; steps++) {
+    if (node.kind === "land") {
+      return (mode === "review") === reviewed ? { author, exit, land: node } : undefined;
+    }
+    if (node.kind === "agent" && node.role === "review") reviewed = true;
+    else if (node.kind !== "command") return undefined;
+    const advance = submissionAdvance(node);
+    if (advance === undefined) return undefined;
+    node = walk(nodes, advance.to, submitted, nodes.size).node;
+  }
+  return undefined;
+};
 
 /**
  * From block `from`, through routers, gates and workspace blocks, to the next
@@ -1714,6 +1913,7 @@ const walk = (
   bound: number,
   entered?: Hop,
 ): Walked => {
+  const bypassReview = facts.status === "in_progress" && facts.submission === "land";
   const gates: Array<{ id: string; step: Step }> = [];
   const hops: Array<Hop> = entered === undefined ? [] : [entered];
   let node = nodes.get(from);
@@ -1722,10 +1922,12 @@ const walk = (
     node = blockAt(nodes, to);
   };
   for (let steps = 0; node !== undefined && steps <= bound; steps++) {
-    if (isIdle(node)) return { node: undefined, gates, hops, idle: node };
+    if (isIdle(node) && !(bypassReview && node.kind === "agent" && node.role === "review")) {
+      return { node: undefined, gates, hops, idle: node };
+    }
     switch (node.kind) {
       case "gate":
-        gates.push({ id: node.id, step: node.step });
+        if (!bypassReview || node.step !== "review") gates.push({ id: node.id, step: node.step });
         go(node, "next", node.next);
         continue;
       case "router": {
@@ -1738,6 +1940,13 @@ const walk = (
       case "worktree":
         go(node, "next", node.next);
         continue;
+      case "agent":
+        if (node.role === "review" && bypassReview) {
+          const exit = submissionAdvance(node);
+          go(node, exitPort(node, exit?.id ?? ""), exit?.to);
+          continue;
+        }
+        return { node, gates, hops, idle: undefined };
       default:
         return { node, gates, hops, idle: undefined };
     }
@@ -1752,12 +1961,17 @@ interface Hop {
   readonly to: string;
 }
 
+/**
+ * Whether the exit `id` of `node` sends work back to a block. The property
+ * makes the return, not the exit's name (`sendBackOf`). An exit wired to
+ * the queue is not asked: its task is the source's to hand on again.
+ */
+const returns = (node: PipelineNode | undefined, id: string): boolean =>
+  node !== undefined && exitsOf(node).find((exit) => exit.id === id)?.fails !== undefined;
+
 /** The port a drawing names an agent's or command's exit by (`exit:<name>`). */
 const exitPort = (node: PipelineNode | undefined, id: string): `exit:${string}` => {
-  const exit =
-    node?.kind === "agent" || node?.kind === "command"
-      ? node.exits.find((candidate) => candidate.id === id)
-      : undefined;
+  const exit = node === undefined ? undefined : exitsOf(node).find((one) => one.id === id);
   return `exit:${exit?.name ?? id}`;
 };
 
@@ -1815,7 +2029,6 @@ const aheadOf = (
     const { node } = walk(nodes, advance.to, facts, bound);
     if (node === undefined || node.kind === "park") return count;
     count++;
-    if (node.kind === "land" || node.kind === "done") return count;
     at = node;
   }
   return count;

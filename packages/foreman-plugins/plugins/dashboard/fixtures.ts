@@ -30,14 +30,21 @@ export const boxOf = (project: string, tokens: ReadonlyArray<FactoryToken>) => (
   stopped: [],
   unreachable: null,
   tokens: [...tokens],
-  starved: [],
+  stalls: {
+    queue: IDLE_STALL,
+    author: IDLE_STALL,
+    review: IDLE_STALL,
+    proof: IDLE_STALL,
+    landing: IDLE_STALL,
+  },
 });
 
 export const reading = (boxes: ReadonlyArray<ReturnType<typeof boxOf>>): FactoryView => ({
   observedAt: null,
   dispatcher: null,
-  paused: false,
+  mode: "running",
   slots: 1,
+  slotStalls: [],
   running: 0,
   availableMemory: null,
   power: null,
@@ -67,3 +74,5 @@ export const connectFactory = (host: PluginHost) =>
     );
     return provider.id;
   });
+
+const IDLE_STALL = { _tag: "no-input", waiting: 0, why: null } as const;

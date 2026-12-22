@@ -8,15 +8,14 @@ so it holds while no dispatcher runs. It follows the space when you switch.
 
 Over every view: the view switch (Pipeline / Tasks / Models), the project,
 what the dispatcher is doing, the age of its last reading, pause or resume,
-the agent limit, and the `fleet defaults` chip. The chip opens a strip with
-each step's fleet-wide mode (author, climb, review, publish, land; each chip
-cycles on, ask, off with `foreman policy set <step> <mode>`) and each scope's
-modes with a clear button.
+and the agent limit. There are no per-step modes or scope modes: whatever
+foreman starts moves through its pipeline without asking permission. An agent
+may still ask an operator decision live and wait for the answer.
 
-The dispatcher's state is as the file names it: `running`, `paused`, `idle`
-(no step on at any level, so it only reads), `failed` (`foreman serve` is
-starting it again), `stale` (no reading for two minutes), `no dispatcher` (the
-file was written by a one-shot `foreman status`) or `offline` (no file).
+The dispatcher's state is as the file names it: `running`, `draining`,
+`paused`, `failed` (`foreman serve` is starting it again), `stale` (no reading for two
+minutes), `no dispatcher` (the file was written by a one-shot `foreman status`)
+or `offline` (no file).
 
 Under it, the alerts: a policy file that cannot be read, a failed dispatcher
 and why, a tracker that did not answer for this project, and the problems that
@@ -26,10 +25,8 @@ stop this project's pipeline.
 
 - **Pipeline** draws the `drawing` that `foreman pipeline show <project>
   --json` prints (`packages/foreman/src/pipeline-layout.ts`), with the tasks that stand at each
-  block (the dispatcher's placements in `state.json`). Each gate shows the mode
-  its step has for this project, which `state.json` publishes in
-  `projects[].steps`; a click sets the next mode with `foreman policy set
-  <step> <mode> --project <project>`. A mod cannot load foreman's modules,
+  block (the dispatcher's placements in `state.json`). A mod cannot load
+  foreman's modules,
   because the mod engine has no `TextEncoder`, so the layout is foreman's and
   the pane lays nothing out. The pane asks for `--flow down` when it is taller
   than it is wide, and `--flow across` otherwise.
@@ -44,9 +41,7 @@ stop this project's pipeline.
 
 - **Tasks** has two modes, picked by a switch inside it, and the pane keeps
   the last one picked in its own `localStorage`.
-  - **Board**: the dispatcher's six board columns. Drag a Queue card onto
-    Authoring to set the task's own mode to `on` for the steps the policy
-    holds. In each column, an
+  - **Board**: the dispatcher's six board columns. In each column, an
     epic's cards follow its head (its title and how many of its tasks are
     done); a click on the head folds the epic in every column, and the pane
     keeps the fold. Click a card to open its detail under the board:
@@ -54,11 +49,9 @@ stop this project's pipeline.
     definition of done, the last three logs), its page, its pull request,
     every action its row takes (`foreman <action> <id>`; `kill`, `close` and
     `release` arm on the first click), `launch` with a rung picker
-    (`foreman dispatch <id> --rung <rung>`) for a Queue card, and an
-    `allow <step>` chip for each gate an ask holds it at.
+    (`foreman dispatch <id> --rung <rung>`) for a Queue card.
   - **Graph**: the project's open and claimed tasks by what each waits for
-    (`foreman pipeline graph <project> --json`). Pick cards, then `send
-    through` sets each one's own mode to `on` for the steps the policy holds.
+    (`foreman pipeline graph <project> --json`).
 
 - **Models** (`foreman ladder --json`): a column per ladder level that holds
   an enabled rung, cheapest first; Available, every disabled rung and every
@@ -90,8 +83,9 @@ stop this project's pipeline.
   pays for.
 
 The pane reads the queue with `foreman queue --project <name> --json` every
-5 seconds, not from `state.json`. A row that newly appears under Landed, in any
-project, posts a notification. The pane never runs `tasks`.
+5 seconds, not from `state.json`. After its first complete reading, the pane
+posts a notification for each new landing and when the fleet idle row appears
+or its reason changes. The pane never runs `tasks`.
 
 The pane's only persisted state is the Tasks mode. It reads the file that
 `packages/foreman/src/published.ts` writes, and the schema there is the contract; a row from
@@ -101,9 +95,9 @@ together.
 
 ## Install
 
-1. Link the mods into the app's home (`$HERDR_APP_HOME/mods`, default
-   `~/.config/herdr-app/mods`), so they stay versioned with the schema. Safe to
-   re-run:
+1. Link the mods and the layouts into the app's home (`$HERDR_APP_HOME/mods` and
+   `/layouts`, default `~/.config/herdr-app`), so they stay versioned with the
+   schema. Safe to re-run:
 
    ```sh
    packages/foreman-herdr/scripts/install-mods
@@ -114,6 +108,44 @@ together.
    ```sh
    herdr-app do pane.split '{"direction":"right","mod":"foreman"}'
    ```
+
+## Tab row (`part: "tabs"`)
+
+The `factory` mod renders a tab row for the active space's `SpaceInfo.tabs`
+when given `"props": { "part": "tabs" }`. The versioned layout
+`layouts/foreman-left.json` places it as the `factory-tabs` block between
+`factory-bar` and `factory-split`, and `scripts/install-mods` links that file
+into `$HERDR_APP_HOME/layouts`. If a real `foreman-left.json` already stands
+there, the script fails on it: move it away, then re-run. Panel toggles, fleet
+state, plan usage and window buttons stay in the `factory-bar` (`part: "bar"`)
+block. The "+" button opens herdr-app's `new-menu` chooser.
+
+## Pane header (`part: "pane"`)
+
+The `factory` mod draws the header of each pane when the layout gives the pane
+`"header": { "content": { "mod": "factory", "props": { "part": "pane" } } }`,
+as `layouts/foreman-left.json` does. A right-click on the header opens the
+pane's menu through the factory's menu part; the items are in `factory/pane.js`.
+
+A move ("Move to space…") opens the `move-pane` part, a popup over the spaces on
+the pane's machine. It parks the terminal, labels it into the target space's
+tab, waits until the pane shows there, then selects that space, tab and pane.
+A mod pane has no terminal, so its menu offers no move.
+
+## Worktree and space actions
+
+Right-clicking a project card or space tile on the floor, right-clicking a space
+header in the agent rail (when grouped by space), or clicking the active space's
+location/branch chip in the window bar opens that space's menu. For any space or
+project inside a git repository, the menu offers **new worktree** and **open
+worktree**; for a linked worktree space, it also offers **remove worktree**.
+
+Each action opens herdr-app's shipped `worktree` dialog, which owns the
+worktree rules: it places a new checkout at `<root>/<repo>/<branch-slug>`
+and reads `<root>` from `worktrees.directory` in herdr-app's `settings.json`.
+foreman places its task worktrees by the same layout
+(`packages/foreman/src/paths.ts`) and reads its root from `FOREMAN_WORKTREES`.
+Both default to `~/.herdr/worktrees`, so they agree unless one side is set.
 
 ## Props
 
@@ -131,5 +163,3 @@ Both are optional:
 
 - `complete` and `intervene` need an answer the pane has no input for. Run
   them from the command line.
-- A mode on an outer epic, or a scope over several tasks at once, is set with
-  `foreman policy set <step> <mode> --scope <id>` from the command line.

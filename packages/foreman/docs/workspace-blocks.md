@@ -14,9 +14,10 @@ blocks, and the policy does not hold a workspace setting.
   lands on; absent is the branch your checkout has out. Prop `how`: `merge` (a
   merge commit; the default), `fast-forward`, or `pull-request`. A pull-request
   land makes foreman push the branch, open a pull request, and merge it on GitHub
-  once the repo's required checks pass. A pull-request land needs a `publish` gate
-  and a `land` gate before it (`docs/pipeline-engine.md`, Validation). The local
-  proving ground does not run for it. It needs a branch block before it.
+  once the repo's required checks pass. A pull-request land keeps structural
+  `publish` and `land` gate markers before it (`docs/pipeline-engine.md`,
+  Validation). Landings follow the [protected paths rule](design/landing.md#protected-paths).
+  A pull-request landing needs a branch block and uses the forge's checks.
   After landing, foreman removes the worktree and the branch, or gives your
   checkout back.
 - **done**: completes the task. It is the end of a route with no branch, which
@@ -107,7 +108,7 @@ preview: your own dev server serves it.
   holding the checkout is a `busy` hold that names the task, and it covers every
   other task in the project, landings included. Both holds stop only starts into
   the checkout: worktree tasks, parks, checks and landings go on (a landing
-  answers a dirty tree per path in `merge`).
+  answers a dirty tree per path in `mergeBatch`).
 - **done and land are work blocks for validation.** Nothing reaches a done or a
   land without a review after the last source or author, and a gate stands before
   each. So a direct route cannot complete without review or a policy stop.

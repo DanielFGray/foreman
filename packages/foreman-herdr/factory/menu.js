@@ -3,6 +3,19 @@
 // travel as overlay props, so they hold no functions. `confirm`, when present,
 // is the text the item shows after its first click; a second click runs it.
 import { formatAge } from "./power.js";
+import { PROJECT_COLORS } from "./move-pane.js";
+
+export const ITEM_HEIGHT = 26;
+const PAD = 12;
+const RENAME_HEIGHT = 70;
+const REFUSAL_HEIGHT = 110;
+
+// The popup's size for a menu of `count` items. A menu with a project call
+// (`calls`) has room for a refusal's text and the items that follow it.
+export const menuSize = (count, calls = false) => ({
+  width: calls ? 340 : 260,
+  height: Math.max(RENAME_HEIGHT, count * ITEM_HEIGHT + PAD + 22) + (calls ? REFUSAL_HEIGHT : 0),
+});
 
 // How long a state has lasted ("3m", "1h"), empty when herdr gives no time.
 export const ageText = (since, now) => (since === null ? "" : formatAge(Math.max(0, now - since)));
@@ -15,11 +28,11 @@ export const chipMenu = (chip, ask) => {
     ...questionItems(chip.terminal, target, ask),
     { id: "show", label: "show", act: { do: "show", chip: target } },
     { id: "window", label: "move to a window", act: { do: "window", chip: target } },
-    {
+    ...(chip.pane === null ? [] : [{
       id: "rename",
       label: "rename",
       act: { do: "rename", command: "pane.rename", args: { pane: chip.pane }, current: chip.name },
-    },
+    }]),
     {
       id: "end",
       label: "end",
@@ -122,24 +135,59 @@ export const doneText = (tag, result) =>
       ? `${result.name} drains: no new work, and it drops when none is left`
       : `${result.name} is no longer handled`;
 
-// The menu of a line header or a tile. `project` is null for a tile that is no
-// project's; only a project can start a new space, in its `folder`, and only
-// a project can be unregistered. `checkout` is the tile's folder when it is a
-// git checkout (null otherwise): only a tile in no project registers it.
-export const spaceMenu = ({ project, folder, checkout = null, spaces }) => {
+export const colourItems = (space) =>
+  PROJECT_COLORS.map((colour) => ({
+    id: `colour:${colour}`,
+    label: colour,
+    act: { do: "colour", space, colour },
+  }));
+
+// The menu of a line header, a tile, a space header, or the active-space chip.
+// `project` is null for a tile or space that is no project's; only a project
+// can start a new space, in its `folder`, and only a project can be
+// unregistered. `checkout` is the tile's folder when it is a git checkout
+// (null otherwise): only a tile in no project registers it.
+// Each space row may carry `git: "main" | "linked" | null`; `git` covers a
+// repo with no open spaces yet.
+export const spaceMenu = ({
+  project = null,
+  folder = null,
+  checkout = null,
+  git = null,
+  omitSelect = false,
+  spaces,
+}) => {
   const named = (verb, row) => (spaces.length > 1 ? `${verb} ${row.name}` : verb);
   const run = (command, args) => ({ do: "run", command, args });
+  const repoSpace = spaces.find((row) => row.git === "main" || row.git === "linked") ?? null;
+  const worktreeTarget =
+    repoSpace !== null
+      ? { space: repoSpace.id }
+      : (git === "main" || git === "linked") && folder !== null
+        ? { folder }
+        : null;
+  const linkedSpaces = spaces.filter((row) => row.git === "linked");
   return [
-    ...spaces.map((row) => ({
-      id: `select:${row.id}`,
-      label: named("select", row),
-      act: run("space.select", { id: row.id }),
-    })),
+    ...(omitSelect
+      ? []
+      : spaces.map((row) => ({
+          id: `select:${row.id}`,
+          label: named("select", row),
+          act: run("space.select", { id: row.id }),
+        }))),
     ...spaces.map((row) => ({
       id: `rename:${row.id}`,
       label: named("rename", row),
       act: { do: "rename", command: "space.rename", args: { id: row.id }, current: row.name },
     })),
+    // The home space ("~") has no colour: `colorsFor` skips it.
+    ...spaces
+      .filter((row) => row.name !== "~")
+      .map((row) => ({
+        id: `colour:${row.id}`,
+        label: named("colour", row),
+        act: { do: "colours", space: row.id },
+      })),
     ...(project !== null && folder !== null
       ? [
           {
@@ -149,6 +197,25 @@ export const spaceMenu = ({ project, folder, checkout = null, spaces }) => {
           },
         ]
       : []),
+    ...(worktreeTarget !== null
+      ? [
+          {
+            id: "worktree:new",
+            label: "new worktree",
+            act: { do: "worktree", ...worktreeTarget, action: "new" },
+          },
+          {
+            id: "worktree:open",
+            label: "open worktree",
+            act: { do: "worktree", ...worktreeTarget, action: "open" },
+          },
+        ]
+      : []),
+    ...linkedSpaces.map((row) => ({
+      id: `worktree:remove:${row.id}`,
+      label: named("remove worktree", row),
+      act: { do: "worktree", space: row.id, action: "remove" },
+    })),
     ...spaces.map((row) => ({
       id: `close:${row.id}`,
       label: named("close", row),

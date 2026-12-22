@@ -2,89 +2,75 @@ import { Argument, Command, Flag } from "effect/cli";
 import { Console, Effect, Option, Schema } from "effect";
 import {
   CLOSED_PULL_REQUESTS,
-  clearProject,
-  clearScope,
+  modeOf,
   pauseProject,
   PULL_REQUEST_REVIEWS,
+  setFallback,
+  setIntake,
+  setMode,
   setPullRequest,
-  setProjectStep,
   setProjectTracker,
-  setScopeStep,
   Policy,
-  STEP_MODES,
-  STEPS,
   TRACKERS,
   type Policy as PolicyType,
-  type Step,
-  type StepMode,
 } from "./policy.ts";
 import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
-import { Records } from "./records.ts";
+import { startCheckup } from "./checkup.ts";
 import { Linear } from "./linear.ts";
 import { checkPlace } from "./linear-tracker.ts";
-import { Refused, TrackerError } from "./errors.ts";
+import { PolicyError, TrackerError } from "./errors.ts";
 
 /**
- * `foreman policy`: read and change what the fleet may do by itself.
+ * `foreman policy`: read and change the fleet's slots, fallback and project
+ * settings.
  *
  * Every subcommand writes through `updatePolicy` and prints the policy that
  * results, so the Foreman pane and a person at the shell change the file the
  * same way and see the same answer. The dispatcher reads the file on its next
- * tick. The pane's verbs (set, clear, slots, pause, resume) are exported
- * Effects the CLI and the coming UI contract both call.
+ * tick.
  */
-
-/**
- * Set one step's mode: for the whole fleet, for one project's tasks with
- * `project`, or for one epic or task with `scope`. A scope the tracker has no
- * item for is refused at write time, so a typo cannot leave a mode that
- * silently reaches nothing.
- */
-export const policySet = (input: {
-  readonly step: Step;
-  readonly setting: StepMode;
-  readonly project: Option.Option<string>;
-  readonly scope: Option.Option<string>;
-}) =>
-  Effect.gen(function* () {
-    if (Option.isSome(input.scope)) {
-      const id = input.scope.value;
-      const records = yield* Records;
-      const found = yield* records.lookup(id);
-      if (Option.isNone(found))
-        return yield* new TrackerError({
-          command: "policy set",
-          detail: `no task or epic ${id} in any tracker`,
-        });
-      return yield* updatePolicy(policyPath(), (policy) =>
-        setScopeStep(policy, id, input.step, input.setting),
-      );
-    }
-    return yield* updatePolicy(policyPath(), (policy) =>
-      Option.match(input.project, {
-        onNone: () => ({ ...policy, default: { ...policy.default, [input.step]: input.setting } }),
-        onSome: (project) => setProjectStep(policy, project, input.step, input.setting),
-      }),
-    );
-  });
 
 /** Stop every step until resumed; with `project`, stop that project only. */
 export const policyPause = (input: { readonly project: Option.Option<string> }) =>
   updatePolicy(policyPath(), (policy) =>
     Option.match(input.project, {
-      onNone: () => ({ ...policy, paused: true }),
+      onNone: () => setMode(policy, "paused"),
       onSome: (project) => pauseProject(policy, project, true),
     }),
   );
 
-/** Undo pause; with `project`, resume that project only. */
+/**
+ * Undo pause or drain; with `project`, resume that project only.
+ *
+ * A fleet-wide resume of a held fleet also starts the day's checkup, after the
+ * write: a checkup that cannot start fails the call and leaves the fleet
+ * running.
+ */
 export const policyResume = (input: { readonly project: Option.Option<string> }) =>
-  updatePolicy(policyPath(), (policy) =>
-    Option.match(input.project, {
-      onNone: () => ({ ...policy, paused: false }),
-      onSome: (project) => pauseProject(policy, project, false),
-    }),
-  );
+  Effect.gen(function* () {
+    const before = yield* readPolicy(policyPath());
+    const policy = yield* updatePolicy(policyPath(), (policy) =>
+      Option.match(input.project, {
+        onNone: () => setMode(policy, "running"),
+        onSome: (project) => pauseProject(policy, project, false),
+      }),
+    );
+    if (Option.isNone(input.project) && modeOf(before.policy) !== "running") {
+      yield* startCheckup.pipe(
+        Effect.mapError(
+          (error) =>
+            new PolicyError({
+              detail: `the fleet is running, but the checkup did not start: ${error.detail}`,
+            }),
+        ),
+      );
+    }
+    return policy;
+  });
+
+/** Finish the work under way and start nothing new from the queue or fallback. */
+export const policyDrain = () =>
+  updatePolicy(policyPath(), (policy) => setMode(policy, "draining"));
 
 /** Set how many agents may work at once. */
 export const policySlots = (input: { readonly count: number }) =>
@@ -97,29 +83,9 @@ export const policyHeavySlots = (input: { readonly count: number }) =>
     heavy: { ...policy.heavy, slots: input.count },
   }));
 
-/**
- * Drops what `clear` points at: a project's step and pause settings with
- * `project`, or one scope's mode for `step` (or all of them) with `scope`.
- */
-export const policyClear = (input: {
-  readonly project: Option.Option<string>;
-  readonly scope: Option.Option<string>;
-  readonly step: Option.Option<Step>;
-}) =>
-  Effect.gen(function* () {
-    const { project, scope, step } = input;
-    if (Option.isSome(scope)) {
-      return yield* updatePolicy(policyPath(), (policy) =>
-        clearScope(policy, scope.value, Option.getOrUndefined(step)),
-      );
-    }
-    if (Option.isSome(project)) {
-      return yield* updatePolicy(policyPath(), (policy) => clearProject(policy, project.value));
-    }
-    return yield* new Refused({
-      detail: "name what to clear: --project <project> or --scope <task or epic>",
-    });
-  });
+/** Set how many slots fallback may fill from the task list. */
+export const policyFallback = (input: { readonly count: number }) =>
+  updatePolicy(policyPath(), (policy) => setFallback(policy, input.count));
 
 const show = Command.make("show", {}, () =>
   Effect.gen(function* () {
@@ -134,60 +100,23 @@ const projectFlag = Flag.String("project").pipe(
   Flag.optional,
 );
 
-const pauseOrResume = (name: "pause" | "resume") => {
-  const verb = name === "pause" ? policyPause : policyResume;
-  return Command.make(name, { project: projectFlag }, ({ project }) =>
-    verb({ project }).pipe(Effect.flatMap(print)),
-  ).pipe(
-    Command.withDescription(
-      name === "pause"
-        ? "Stop every step until resumed; with --project, stop that project only"
-        : "Undo pause; the default and the scope modes apply again; with --project, resume that project only",
-    ),
-  );
-};
-
-const step = Argument.Literals("step", STEPS);
-const setting = Argument.Literals("setting", STEP_MODES);
-
-const scopeFlag = Flag.String("scope").pipe(
-  Flag.withDescription("Set it for one epic or task only: the most specific mode wins"),
-  Flag.optional,
+const pause = Command.make("pause", { project: projectFlag }, ({ project }) =>
+  policyPause({ project }).pipe(Effect.flatMap(print)),
+).pipe(
+  Command.withDescription("Stop the fleet until resumed; with --project, stop that project only"),
 );
 
-const set = Command.make("set", { step, setting, project: projectFlag, scope: scopeFlag }, (args) =>
-  policySet({
-    step: args.step,
-    setting: args.setting,
-    project: args.project,
-    scope: args.scope,
-  }).pipe(Effect.flatMap(print)),
+const resume = Command.make("resume", { project: projectFlag }, ({ project }) =>
+  policyResume({ project }).pipe(Effect.flatMap(print)),
 ).pipe(
   Command.withDescription(
-    "Set one step: for every task, one project's tasks with --project, or one epic or task with --scope. on runs it, ask waits for one approval per task, off does nothing",
+    "Return the fleet to running from paused or draining, and start the day's checkup; with --project, resume that project only",
   ),
 );
 
-const clear = Command.make(
-  "clear",
-  {
-    project: Flag.String("project").pipe(Flag.optional),
-    scope: Flag.String("scope").pipe(
-      Flag.withDescription("Clear one epic or task's mode, for --step or for every step"),
-      Flag.optional,
-    ),
-    step: Flag.Literals("step", STEPS).pipe(
-      Flag.withDescription("Clear the scope's mode for this step only; every step when absent"),
-      Flag.optional,
-    ),
-  },
-  (args) =>
-    policyClear({ project: args.project, scope: args.scope, step: args.step }).pipe(
-      Effect.flatMap(print),
-    ),
-).pipe(
+const drain = Command.make("drain", {}, () => policyDrain().pipe(Effect.flatMap(print))).pipe(
   Command.withDescription(
-    "Drop a project's step and pause settings with --project (its tracker and pull-request settings stay), or a scope's mode for --step, or all of them, with --scope",
+    "Finish the work under way and start nothing new; resume returns the fleet to running",
   ),
 );
 
@@ -270,9 +199,21 @@ const count = Argument.Int("count").pipe(
   Argument.withSchema(Schema.Int.check(Schema.isGreaterThan(0))),
 );
 
+const nonNegative = Argument.Int("count").pipe(
+  Argument.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+);
+
 const slots = Command.make("slots", { count }, ({ count }) =>
   policySlots({ count }).pipe(Effect.flatMap(print)),
 ).pipe(Command.withDescription("Set how many agents may work at once"));
+
+const fallback = Command.make("fallback", { count: nonNegative }, ({ count }) =>
+  policyFallback({ count }).pipe(Effect.flatMap(print)),
+).pipe(
+  Command.withDescription(
+    "Set how many slots fallback may fill from the top of the task list while no queued task is ready and quota is spare; 0 disables fallback",
+  ),
+);
 
 const heavySlots = Command.make("heavy-slots", { count }, ({ count }) =>
   policyHeavySlots({ count }).pipe(Effect.flatMap(print)),
@@ -282,18 +223,33 @@ const heavySlots = Command.make("heavy-slots", { count }, ({ count }) =>
   ),
 );
 
+/**
+ * `foreman policy intake <rung> [--project p]`: the ladder rung the intake agent
+ * runs on, for one project or, without `--project`, the fleet default.
+ */
+const intake = Command.make(
+  "intake",
+  { rung: Argument.String("rung"), project: projectFlag },
+  ({ rung, project }) => write((policy) => setIntake(policy, Option.getOrUndefined(project), rung)),
+).pipe(
+  Command.withDescription(
+    "Choose the ladder rung a project's intake agent runs on; without --project, the fleet default",
+  ),
+);
+
 export const policyCommand = Command.make("policy", {}).pipe(
   Command.withDescription(`Read and change what the fleet may do by itself (${policyPath()})`),
   Command.withSubcommands([
     show,
-    pauseOrResume("pause"),
-    pauseOrResume("resume"),
+    pause,
+    drain,
+    resume,
     pullRequest,
-    set,
-    clear,
     tracker,
     slots,
+    fallback,
     heavySlots,
+    intake,
   ]),
 );
 

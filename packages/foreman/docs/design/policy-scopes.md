@@ -1,78 +1,87 @@
-# Step modes at a scope
+# Policy, its scopes and what a started task runs
 
-A step's permission for one task is a mode (`on`/`ask`/`off`) set at a level of
-specificity, replacing grants, the project overrides' separate reading and the
-approval store with one concept.
+The pipeline runs automatically under the policy. A
+[protected landing](landing.md#protected-paths) waits for the operator's
+decision on its patch. The work queue and `fallback` are the only grant of
+new work.
 
-## Why the grant went away
+## What a task needs to start
 
-A grant answered two questions with one record: which queued tasks may enter
-the pipeline (admission), and whether a task already in it may pass a gate. Its
-admission count forced the dispatcher to remember `admitted` in the policy
-file, keep covering admitted tasks, and expire spent grants — three write
-paths, each of which could lose a race with an operator's edit.
+Admission is the work queue (`policy.queue`): task and epic ids in the
+operator's order, the only grant of new work. Fallback (`policy.fallback`, 0
+off) is the second way in: only while no queued task is ready, up to N slots
+take the top of the task list while quota is spare. See `docs/design/queue.md`.
 
-The operator confirmed that no start count is needed: choosing scopes (task,
-epic, project) is enough. With the count gone, admission and gating are the
-same question, and none of that bookkeeping is needed.
+## What remains in the policy file
 
-## The levels
+- `mode`: the fleet's mode, one of `running`, `draining` or `paused` (see
+  "The fleet's mode" below). One field, so no two flags can disagree.
+- `slots`: how many agents may work at once.
+- `heavy.slots`: how many heavy commands run at once.
+- `fallback`: how many slots fallback may fill.
+- `questionWaitMinutes`: how long a live agent may stay blocked on a question
+  before foreman parks its task as a decision, counted from when the agent
+  became blocked (default 60; see `docs/agent-exits.md`, "Blocked").
+- `queue`: task and epic ids the operator granted, in order.
+- `projects.<name>`: `checkout` (the registration), `removing` (drain),
+  `paused` (the project-level stop), `tracker`, `linear`,
+  `pullRequest` (the project's landing settings: how a pull-request landing
+  posts its review, and what a PR closed without a merge does), `schedules`
+  (recurring patterns), and `intake` (the ladder rung its intake agent runs on).
+  The top-level `intake` is the fleet default for a project with none of its own.
 
-`permit()` reads the most specific mode set, in this order:
+A project or the fleet stays paused where it is set: a paused project takes
+no step until resumed. The registration, tracker, `pullRequest` settings,
+pipeline land settings (`how`, `onto`) and the operator's parks still work as
+before.
 
-1. the task's own entry in `scopes` (keyed by the task's id),
-2. its nearest epic's, then outer epics', walked through the tracker's
-   `parent` links,
-3. the project's (`projects.<p>.steps`, unchanged),
-4. the default.
+## The fleet's mode
 
-One entry per scope; a scope can narrow as well as widen (`off` on an epic
-while the project is `on`). `modeForTask` in `src/policy.ts` is that read; the
-result carries the scope id that decided, which is what the published views
-show.
+- `running`: every tick step runs and fill starts queued and fallback work.
+- `draining`: fill takes only work already under way: a review to land, a
+  returned task at its author, a claimed task waiting at its block. The queue
+  and fallback start nothing, so the fleet empties and then idles. Settle,
+  tidy, reclaim, recover and the account probes run as in `running`.
+  Settle also parks every agent blocked on a question at once, rather than
+  after `questionWaitMinutes`, so a draining fleet does not sit on a question
+  nobody will answer.
+- `paused`: a tick reads and publishes only (`docs/design/tick.md`).
 
-The task's chain of scopes is built per reading (`scopeChainsOf`), since an
-epic's descendants change as work is filed. A task stays under its epic until
-it is done, so a scope covers its work to the end with no record of which
-tasks it started — and an open epic with no tasks yet keeps its modes for
-tasks filed later. `off` denies; `on` runs; `ask` reports the task as waiting
-for one approval, and `foreman approve <id>` sets the task's own mode for the
-asked step to `on`. No other approval store exists.
+`foreman policy drain` sets `draining`; `foreman policy pause` sets `paused`;
+`foreman policy resume` returns either to `running`. A draining fleet with
+nothing left is idle on purpose, so it raises no idle alarm.
 
-## The file
+## Writes and the published shape
 
-`grants` is gone from the policy file. The new key `scopes` is a record from a
-task or epic id to a partial map of step to mode:
+Every policy write goes through `updatePolicy` or `updateQueue` in
+`src/policy-file.ts`. Each names the callers it admits, and the check runs
+before the file is read, so a refused write leaves the file as it was.
 
-```json
-"scopes": {
-  "ep-1234": { "author": "on", "review": "on" },
-  "ts-abcd": { "land": "off" }
-}
-```
+To determine the caller's role, Foreman checks the terminal and each
+parent that hc reports.
 
-Writes are checked: setting a mode on a scope the tracker cannot find is
-refused at write time (`policy set ... --scope <id>` looks the id up first), so
-a typo cannot leave a mode that silently reaches nothing. Clearing a scope's
-mode (one step or all, `policy clear --scope <id>`) deletes only what is there.
+- A fleet terminal with `fm.checkup` and neither `fm.task` nor `fm.role` grants
+  the checkup role to itself and its helpers.
+- Any other fleet terminal in the chain makes the caller a worker. This takes
+  precedence even if a task agent adds the checkup label to its terminal.
+- With no fleet terminal in the chain, the caller is the operator.
 
-The dispatcher's only write to the policy file is cleanup: it drops a scope
-whose task or epic is closed (`done`/`canceled`) or gone from the tracker. It
-keeps no count, so a lost or repeated write costs nothing. The cleanup stops a
-finished task's approval from authorising it after a reopen, and stops
-finished scopes from keeping an idle fleet `running`.
+This check relies on hc's labels and parent links. A terminal with no reported
+parent has no record of the caller that started it.
 
-`modeOf` reads three states as before: `idle` is every step off at every
-level; `running` is a step not off by default, for an unpaused project, or for
-a scope.
+| Write | Admits |
+| --- | --- |
+| `updatePolicy`: slots, mode, fallback, schedules, project registration | operator |
+| `updateQueue`: `foreman queue add`, `rm`, `move` | operator, checkup |
 
-## The published shape
+Writes outside the policy file are gated where they start: `dispatch`,
+`add --dispatch`, `submit` and a protected-landing decision admit the operator
+only. The checkup's other grants (close a question, open or cancel a proposal,
+descend a park, merge a question, prune a batch) have no caller gate in foreman:
+they are task store writes through `tasks`, `foreman merge-question` and
+`foreman prune-cancel`, and `foreman descend` runs through the dispatcher's
+action without one. A worker can reach those too. That is a gap, not a grant.
 
-The per-task `grant: {scope, steps, left}` and the board's `grantSteps` are
-replaced by the effective mode source: each placement carries `modes`, one
-entry per gated step, with the mode and the scope id that decided it (`null`
-when the project or the default did); each published project carries
-`heldSteps`, the gated steps the policy holds at project level — the ones a
-task's own mode can widen. A front end sets a task's own mode with
-`PolicySet` and clears a scope's own modes with `PolicyClear`; `PolicyGrant`
-and `PolicyRevoke` are gone.
+The published contract carries no per-task mode, ask or approve field. The
+pipeline graph is a read of what waits for what, and the UI contract names no
+step mode.

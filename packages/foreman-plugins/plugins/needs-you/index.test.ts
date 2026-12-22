@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { Effect, Exit, Scope, Stream } from "effect";
 import type { FactoryAlert } from "foreman/factory-view";
 import type { Op } from "../../src/contract.ts";
@@ -27,6 +27,31 @@ const waiting = (address: string, since: number, title = address): Waiting => ({
 });
 
 describe("needs you", () => {
+  test("a blocked terminal's row carries the question its program reports", () => {
+    const asking: Waiting = {
+      ...waiting("t7", 5, "beta / 2"),
+      question: "answer: Which branch? (main · develop)",
+    };
+    expect(needsYou(reading([]), [asking])).toEqual([
+      {
+        mark: "status_blocked",
+        project: "",
+        text: "blocked · beta / 2 · answer: Which branch? (main · develop)",
+        since: 5,
+        fly: { _tag: "Terminal", address: "t7" },
+      },
+    ]);
+  });
+
+  test("a checkup that waits for an answer is the first row, ahead of alerts and older waits", () => {
+    const view = { ...reading([]), alerts: [alert({})] };
+    const checkup: Waiting = { ...waiting("t3", 9, "checkup"), checkup: true };
+    const texts = needsYou(view, [waiting("t1", 1), checkup]).map((row) => row.text);
+    expect(texts).toEqual(["blocked · checkup", "dispatcher stopped", "blocked · t1"]);
+    const finished = needsYou(view, [{ ...checkup, urgency: "done" }]).map((row) => row.text);
+    expect(finished).toEqual(["dispatcher stopped", "finished · checkup"]);
+  });
+
   test("one list: foreman's alerts in its order, then waiting terminals oldest first; a task whose agent waits is that card's row", () => {
     const view = {
       ...reading([boxOf("demo", [token({ key: "ts-1", terminal: "t1" }), token({ key: "ts-2" })])]),
@@ -71,17 +96,17 @@ describe("needs you", () => {
     ]);
   });
 
-  test("a row's click flies to what it names, and a row with nowhere to fly is text", async () => {
-    const view = {
-      ...reading([]),
-      alerts: [alert({ scope: "task", key: "ts-2", project: "demo", text: "x" }), alert({})],
-    };
-    const commands: Array<unknown> = [];
-    const patches: Array<Op> = [];
-    const wire = makeWireHost((ops) => void patches.push(...ops));
-    const scope = Scope.makeUnsafe();
-    await Effect.runPromise(
-      viewOf(
+  it.live("a row's click flies to what it names, and a row with nowhere to fly is text", () =>
+    Effect.gen(function* () {
+      const view = {
+        ...reading([]),
+        alerts: [alert({ scope: "task", key: "ts-2", project: "demo", text: "x" }), alert({})],
+      };
+      const commands: Array<unknown> = [];
+      const patches: Array<Op> = [];
+      const wire = makeWireHost((ops) => void patches.push(...ops));
+      const scope = Scope.makeUnsafe();
+      yield* viewOf(
         "needs-you",
         "hud.left",
         "Needs you",
@@ -94,46 +119,46 @@ describe("needs you", () => {
             }),
           ...NO_CANVAS,
         })
-        .pipe(Effect.provideService(Scope.Scope, scope)),
-    );
-    // The rows' ages and the title that counts them come in separate commits.
-    await until(
-      () =>
-        patches.some(
-          (op) => op._tag === "Prop" && op.name === "title" && op.value === "needs you · 3",
-        ) && patches.some((op) => op._tag === "Prop" && op.name === "figure" && op.value !== ""),
-      "the rows and their title",
-    );
-    const prop = (id: number, name: string) => {
-      const found = patches.findLast(
-        (op) => op._tag === "Prop" && op.id === id && op.name === name,
+        .pipe(Effect.provideService(Scope.Scope, scope));
+      // The rows' ages and the title that counts them come in separate commits.
+      yield* until(
+        () =>
+          patches.some(
+            (op) => op._tag === "Prop" && op.name === "title" && op.value === "needs you · 3",
+          ) && patches.some((op) => op._tag === "Prop" && op.name === "figure" && op.value !== ""),
+        "the rows and their title",
       );
-      return found?._tag === "Prop" ? found.value : undefined;
-    };
-    expect(patches).toContainEqual(
-      expect.objectContaining({ _tag: "Prop", name: "title", value: "needs you · 3" }),
-    );
-    const lines = patches.flatMap((op) =>
-      op._tag === "Create" && op.tag === "line" ? [op.id] : [],
-    );
-    expect(lines.map((id) => [prop(id, "mark"), prop(id, "text"), prop(id, "wrap")])).toEqual([
-      ["status_blocked", "x · demo", true],
-      ["status_blocked", "dispatcher stopped", true],
-      ["status_blocked", "blocked · t9", true],
-    ]);
-    // The terminal has waited since 1 ms after the epoch: its age is in days.
-    expect(String(prop(lines[2]!, "figure"))).toMatch(/^\d+d \d+h$/);
-    expect(prop(lines[0]!, "figure")).toBe("");
-    const listening = patches.flatMap((op) => (op._tag === "Listen" ? [op.id] : []));
-    expect(listening).toEqual([lines[0]!, lines[2]!]);
-    const buttons = [lines[0]!, lines[2]!];
-    wire.event(buttons[0]!, "click", {});
-    wire.event(buttons[1]!, "click", {});
-    await until(() => commands.length === 2, "both clicks' commands");
-    expect(commands).toEqual([
-      { _tag: "PanToTask", project: "demo", id: "ts-2" },
-      { _tag: "FocusTerminal", address: "t9" },
-    ]);
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-  });
+      const prop = (id: number, name: string) => {
+        const found = patches.findLast(
+          (op) => op._tag === "Prop" && op.id === id && op.name === name,
+        );
+        return found?._tag === "Prop" ? found.value : undefined;
+      };
+      expect(patches).toContainEqual(
+        expect.objectContaining({ _tag: "Prop", name: "title", value: "needs you · 3" }),
+      );
+      const lines = patches.flatMap((op) =>
+        op._tag === "Create" && op.tag === "line" ? [op.id] : [],
+      );
+      expect(lines.map((id) => [prop(id, "mark"), prop(id, "text"), prop(id, "wrap")])).toEqual([
+        ["status_blocked", "x · demo", true],
+        ["status_blocked", "dispatcher stopped", true],
+        ["status_blocked", "blocked · t9", true],
+      ]);
+      // The terminal has waited since 1 ms after the epoch: its age is in days.
+      expect(prop(lines[2]!, "figure")).toEqual(expect.stringMatching(/^\d+d \d+h$/));
+      expect(prop(lines[0]!, "figure")).toBe("");
+      const listening = patches.flatMap((op) => (op._tag === "Listen" ? [op.id] : []));
+      expect(listening).toEqual([lines[0]!, lines[2]!]);
+      const buttons = [lines[0]!, lines[2]!];
+      wire.event(buttons[0]!, "click", {});
+      wire.event(buttons[1]!, "click", {});
+      yield* until(() => commands.length === 2, "both clicks' commands");
+      expect(commands).toEqual([
+        { _tag: "PanToTask", project: "demo", id: "ts-2" },
+        { _tag: "FocusTerminal", address: "t9" },
+      ]);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 });

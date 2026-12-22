@@ -5,6 +5,8 @@
  * reads `/proc` and hands the text here.
  */
 import { Option, Schema as S } from "effect";
+import { worktreeTaskIds } from "./fleet.ts";
+import { folderName } from "./projects.ts";
 import type {
   PowerKill,
   PowerLeftover,
@@ -221,6 +223,8 @@ export const ownersOf = (
 export interface Places {
   readonly projects: ReadonlyArray<{ readonly name: string; readonly directory: string }>;
   readonly checkouts: string;
+  /** The folder task worktrees are made in, `<worktrees>/<repo>/foreman-<task>`. */
+  readonly worktrees: string;
 }
 
 export interface Attribution {
@@ -235,11 +239,23 @@ const trimmed = (path: string): string => (path.length > 1 ? path.replace(/\/+$/
 
 /**
  * The project, and for a task worktree the task, that a folder belongs to:
- * `<checkouts>/worktrees/<project>/<task>`, `<checkouts>/verify/<project>`, or
- * the deepest project checkout that holds it. Null for any other folder.
+ * `<worktrees>/<repo>/foreman-<task>` (`<repo>` is a checkout's folder name),
+ * `<checkouts>/worktrees/<project>/<task>` (made before the shared folder),
+ * `<checkouts>/verify/<project>`, or the deepest project checkout that holds
+ * it. Null for any other folder.
  */
 export const attributePath = (cwd: string, places: Places): Attribution | null => {
   const path = trimmed(cwd);
+  const shared = trimmed(places.worktrees);
+  if (path.startsWith(`${shared}/`)) {
+    const [repo, name] = path.slice(shared.length + 1).split("/");
+    const owner = places.projects.find(({ directory }) => folderName(directory) === repo);
+    const task =
+      owner === undefined || name === undefined
+        ? undefined
+        : worktreeTaskIds(name, owner.name).at(-1);
+    if (owner !== undefined && task !== undefined) return { project: owner.name, task };
+  }
   const checkouts = trimmed(places.checkouts);
   for (const kind of ["worktrees", "verify"] as const) {
     const root = `${checkouts}/${kind}`;
@@ -500,6 +516,18 @@ export const pushSample = (
     }
     return { ...level, points: [...level.points, { ...sample, n: 1 }].slice(-level.capacity) };
   });
+
+/**
+ * The machine's CPU points the window bar's sparkline draws: one per reading
+ * that measured CPU, the newest CPU_POINTS kept. Per reading, not per clock
+ * step, so a point is one reading's busy share.
+ */
+export const CPU_POINTS = 30;
+
+export const pushCpu = (
+  history: ReadonlyArray<number>,
+  cpu: number | null,
+): ReadonlyArray<number> => (cpu === null ? history : [...history, cpu].slice(-CPU_POINTS));
 
 export const historyView = (history: ReadonlyArray<HistoryLevel>): ReadonlyArray<PowerLevel> =>
   history.map(({ stepMs, points }) => ({

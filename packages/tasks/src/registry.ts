@@ -75,7 +75,11 @@ const COPIES: ReadonlyArray<readonly [string, string]> = [
     `INSERT INTO models (model, provider, pool, harness, models_dev, limit_scope, retired, notes)
      SELECT model, provider, pool, harness, models_dev, limit_scope, retired, notes FROM old.models`,
   ],
-  ["aliases", "INSERT INTO aliases (alias, model) SELECT alias, model FROM old.aliases"],
+  [
+    "aliases",
+    `INSERT INTO aliases (harness, alias, model)
+     SELECT m.harness, a.alias, a.model FROM old.aliases a JOIN old.models m ON m.model = a.model`,
+  ],
   // A trials ladder has no levels, so each rung gets its own level. Thinking
   // belongs to the model in that store, so each rung takes the model's level.
   // Its stated provider is dropped: a seat's account comes from its login.

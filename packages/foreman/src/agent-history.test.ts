@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Schema as S } from "effect";
 import { launchOf } from "./agent-history.ts";
 import { AgentHistoryView } from "./agent-history-view.ts";

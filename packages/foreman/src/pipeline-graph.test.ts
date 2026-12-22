@@ -1,8 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import { Item } from "tasks";
 import { type GraphWorld, graphReport, placeGraph } from "./pipeline-graph.ts";
-import { DEFAULT_POLICY, setScopeStep } from "./policy.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const item = (id: string, over: Partial<Item> = {}): Item =>
@@ -20,6 +19,7 @@ const item = (id: string, over: Partial<Item> = {}): Item =>
     createdAt: new Date(0),
     updatedAt: new Date(0),
     lastActivityAt: new Date(0),
+    closedAt: Option.none(),
     ...over,
   });
 
@@ -30,8 +30,6 @@ const world = (over: Partial<GraphWorld>): GraphWorld => {
     items,
     dependencies: [],
     statusOf: (id) => items.find((it) => it.id === id)?.status,
-    policy: DEFAULT_POLICY,
-    scopeChains: new Map(),
     pipeline: EXAMPLE_PIPELINES.worktree,
     queue: [],
     ...over,
@@ -55,73 +53,6 @@ describe("graphReport", () => {
     expect(b.waitsFor).toEqual(["a", "drafted"]);
     expect(b.column).toBe(1);
     expect(report.edges).toEqual([{ item: "b", dependsOn: "a" }]);
-  });
-
-  test("a scope on the epic decides its tasks' modes, and the epic's own", () => {
-    const report = graphReport(
-      world({
-        items: [
-          item("ep", { type: "epic", status: "in_progress" }),
-          item("t", { parent: Option.some("ep") }),
-          item("u"),
-        ],
-        policy: setScopeStep(DEFAULT_POLICY, "ep", "author", "on"),
-        scopeChains: new Map([
-          ["t", ["t", "ep"]],
-          ["u", ["u"]],
-        ]),
-      }),
-    );
-    const deciding = Object.fromEntries(
-      report.items.map((it) => [
-        it.id,
-        it.modes.find(({ step }) => step === "author")?.scope ?? null,
-      ]),
-    );
-    expect(deciding).toEqual({ ep: "ep", t: "ep", u: null });
-  });
-
-  test("a scope decides only the steps it names, and an outer epic loses to a nearer one", () => {
-    const policy = setScopeStep(
-      setScopeStep(DEFAULT_POLICY, "outer", "author", "on"),
-      "inner",
-      "author",
-      "off",
-    );
-    const report = graphReport(
-      world({
-        items: [
-          item("inner", { type: "epic", status: "in_progress" }),
-          item("t", { parent: Option.some("inner") }),
-          item("v"),
-        ],
-        policy,
-        scopeChains: new Map([["t", ["t", "inner", "outer"]]]),
-      }),
-    );
-    const author = Object.fromEntries(
-      report.items.map((it) => [it.id, it.modes.find(({ step }) => step === "author") ?? null]),
-    );
-    expect(author).toEqual({
-      inner: { step: "author", mode: "off", scope: "inner" },
-      t: { step: "author", mode: "off", scope: "inner" },
-      v: { step: "author", mode: "off", scope: null },
-    });
-  });
-
-  test("holds the gated steps that are not on", () => {
-    const policy = {
-      ...DEFAULT_POLICY,
-      default: { author: "off", climb: "ask", review: "on", publish: "off", land: "on" },
-    } as const;
-    const report = graphReport(world({ policy }));
-    expect(report.steps.map(({ step, mode }) => `${step}:${mode}`)).toEqual([
-      "author:off",
-      "climb:ask",
-      "review:on",
-      "land:on",
-    ]);
-    expect(report.heldSteps).toEqual(["author", "climb"]);
   });
 
   test("stacks each column by priority, then by epic", () => {

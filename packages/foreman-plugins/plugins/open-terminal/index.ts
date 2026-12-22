@@ -70,9 +70,7 @@ export default definePlugin({
 
 /** Opens `program` in `project`: the new terminal's address, or why it did not start. */
 const opening = (project: Project, program: Program, open: typeof openTerminal) =>
-  Effect.tryPromise(() =>
-    open({ project: project.project, directory: project.directory, program }),
-  ).pipe(
+  Effect.tryPromise(() => open({ directory: project.directory, program })).pipe(
     Effect.mapError(
       (error) =>
         `could not open ${program.name}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,

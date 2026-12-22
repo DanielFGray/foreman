@@ -7,6 +7,8 @@
 import { BunServices } from "@effect/platform-bun";
 import { Config, Context, Effect, Layer, Path, Schema as S } from "effect";
 import { PathsError } from "./errors.ts";
+import { branchSlug, labelFor } from "./fleet.ts";
+import { folderName } from "./projects.ts";
 
 export class Paths extends Context.Service<
   Paths,
@@ -28,12 +30,18 @@ export class Paths extends Context.Service<
     /** Published reading (`FOREMAN_STATE`, else under `$XDG_STATE_HOME/foreman`). */
     readonly published: string;
     /**
-     * Task worktrees and verify checkouts: `$XDG_DATA_HOME/foreman`, else
+     * Legacy worktrees, scratch and verify checkouts: `$XDG_DATA_HOME/foreman`, else
      * `~/.local/share/foreman`. Apart from the published file, because a reader
      * watches that file's folder, and a checkout's dependency folders and the
      * links in them would fill the watch.
      */
     readonly checkouts: string;
+    /**
+     * Where new task worktrees go (`FOREMAN_WORKTREES`, else
+     * `~/.herdr/worktrees`): the folder herdr-app's worktree mod uses, so both
+     * tools and the editors and file pickers beside them find the same checkouts.
+     */
+    readonly worktrees: string;
     readonly linearToken: string;
   }
 >()("foreman/Paths") {
@@ -59,11 +67,11 @@ export class Paths extends Context.Service<
     );
 
     const override = (key: string, fallback: string) => process.env[key] ?? fallback;
+    const worktrees = override("FOREMAN_WORKTREES", path.join(home, ".herdr", "worktrees"));
 
     const configured = process.env["FOREMAN_CONFIG"];
-    // A relative FOREMAN_CONFIG is resolved against the working directory: it
-    // is handed to a dynamic import(), which treats a relative string as a
-    // module specifier beside this file instead.
+    // A relative FOREMAN_CONFIG is resolved against the working directory, so
+    // the path does not depend on where it is later read from.
     const configFile =
       configured === undefined
         ? path.join(configDirectory, "config.jsonc")
@@ -87,6 +95,7 @@ export class Paths extends Context.Service<
       ),
       published: override("FOREMAN_STATE", path.join(stateDirectory, "state.json")),
       checkouts,
+      worktrees,
       linearToken: path.join(configDirectory, "linear-token.json"),
     });
   });
@@ -108,6 +117,7 @@ export const resolve = (): {
   readonly floorLayout: string;
   readonly published: string;
   readonly checkouts: string;
+  readonly worktrees: string;
   readonly linearToken: string;
 } => Effect.runSync(Paths.make.pipe(Effect.provide(BunServices.layer)));
 
@@ -129,30 +139,48 @@ export const publishedPath = (): string => resolve().published;
 /** Where task worktrees and verify checkouts live. */
 export const checkoutsDirectory = (): string => resolve().checkouts;
 
-/**
- * Where a task's worktree lives under `checkouts`.
- *
- * In foreman's checkouts folder rather than inside the repository: an in-tree
- * worktree would mean editing .gitignore in every project foreman touches, and
- * a stray checkout is far more confusing inside a repo than outside it.
- */
-export const worktreeIn = (checkouts: string, project: string, task: string): string =>
-  `${checkouts}/worktrees/${project}/${task}`;
+/** herdr-app groups worktrees by checkout folder even when the project has another name. */
+export const worktreeFolderIn = (worktrees: string, repository: string): string =>
+  `${worktrees}/${folderName(repository)}`;
+
+/** Only new worktrees use this path. Moving a live checkout would break its agent. */
+export const worktreeIn = (worktrees: string, repository: string, task: string): string =>
+  `${worktreeFolderIn(worktrees, repository)}/${branchSlug(labelFor(task))}`;
+
+/** Where foreman put task worktrees before it shared herdr-app's folder. */
+export const legacyWorktreeFolder = (checkouts: string, project: string): string =>
+  `${checkouts}/worktrees/${project}`;
 
 /**
  * Where a project's landings are proved under `checkouts`.
  *
- * One per project, not one per task: it is a scratch checkout, and landings
- * are serialised by the tick anyway. Reusing it is what lets the project's
+ * One per project, not one per task: it is a scratch checkout, and a
+ * project's proving fiber and its checks take turns in it. Reusing it is what lets the project's
  * installed dependencies survive between landings, which is the difference
  * between a verification run and a full cold install every time.
  */
 export const verifyIn = (checkouts: string, project: string): string =>
   `${checkouts}/verify/${project}`;
 
-/** `worktreeIn` under the process's checkouts directory. */
-export const directoryFor = (project: string, task: string): string =>
-  worktreeIn(checkoutsDirectory(), project, task);
+/**
+ * A task's temp folder under `checkouts`: its agents' `TMPDIR`.
+ *
+ * Agents and the tests they run leave logs and temp folders behind, and no
+ * agent reliably removes its own. Pointing `TMPDIR` here gathers all of it in
+ * one folder per task, which foreman deletes when it closes the task's
+ * workspace. It sits beside the worktrees rather than inside one, so a
+ * project's tools never read it as source. Per task, not per run, so a
+ * reviewer can read the logs its author wrote.
+ */
+export const scratchIn = (checkouts: string, task: string): string =>
+  `${checkouts}/scratch/${task}`;
+
+/** `scratchIn` under the process's checkouts directory. */
+export const scratchFor = (task: string): string => scratchIn(checkoutsDirectory(), task);
+
+/** `worktreeIn` under the process's worktrees directory. */
+export const directoryFor = (repository: string, task: string): string =>
+  worktreeIn(resolve().worktrees, repository, task);
 
 /** `verifyIn` under the process's checkouts directory. */
 export const verifyDirectoryFor = (project: string): string =>

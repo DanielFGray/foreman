@@ -177,7 +177,11 @@ export const medianOf = (minutes: ReadonlyArray<number>): number | undefined => 
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1]! + sorted[middle]!) / 2;
 };
 
-/** The endings an agent's own choice decides: an exit, a stop, or a usage wall. */
+/**
+ * The endings an agent's own choice decides: an exit, a stop, or a usage wall.
+ * A blocked ending is left out: it says the work waits on something no rung
+ * can do, so it is no evidence about the rung, as it charges none.
+ */
 const counts = (ending: string): boolean =>
   isExit(ending) || ending === "stopped" || ending === "walled";
 

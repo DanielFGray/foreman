@@ -194,8 +194,7 @@ export class Github extends Context.Service<
     return Github.of({ exec: gh.exec, run, get, graphql });
   });
 
-  static readonly layerWith = Layer.effect(this, this.make);
-  static readonly layer = this.layerWith.pipe(Layer.provide(Gh.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Gh.layer));
 }
 
 /** The words of a `gh` call a log line names it by: `gh issue edit 42`. */
@@ -242,6 +241,7 @@ export interface PullRequest {
   readonly url: string;
   readonly state: "OPEN" | "CLOSED" | "MERGED";
   readonly head: string;
+  readonly base: string;
   /** GitHub's `mergeStateStatus`: `CLEAN`, `DIRTY` (a conflict), `BLOCKED`, `BEHIND` and others. */
   readonly mergeState: string;
   readonly reviewed: ReadonlyArray<string>;
@@ -259,6 +259,7 @@ const PullRequestJson = S.Array(
     state: S.Literals(["OPEN", "CLOSED", "MERGED"]),
     url: S.String,
     headRefOid: S.String,
+    baseRefName: S.String,
     mergeStateStatus: S.String,
     reviews: S.Array(S.Struct({ commit: S.NullOr(S.Struct({ oid: S.String })) })),
   }),
@@ -266,7 +267,7 @@ const PullRequestJson = S.Array(
 
 const ChecksJson = S.Array(S.Struct({ name: S.String, bucket: S.String }));
 
-const PULL_REQUEST_FIELDS = "number,url,state,headRefOid,mergeStateStatus,reviews";
+const PULL_REQUEST_FIELDS = "number,url,state,headRefOid,baseRefName,mergeStateStatus,reviews";
 
 /**
  * Every pull request whose head is `branch`, open, closed and merged. One
@@ -300,6 +301,7 @@ export const pullRequestsOf = (repo: string, branch: string) =>
       url: row.url,
       state: row.state,
       head: row.headRefOid,
+      base: row.baseRefName,
       mergeState: row.mergeStateStatus,
       reviewed: row.reviews.flatMap((review) => (review.commit ? [review.commit.oid] : [])),
     }));

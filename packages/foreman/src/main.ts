@@ -9,7 +9,9 @@ import { Runs, store } from "tasks";
 import { settingsLayer, Settings } from "./config.ts";
 import { Paths } from "./paths.ts";
 import { Registry, readLadder, readReviewers } from "./registry.ts";
-import { breakLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
+import { breakLabel, holdLabel, resetsLabel, quotaJson, usedLabel } from "./format.ts";
+import { Records } from "./records.ts";
+import { accountsWithHolds, holdsOn, readWallHolds } from "./wall-hold.ts";
 import { accountsOf, rungsOn } from "./ladder.ts";
 import { spendsName } from "./account.ts";
 import { Logins } from "./logins.ts";
@@ -24,6 +26,7 @@ import { subcommands } from "./commands.ts";
 import { pipelineCommand } from "./pipeline-command.ts";
 import { compositeCommand } from "./composite-command.ts";
 import { HcFleet } from "./hc.ts";
+import { Prompts } from "./prompt.ts";
 import { policyCommand } from "./policy-command.ts";
 import { projectCommand } from "./project-command.ts";
 import { pluginsCommand } from "./plugins-command.ts";
@@ -33,8 +36,12 @@ import { intakeCommand } from "./intake-command.ts";
 import { linearCommand } from "./linear-auth.ts";
 import {
   blocksCommand,
+  burndownCommand,
   listCommand,
   logCommand,
+  pruneCancelCommand,
+  mergeQuestionCommand,
+  pruneCandidatesCommand,
   queueCommand,
   runsCommand,
   showCommand,
@@ -42,6 +49,7 @@ import {
 import { scheduleCommand } from "./schedule-command.ts";
 import { services, storeServices } from "./host.ts";
 import { serveCommand } from "./serve.ts";
+import { quotaOn } from "./quota-reading.ts";
 
 /**
  * The command line. `foreman serve` runs the dispatcher (`serve.ts`); every
@@ -52,8 +60,8 @@ import { serveCommand } from "./serve.ts";
  * What every account behind the ladder has left, without starting anything.
  *
  * This is the question asked before starting the fleet: whether there is any
- * point today, and which rungs are stopped. One `Quota` behind this and the
- * dispatcher's own reading — two callers, not two readings.
+ * point today, and which rungs are stopped. While serve runs it reads the
+ * published account; otherwise it probes directly.
  */
 const json = Flag.Boolean("json").pipe(
   Flag.withDefault(false),
@@ -65,11 +73,19 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     const ladder = yield* readLadder;
     const reviewers = yield* readReviewers;
     const quota = yield* Quota;
+    const settings = yield* Settings;
+    const records = yield* Records;
 
     const rungsOf = (account: string) => rungsOn(ladder, account);
+    const holds = yield* readWallHolds(
+      records.closedSince,
+      settings.wallHold,
+      { ladder, reviewers },
+      new Date(),
+    );
 
     const readings = yield* Effect.forEach(
-      accountsOf(ladder, reviewers),
+      accountsWithHolds(accountsOf(ladder, reviewers), holds),
       (spends) =>
         quota.usage(spends).pipe(
           Effect.map((usage) => ({ _tag: "usage", spends, usage }) as const),
@@ -85,14 +101,14 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
     );
 
     if (json) {
-      yield* Console.log(quotaJson(readings, rungsOf));
+      yield* Console.log(quotaJson(readings, rungsOf, settings.paceOf, holds));
       return;
     }
 
     for (const reading of readings) {
       if (reading._tag === "usage") {
         const resets = freeAt(reading.usage);
-        const onBreak = breakOf(reading.usage, new Date());
+        const onBreak = breakOf(reading.usage, new Date(), settings.paceOf(reading.usage.account));
         const width = Math.max(...reading.usage.allowances.map((one) => one.window.length));
         yield* Console.log(
           [
@@ -107,13 +123,21 @@ const quotaCommand = Command.make("quota", { json }, ({ json }) =>
         );
       } else {
         // Unreadable is not spent. The dispatcher dispatches such a rung anyway,
-        // so this must say the same thing rather than read as a wall.
-        yield* Console.log(`${spendsName(reading.spends)}  unreadable: ${reading.detail}`);
+        // unless a usage wall holds it (`readWallHolds`), and this must say the
+        // same thing rather than read as a wall.
+        const account = spendsName(reading.spends);
+        const held = holdsOn(holds, account);
+        if (held.length === 0) {
+          yield* Console.log(`${account}  unreadable: ${reading.detail}`);
+        }
+        for (const hold of held) {
+          yield* Console.log(`${account}  ${holdLabel(hold)}`);
+        }
       }
     }
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(Quota.Default, settingsLayer, Registry.layerSql).pipe(
+      Layer.mergeAll(quotaOn(Quota.Default), settingsLayer, Registry.layerSql, Records.layer).pipe(
         Layer.provide(Paths.layer),
         Layer.provide(store),
         Layer.provide(Logins.layer),
@@ -141,7 +165,7 @@ const skill = Flag.Boolean("skill").pipe(
 );
 
 const printSkill = FileSystem.FileSystem.pipe(
-  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dir}/skill.md`)),
+  Effect.flatMap((fs) => fs.readFileString(`${import.meta.dirname}/skill.md`)),
   Effect.flatMap(Console.log),
 );
 
@@ -157,21 +181,36 @@ const foreman = Command.make("foreman", { skill }, ({ skill }) =>
     doctorCommand,
     Command.provide(
       ladderCommand,
-      Registry.layerSql.pipe(Layer.provideMerge(Runs.layer), Layer.provide(Logins.layer)),
+      Layer.mergeAll(Registry.layerSql, settingsLayer).pipe(
+        Layer.provideMerge(Runs.layer),
+        Layer.provide(Logins.layer),
+      ),
     ),
     Command.provide(modelsCommand, Registry.layer),
     Command.provide(reviewersCommand, Registry.layer),
     Command.provide(statsCommand, storeServices),
-    Command.provide(queueCommand, Layer.mergeAll(storeServices, Quota.Default, HcFleet)),
+    Command.provide(
+      queueCommand,
+      Layer.mergeAll(quotaOn(Quota.Default), HcFleet, settingsLayer).pipe(
+        Layer.provideMerge(storeServices),
+      ),
+    ),
     Command.provide(showCommand, storeServices),
     Command.provide(logCommand, storeServices),
     Command.provide(blocksCommand, storeServices),
+    Command.provide(mergeQuestionCommand, storeServices),
     Command.provide(listCommand, storeServices),
+    Command.provide(burndownCommand, storeServices),
+    Command.provide(pruneCandidatesCommand, storeServices),
+    Command.provide(pruneCancelCommand, storeServices),
     Command.provide(runsCommand, Layer.merge(storeServices, Repository.Default)),
-    Command.provide(policyCommand, Layer.merge(storeServices, HcFleet)),
+    Command.provide(
+      policyCommand,
+      Layer.mergeAll(HcFleet, Prompts.Default).pipe(Layer.provideMerge(storeServices)),
+    ),
     projectCommand,
     pluginsCommand,
-    heavyCommand,
+    Command.provide(heavyCommand, Repository.Default),
     testRunCommand,
     intakeCommand,
     Command.provide(scheduleCommand, HcFleet),
@@ -196,6 +235,7 @@ const reported = cli.pipe(
       : Effect.logError(cause),
   ),
   Effect.provideService(Logger.LogToStderr, true),
+  Effect.provide(Paths.layer),
 );
 
 BunRuntime.runMain(reported, { disableErrorReporting: true });

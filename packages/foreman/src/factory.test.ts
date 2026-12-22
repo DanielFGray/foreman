@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { Schema as S } from "effect";
-import { factoryOf, hudOf, sameFactory, type BlockedTask } from "./factory.ts";
-import { Policy } from "./policy.ts";
+import { describe, expect, it, test } from "@effect/vitest";
+import { Effect, Option, Schema as S } from "effect";
+import type { Item } from "tasks";
+import { blockedTasks, factoryOf, hudOf, sameFactory, type BlockedTask } from "./factory.ts";
+import { DEFAULT_POLICY, Policy, setProjectTracker } from "./policy.ts";
+import { type Adapter, routeByProject, Tracker, type TrackedDependency } from "./tracker.ts";
 import {
   PUBLISHED_VERSION,
   type Published,
@@ -54,18 +56,31 @@ describe("factoryOf", () => {
     expect(boxOf(factory, "app").tokens.map((token) => token.changes)).toEqual([summary, null]);
   });
 
-  test("a box lists the agent blocks of its project that are out of quota", () => {
+  test("each box folds its own project's placements into its stage stalls", () => {
     const factory = factoryOf(
       reading({
         projects: ["app", "lib"],
-        starved: [{ project: "app", node: "author", accounts: ["acct-a", "acct-b"] }],
+        placements: [
+          placement("ts-a", "app", {
+            stage: "author",
+            handedBy: "queue",
+            step: { _tag: "no-power", accounts: ["acct-a"], freeAt: null },
+          }),
+        ],
       }),
       [],
     );
-    expect(boxOf(factory, "app").starved).toEqual([
-      { node: "author", accounts: ["acct-a", "acct-b"] },
-    ]);
-    expect(boxOf(factory, "lib").starved).toEqual([]);
+    expect(boxOf(factory, "app").stalls.author).toEqual({
+      _tag: "no-power",
+      accounts: ["acct-a"],
+      freeAt: null,
+    });
+    expect(boxOf(factory, "app").stalls.queue).toEqual({ _tag: "output-full", waitsOn: "author" });
+    expect(boxOf(factory, "lib").stalls.author).toEqual({
+      _tag: "no-input",
+      waiting: 0,
+      why: null,
+    });
   });
 
   test("a blocked task the reading also places stands where it is placed", () => {
@@ -221,7 +236,6 @@ const reading = (input: {
   readonly landed?: Published["landed"];
   readonly stopped?: Published["stopped"];
   readonly rows?: ReadonlyArray<PublishedRow>;
-  readonly starved?: Published["starved"];
   readonly policyError?: string;
 }): Published => ({
   version: PUBLISHED_VERSION,
@@ -234,14 +248,12 @@ const reading = (input: {
   projects: (input.projects ?? ["app"]).map((name) => ({
     name,
     directory: `/work/${name}`,
-    heldSteps: [],
     tracker: "tasks",
     repo: null,
     unreachable: input.unreachable?.[name] ?? null,
-    steps: { author: "on", climb: "on", review: "on", publish: "off", land: "on" },
   })),
   accounts: [],
-  starved: input.starved ?? [],
+  agents: [],
   rows: input.rows ?? [],
   placements: input.placements ?? [],
   stopped: input.stopped ?? [],
@@ -252,7 +264,7 @@ const reading = (input: {
 const placement = (
   key: string,
   project: string,
-  at: Partial<Pick<PublishedPlacement, "column" | "state">> = {},
+  at: Partial<Pick<PublishedPlacement, "column" | "state" | "stage" | "step" | "handedBy">> = {},
 ): PublishedPlacement => ({
   key,
   label: key,
@@ -264,9 +276,11 @@ const placement = (
   state: at.state ?? "waiting",
   gates: [],
   column: at.column ?? "queue",
+  stage: at.stage ?? "author",
+  handedBy: at.handedBy ?? null,
+  step: at.step ?? null,
   url: null,
   pr: null,
-  modes: [],
   terminal: null,
   startedAt: null,
   runs: [],
@@ -285,6 +299,7 @@ const row = (
   parent: null,
   epic: false,
   actions: [...actions],
+  queued: null,
   url: null,
   pr: null,
 });
@@ -304,4 +319,99 @@ describe("factoryOf heavy", () => {
     const factory = factoryOf(reading({}), [], { running: [], waiting: [], commands: [] });
     expect(factory.heavy).toEqual({ slots: 1, running: [], waiting: [], commands: [] });
   });
+});
+
+describe("blockedTasks with a blocker outside its tracker", () => {
+  const taskItem = (id: string, project: string) =>
+    ({
+      id,
+      project,
+      status: "open",
+      type: "task",
+      title: id,
+      parent: Option.none(),
+    }) as unknown as Item;
+
+  /** A tracker that answers only the calls `blockedTasks` makes; any other call dies. */
+  const adapter = (methods: Partial<Adapter>): Adapter =>
+    ({
+      refresh: () => Effect.void,
+      lookup: () => Effect.die("unused"),
+      list: () => Effect.die("unused"),
+      dependencies: () => Effect.die("unused"),
+      ...methods,
+    }) as unknown as Adapter;
+
+  const run = (
+    policy: Policy,
+    project: string,
+    edges: ReadonlyArray<TrackedDependency>,
+    open: ReadonlyArray<Item>,
+  ) => {
+    const lookups: Array<string> = [];
+    const tasks = adapter({
+      lookup: (id) => Effect.sync(() => void lookups.push(id)).pipe(Effect.as(Option.none())),
+      list: () => Effect.succeed([]),
+    });
+    const tracker = adapter({
+      list: () => Effect.succeed(open),
+      dependencies: () => Effect.succeed(edges),
+    });
+    const routed = routeByProject(
+      { tasks, github: tracker, linear: tracker },
+      Effect.succeed(policy),
+    );
+    return blockedTasks([project])
+      .pipe(Effect.provideService(Tracker, routed))
+      .pipe(Effect.map((blocked) => ({ blocked, lookups })));
+  };
+
+  it.effect(
+    "a GitHub blocker in another repo is read from the edge, never looked up in tasks",
+    () =>
+      Effect.gen(function* () {
+        const policy = setProjectTracker(DEFAULT_POLICY, "beta", "github");
+        const open = [taskItem("beta#3", "beta")];
+        const edge = (status: "open" | "done"): TrackedDependency => ({
+          item: "beta#3",
+          dependsOn: "x/y#9",
+          outside: { status, project: "x/y" },
+        });
+        const waiting = yield* run(policy, "beta", [edge("open")], open);
+        expect(waiting.lookups).toEqual([]);
+        expect(waiting.blocked.map((b) => b.waitsFor)).toEqual([
+          [{ key: "x/y#9", label: "x/y#9", project: "x/y", status: "open" }],
+        ]);
+        const finished = yield* run(policy, "beta", [edge("done")], open);
+        expect(finished.lookups).toEqual([]);
+        expect(finished.blocked).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "a Linear blocker in another project is read from the edge, never looked up in tasks",
+    () =>
+      Effect.gen(function* () {
+        const policy = setProjectTracker(DEFAULT_POLICY, "foreman", "linear", {
+          team: "ENG",
+          project: "Foreman",
+        });
+        const { blocked, lookups } = yield* run(
+          policy,
+          "foreman",
+          [
+            {
+              item: "foreman#ENG-3",
+              dependsOn: "ENG-7",
+              outside: { status: "open", project: "ENG" },
+            },
+          ],
+          [taskItem("foreman#ENG-3", "foreman")],
+        );
+        expect(lookups).toEqual([]);
+        expect(blocked.map((b) => b.waitsFor)).toEqual([
+          [{ key: "ENG-7", label: "ENG-7", project: "ENG", status: "open" }],
+        ]);
+      }),
+  );
 });

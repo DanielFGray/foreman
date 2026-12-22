@@ -1,9 +1,11 @@
+import { protectedHoldOf } from "./protected-hold.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   Clock,
   Console,
   Duration,
   Effect,
+  FileSystem,
   type Layer,
   Option,
   Queue,
@@ -13,11 +15,10 @@ import {
 } from "effect";
 import {
   performAdopt,
-  performApprove,
-  performReject,
   performClose,
   performComplete,
   performDescend,
+  performProtectionDecision,
   performFocus,
   performIntervene,
   performKill,
@@ -34,11 +35,12 @@ import {
   Dispatcher,
   type FleetState,
   freeSlots,
+  noFreeSlot,
   notAuthored,
   waitStepOf,
 } from "./dispatcher/index.ts";
 import { AgentRole, Fleet, ROLE_ENV, terminalOf, untilDone } from "./fleet.ts";
-import { roundsOf } from "./lap.ts";
+import { callerRun, fencedOut, refuseFenced } from "./fenced-write.ts";
 import { callerReference, REF, Records } from "./records.ts";
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import {
@@ -50,16 +52,17 @@ import {
   type Action,
   type Intervention,
 } from "./view-names.ts";
-import { publishedOf, taskRowOf } from "./published.ts";
-import type { Published } from "./published-schema.ts";
+import { publishedOf, readPublished, taskRowOf } from "./published.ts";
+import { Published } from "./published-schema.ts";
 import { publishedPath } from "./paths.ts";
 import { serveNotice } from "./serve-notice.ts";
+import { serveRunning } from "./serve-lock.ts";
 import { Settings } from "./config.ts";
 import { Tracker } from "./tracker.ts";
 import { prose, type RunRecord } from "tasks";
 import { Refused } from "./errors.ts";
 import { taskShow } from "./store-commands.ts";
-import { QUEUE } from "./pipeline.ts";
+import { exitsOf, QUEUE } from "./pipeline.ts";
 import { storeSignals } from "./signals.ts";
 
 /**
@@ -98,12 +101,36 @@ export const statusLines = (published: Published, notice: Option.Option<string>)
   return [...Option.toArray(notice), ...body];
 };
 
+/**
+ * What `foreman status` shows: serve's own published reading while serve runs,
+ * else a reading this process takes.
+ *
+ * Serve's reading carries its own state (`dispatcher`), which a one-shot
+ * process has none of. An unreadable file falls back to this process's reading.
+ */
+export const statusReading = <E, R>(
+  statePath: string,
+  own: Effect.Effect<Published, E, R>,
+): Effect.Effect<Published, E, R | FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    if (yield* serveRunning(statePath).pipe(Effect.orElseSucceed(() => false))) {
+      const served = yield* readPublished(statePath).pipe(Effect.option);
+      if (Option.isSome(served)) return served.value;
+    }
+    return yield* own;
+  });
+
 /** Every row of every view, with the actions each one takes. */
 const status = Command.make("status", { json }, ({ json }) =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher;
-    yield* dispatcher.read;
-    const published = publishedOf(yield* SubscriptionRef.get(dispatcher.state), Option.none());
+    const published = yield* statusReading(
+      publishedPath(),
+      dispatcher.read.pipe(
+        Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+        Effect.map((state) => publishedOf(state, Option.none())),
+      ),
+    );
     const notice = yield* serveNotice(publishedPath());
     if (json) {
       // stdout stays valid JSON, so the notice goes to stderr.
@@ -213,6 +240,15 @@ export const taskIntervene = (input: {
     performIntervene(dispatcher, row, input.how, Option.getOrUndefined(input.rung)),
   );
 
+export const taskProtectionDecision = (input: {
+  readonly id: string;
+  readonly decision: "approve" | "return";
+  readonly hold: string;
+}) =>
+  runAction(input.decision, input.id, (dispatcher, row) =>
+    performProtectionDecision(dispatcher, row, input.decision, input.hold),
+  );
+
 /** Take back the last recorded failure, moving the task one rung down. */
 export const taskDescend = (input: { readonly id: string }) =>
   runAction("descend", input.id, performDescend);
@@ -229,24 +265,11 @@ export const taskOnboard = (input: { readonly id: string }) =>
 export const taskAdopt = (input: { readonly id: string }) =>
   runAction("adopt", input.id, performAdopt);
 
-/** Set the task's own mode for the step it waits on to `on`. */
-export const taskApprove = (input: { readonly id: string }) =>
-  runAction("approve", input.id, performApprove);
-
-/** Send a task waiting at a gate back to its author, with the findings it reads next. */
-export const taskReject = (input: { readonly id: string; readonly notes: string }) =>
-  runAction("reject", input.id, (dispatcher, row) => performReject(dispatcher, row, input.notes));
-
 /** Run the project's preview script in a task's worktree; returns the terminal it runs in. */
 export const taskPreview = (input: { readonly id: string }) =>
   runAction("preview", input.id, performPreview);
 
 const reason = Flag.String("reason").pipe(Flag.withDescription("What the task log says"));
-
-const notes = Flag.String("notes").pipe(
-  Flag.withSchema(Schema.NonEmptyString),
-  Flag.withDescription("The findings the author reads next"),
-);
 
 const how = Flag.Literals("how", INTERVENTIONS).pipe(
   Flag.withDescription("Resume at a rung, or diagnose or review the last attempt"),
@@ -274,12 +297,6 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return finish(
         Command.make(commandName(action), { id, reason }, (args) =>
           taskComplete(args).pipe(Effect.andThen(printDone(action, args.id))),
-        ),
-      );
-    case "reject":
-      return finish(
-        Command.make(commandName(action), { id, notes }, (args) =>
-          taskReject(args).pipe(Effect.andThen(printDone(action, args.id))),
         ),
       );
     case "kill":
@@ -318,6 +335,23 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return keyOnly(taskTakeOver);
     case "focus":
       return keyOnly(taskFocus);
+    case "approve":
+    case "return":
+      return finish(
+        Command.make(
+          commandName(action),
+          {
+            id,
+            hold: Flag.String("hold").pipe(
+              Flag.withDescription("The identifier in the attention row"),
+            ),
+          },
+          (args) =>
+            taskProtectionDecision({ ...args, decision: action }).pipe(
+              Effect.andThen(printDone(action, args.id)),
+            ),
+        ),
+      );
     case "descend":
       return keyOnly(taskDescend);
     case "unassign":
@@ -326,8 +360,6 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
       return keyOnly(taskOnboard);
     case "adopt":
       return keyOnly(taskAdopt);
-    case "approve":
-      return keyOnly(taskApprove);
   }
 };
 
@@ -347,11 +379,11 @@ const dispatch = Command.make("dispatch", { id, rung }, (args) =>
 /** The part of the dispatcher that starts one queued task's author. */
 export type Dispatching = Pick<Dispatcher["Service"], "read" | "state" | "author">;
 
-/** The part of the fleet that says whether the caller is one of its workers. */
-export type Caller = Pick<Fleet["Service"], "inWorker">;
+/** The part of the fleet that says which party the caller acts for. */
+export type Caller = Pick<Fleet["Service"], "callerRole">;
 
 /**
- * Starts a queued task's author, unless the caller is a fleet worker.
+ * Starts a queued task's author, for the operator only.
  * `foreman dispatch` runs this; `foreman add --dispatch` makes the same check
  * before it files, then starts the author through `startAuthor`.
  */
@@ -374,7 +406,11 @@ export const dispatchQueued = Effect.fn("dispatchQueued")(function* (
  * operator to `foreman queue -p`, which lists the task.
  */
 export const notQueued = (id: string, state: Pick<FleetState, "projects" | "yours">): string => {
-  if (state.yours.some((parked) => parked.id === id))
+  const parked = state.yours.find((task) => task.id === id);
+  if (protectedHoldOf(parked?.parked) !== undefined) {
+    return `${id} has protected changes waiting for a decision. See foreman status.`;
+  }
+  if (parked !== undefined)
     return `${id} is parked for you: write the decision into the task, then foreman descend ${id}`;
   const taking = state.projects
     .filter((project) => !project.removing)
@@ -384,26 +420,18 @@ export const notQueued = (id: string, state: Pick<FleetState, "projects" | "your
   }). If it is ready and its project is not listed, register its checkout with foreman project add.`;
 };
 
-/**
- * Why a dispatch found no slot. A hand dispatch counts against the same
- * limit as the tick, so the operator's `slots` bounds every agent foreman
- * starts, not only the ones it starts by itself.
- */
-export const noFreeSlot = (state: Pick<FleetState, "workers" | "policy">): string => {
-  const busy = state.policy.slots - freeSlots(state);
-  return `no free slot: ${busy} agent${busy === 1 ? " is" : "s are"} busy and the policy allows ${state.policy.slots}. Wait for one to finish, or raise the limit with foreman policy slots <n>.`;
-};
-
-/** Refuses a caller that runs inside a fleet worker's terminal. */
+/** Refuses every caller but the operator: a fleet worker or the checkup. */
 const operatorOnly = (caller: Caller) =>
-  caller.inWorker.pipe(
-    Effect.flatMap((worker) =>
-      worker
-        ? new Refused({
+  caller.callerRole.pipe(
+    Effect.flatMap((role) =>
+      role === "operator"
+        ? Effect.void
+        : new Refused({
             detail:
-              "a fleet worker files tasks but never dispatches them: run foreman add without --dispatch, and the operator dispatches",
-          })
-        : Effect.void,
+              role === "worker"
+                ? "a fleet worker files tasks but never dispatches them: run foreman add without --dispatch, and the operator dispatches"
+                : "the checkup never dispatches: the operator starts agents",
+          }),
     ),
   );
 
@@ -601,36 +629,44 @@ const say = Command.make("say", { id, role: sayRole, text }, (args) =>
   ),
 );
 
-/**
- * One correction round to the author, counted on the author's run.
- *
- * A review allows `MAX_ROUNDS`: an author that cannot act on clear mechanical
- * findings by then is telling the reviewer its rung is too low, and only a
- * returned task records that. So a further round is refused here rather than
- * asked of the reviewer in prose.
- */
-const MAX_ROUNDS = 2;
-
 const correct = Command.make("correct", { id, text }, (args) =>
   Effect.gen(function* () {
-    const records = yield* Records;
-    if (roundsOf(yield* records.show(args.id)) >= MAX_ROUNDS) {
+    const sent = yield* (yield* Dispatcher).correct(args.id, yield* prose(args.text));
+    if (sent._tag === "NoReview") {
+      return yield* new Refused({ detail: `${args.id} has no open review to send a round from` });
+    }
+    if (sent._tag === "Limit") {
       return yield* new Refused({
-        detail: `${args.id} already had ${MAX_ROUNDS} correction rounds; return the task with foreman exit ${args.id} returned instead`,
+        detail: `${args.id} already had ${sent.max} correction rounds; return the task with foreman exit ${args.id} returned instead`,
       });
     }
-    yield* (yield* Fleet).say(yield* workerOf(args.id), "author", yield* prose(args.text));
-    yield* records.countRound(args.id);
-    yield* Console.log(`${args.id}: round sent; run foreman wait ${args.id} --role author`);
+    if (sent._tag === "Full") {
+      return yield* new Refused({
+        detail: `no free slot for a correction round, and the reviewer holds no slot to give; return the task with foreman exit ${args.id} returned and include the findings in the exit notes`,
+      });
+    }
+    if (sent._tag === "RoundOpen") {
+      return yield* new Refused({
+        detail: `${args.id} has a correction round still open; foreman wait ${args.id} --role author first`,
+      });
+    }
+    if (sent._tag === "NoAuthor") {
+      return yield* new Refused({ detail: `${args.id} has no author to send a round to` });
+    }
+    yield* Console.log(
+      `${args.id}: round sent${sent.fresh ? " to a fresh session" : ""}; run foreman wait ${args.id} --role author`,
+    );
   }),
 ).pipe(
   Command.withDescription(
-    "Send the author one round of mechanical findings, and count it; two rounds at most",
+    "Start an author run for mechanical findings; with no free slot it takes the reviewer's slot. Two rounds at most",
   ),
 );
 
 const exitName = Argument.String("exit").pipe(
-  Argument.withDescription("The exit to name, one the block of the task's open run declares"),
+  Argument.withDescription(
+    "The exit to name: one the block of the task's open run declares, or blocked-<reason> (decision, prerequisite, stale-brief, environment)",
+  ),
 );
 
 const exitNotes = Argument.String("notes").pipe(
@@ -647,12 +683,15 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
     // and names an exit on whichever agent run is open.
     const fromEnv = process.env[ROLE_ENV];
     const role = Schema.is(AgentRole)(fromEnv) ? fromEnv : undefined;
+    const caller = yield* callerRun;
     const named = yield* (yield* Dispatcher).exit(
       args.id,
       args.name,
       text === "" ? Option.none() : Option.some(text),
       role,
+      caller,
     );
+    if (named._tag === "Fenced") return yield* fencedOut(args.id, named.line);
     if (named._tag === "NoRun") {
       return yield* new Refused({
         detail: `${args.id} has no open ${role ?? "agent"} run to name an exit on`,
@@ -663,13 +702,23 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
         detail: `${named.block} declares no exit ${args.name}; its exits are ${named.declared.join(", ")}`,
       });
     }
+    if (named._tag === "NoBlocker") {
+      return yield* new Refused({
+        detail: `no open task blocks ${args.id}, so ${args.name} would leave it ready at once. ${named.reason === "decision" ? `File the question first (foreman add "<question>" -p ${named.project} -l question), then run foreman blocks <question id> ${args.id}` : `Run foreman blocks <prerequisite id> ${args.id} first`}`,
+      });
+    }
+    if (named._tag === "Conflicts") {
+      return yield* new Refused({
+        detail: `${args.id}'s branch no longer merges into its target: merging conflicts in ${named.paths.join(", ")}. Merge the target in, resolve those paths and commit before you name ${args.name}`,
+      });
+    }
     yield* Console.log(
       `${args.id}: ${args.name} at ${named.block}${named.commit ? ` on ${named.commit}` : ""}`,
     );
   }),
 ).pipe(
   Command.withDescription(
-    "End your run by naming one of the exits your block declares; a second exit in the same run replaces the first",
+    "End your run by naming one of the exits your block declares, or a blocked-<reason>; a second exit in the same run replaces the first",
   ),
 );
 
@@ -693,8 +742,15 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
         detail: `foreman wall runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
       });
     }
-    // A task with no open run of the role fails in the store, naming why.
-    yield* (yield* Records).recordWall(args.id, fromEnv, args.reason);
+    const caller = yield* callerRun;
+    const records = yield* Records;
+    // A task with no open run of the role fails in the store, naming why. A
+    // caller that names its run lands only while that run is open, checked in
+    // the store's own write.
+    const written = yield* records.recordWall(args.id, fromEnv, args.reason, caller);
+    if (written === "stale" && caller !== undefined) {
+      return yield* refuseFenced(args.id, "wall", caller, fromEnv);
+    }
     yield* Console.log(`${args.id}: usage wall recorded on the ${fromEnv} run`);
   }),
 ).pipe(
@@ -702,6 +758,39 @@ const wall = Command.make("wall", { id, reason: wallReason }, (args) =>
     "Record that your run stopped on its account's usage limit; a harness plugin runs this",
   ),
 );
+
+const turnState = Argument.Literals("state", ["ended", "started"]).pipe(
+  Argument.withDescription("Whether the caller's turn just ended or just started"),
+);
+
+/**
+ * Records that the caller's turn ended or started. A harness's hook runs it,
+ * never a person: the run is found by the role the launch put in the agent's
+ * environment, and the command neither closes the run nor moves the task.
+ * Settle reads it to judge a stall from the agent instead of the screen.
+ * Refuses outside an agent's terminal, and a caller whose run the fence dropped.
+ */
+export const recordTurnState = (id: string, state: "ended" | "started") =>
+  Effect.gen(function* () {
+    const fromEnv = process.env[ROLE_ENV];
+    if (!Schema.is(AgentRole)(fromEnv)) {
+      return yield* new Refused({
+        detail: `foreman turn runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
+      });
+    }
+    const caller = yield* callerRun;
+    const records = yield* Records;
+    const at = state === "ended" ? new Date(yield* Clock.currentTimeMillis) : null;
+    const written = yield* records.recordTurn(id, fromEnv, at, caller);
+    if (written === "stale" && caller !== undefined) {
+      return yield* refuseFenced(id, "turn", caller, fromEnv);
+    }
+    yield* Console.log(`${id}: turn ${state} recorded on the ${fromEnv} run`);
+  });
+
+const turn = Command.make("turn", { state: turnState, id }, (args) =>
+  recordTurnState(args.id, args.state),
+).pipe(Command.withDescription("Record that your turn ended or started; a harness hook runs this"));
 
 const tokenFlag = (name: string, what: string) =>
   Flag.Int(name).pipe(Flag.withDescription(`The run's ${what} tokens`));
@@ -733,7 +822,17 @@ const usage = Command.make(
           detail: `foreman usage runs in an agent's terminal, whose launch sets ${ROLE_ENV}`,
         });
       }
-      yield* (yield* Records).recordUsage(task, fromEnv, { ...tokens, costUsd: cost });
+      const caller = yield* callerRun;
+      const records = yield* Records;
+      const written = yield* records.recordUsage(
+        task,
+        fromEnv,
+        { ...tokens, costUsd: cost },
+        caller,
+      );
+      if (written === "stale" && caller !== undefined) {
+        return yield* refuseFenced(task, "usage", caller, fromEnv);
+      }
       yield* Console.log(`${task}: usage recorded on the ${fromEnv} run`);
     }),
 ).pipe(Command.withDescription("Record your run's tokens and cost; a harness plugin runs this"));
@@ -767,38 +866,6 @@ const waitRole = Flag.Literals("role", ["author", "review"] as const).pipe(
   Flag.optional,
 );
 
-/**
- * Blocks until the reading holds an ask that was not there when the wait
- * began, then prints it. A coordinator agent runs this in the background to
- * learn that the policy is holding a step for its approval.
- *
- * Each poll re-reads the world, so a step the operator has already approved
- * is gone from the next reading and cannot satisfy the wait.
- */
-const waitForAsks = (interval: number) =>
-  Effect.gen(function* () {
-    const dispatcher = yield* Dispatcher;
-    const nextWrite = yield* storeWrites(interval);
-    const reading = Effect.gen(function* () {
-      yield* dispatcher.read;
-      return (yield* SubscriptionRef.get(dispatcher.state)).asks;
-    });
-    const key = (ask: { readonly task: { readonly id: string }; readonly step: string }) =>
-      `${ask.task.id} ${ask.step}`;
-    const before = new Set((yield* reading).map(key));
-    while (true) {
-      yield* nextWrite;
-      const fresh = (yield* reading).filter((ask) => !before.has(key(ask)));
-      if (fresh.length === 0) continue;
-      for (const ask of fresh) {
-        yield* Console.log(
-          `${ask.task.id}: ${ask.step} waits for approval; foreman approve ${ask.task.id}`,
-        );
-      }
-      return;
-    }
-  });
-
 const settledFlag = Flag.Boolean("settled").pipe(
   Flag.withDefault(false),
   Flag.withDescription(
@@ -806,33 +873,18 @@ const settledFlag = Flag.Boolean("settled").pipe(
   ),
 );
 
-const asksFlag = Flag.Boolean("asks").pipe(
-  Flag.withDefault(false),
-  Flag.withDescription(
-    "Wait for a step the policy is holding for approval to appear, instead of a task's agents",
-  ),
-);
-
 const optionalId = Argument.String("id").pipe(
-  Argument.withDescription("A task id; required unless --asks"),
+  Argument.withDescription("A task id"),
   Argument.optional,
 );
 
 const wait = Command.make(
   "wait",
-  { id: optionalId, interval, role: waitRole, asks: asksFlag, settled: settledFlag },
+  { id: optionalId, interval, role: waitRole, settled: settledFlag },
   (args) =>
     Effect.gen(function* () {
-      if (args.asks) {
-        if (Option.isSome(args.id) || args.settled) {
-          return yield* new Refused({
-            detail: "--asks waits for any task, so it takes no id and no --settled",
-          });
-        }
-        return yield* Effect.scoped(waitForAsks(args.interval));
-      }
       if (Option.isNone(args.id)) {
-        return yield* new Refused({ detail: "wait needs a task id, or --asks" });
+        return yield* new Refused({ detail: "wait needs a task id" });
       }
       const taskId = args.id.value;
       if (args.settled) {
@@ -865,7 +917,7 @@ const wait = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Wait until a task's agents name an exit, block, are stopped or vanish, then print its status; --settled waits for it to leave the pipeline; --asks waits for a step to need approval",
+    "Wait until a task's agents name an exit, block, are stopped or vanish, then print its status; --settled waits for it to leave the pipeline",
   ),
 );
 
@@ -927,9 +979,7 @@ const watchLine = (
   const running = history.findLast((run) => Option.isNone(run.closedAt));
   const exitId = last === undefined ? Option.none() : last.ending;
   const exit = Option.isSome(exitId)
-    ? drawing?.nodes
-        .flatMap((candidate) => ("exits" in candidate ? candidate.exits : []))
-        .find((candidate) => candidate.id === exitId.value)
+    ? drawing?.nodes.flatMap(exitsOf).find((candidate) => candidate.id === exitId.value)
     : undefined;
   return {
     task: task.id,
@@ -943,13 +993,6 @@ const watchLine = (
     rung: running === undefined ? null : Option.getOrNull(running.rung),
     hcTerminal: terminal ?? null,
     attachCommand: terminal === undefined ? null : `hc attach ${terminal}`,
-    waitingForApproval:
-      dashboardRow?.ask === undefined
-        ? null
-        : {
-            step: dashboardRow.ask.step,
-            choices: dashboardRow.actions,
-          },
     lastExit: exit?.name ?? Option.getOrNull(exitId),
     returnedToQueue: exit?.to === QUEUE,
     callerReference: callerReference(task.labels) ?? null,
@@ -1026,6 +1069,29 @@ const watch = Command.make("watch", { id, json, interval }, (args) =>
   ),
 );
 
+const submit = Command.make(
+  "submit",
+  {
+    branch: Argument.String("branch"),
+    task: Flag.String("task").pipe(Flag.withDescription("Use an existing task"), Flag.optional),
+    review: Flag.Boolean("review").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Send the patch through review before landing"),
+    ),
+  },
+  (args) =>
+    Effect.gen(function* () {
+      const dispatcher = yield* Dispatcher;
+      const id = yield* dispatcher.submit(
+        process.cwd(),
+        args.branch,
+        Option.getOrUndefined(args.task),
+        args.review ? "review" : "land",
+      );
+      yield* Console.log(id);
+    }),
+).pipe(Command.withDescription("Submit a local branch for landing, with optional review"));
+
 /**
  * Every one-shot command, each given the services it reads. Provided per
  * command rather than around the whole program, so `foreman --skill` and the
@@ -1037,8 +1103,10 @@ export const subcommands = <E>(services: Services<E>) => [
   Command.provide(correct, services),
   Command.provide(exit, services),
   Command.provide(wall, services),
+  Command.provide(turn, services),
   Command.provide(usage, services),
   Command.provide(dispatch, services),
+  Command.provide(submit, services),
   Command.provide(add, services),
   Command.provide(prompt, services),
   Command.provide(wait, services),

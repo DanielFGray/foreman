@@ -24,7 +24,7 @@ import {
 } from "./errors.ts";
 import { PipelineChange, CompositeChange } from "./pipeline-edit.ts";
 import { GraphView } from "./pipeline-graph-view.ts";
-import { Policy, STEP_MODES, STEPS, TRACKERS } from "./policy.ts";
+import { Policy, TRACKERS } from "./policy.ts";
 import { ProjectRegistration, ProjectRemoval, REMOVE_MODES } from "./project-view.ts";
 import { TaskState } from "tasks/item";
 import { TraceReportView } from "./pipeline-trace-view.ts";
@@ -50,7 +50,7 @@ import { HudView } from "./hud-view.ts";
 import { FleetEvent } from "./fleet-events.ts";
 import { TaskEvidenceView } from "./task-evidence-view.ts";
 import { TaskChangesView, TaskDiffView } from "./task-changes-view.ts";
-import { CanvasEdit, FloorLayout, PlacedCard } from "./floor-layout.ts";
+import { CanvasEdit, FloorLayout } from "./floor-layout.ts";
 import { INTERVENTIONS, KEY_ONLY_ACTIONS } from "./view-names.ts";
 
 const flowField = Flow.pipe(S.withDecodingDefault(Effect.succeed("across" as const)));
@@ -119,15 +119,15 @@ export const AgentHistory = Rpc.make("AgentHistory", {
   success: S.NullOr(AgentHistoryView),
 });
 
-/** Where the operator placed each project's card on the floor: pushed at once and after each change. */
+/** The floor's card order and the canvas's places: pushed at once and after each change. */
 export const FloorLayoutStream = Rpc.make("FloorLayout", {
   success: FloorLayout,
   stream: true,
 });
 
-/** Saves the places of the cards one drop moved: the dragged card and those it pushed aside. */
-export const FloorPlace = Rpc.make("FloorPlace", {
-  payload: { places: S.Array(PlacedCard) },
+/** Saves the floor's whole card order, as a drop leaves it. */
+export const FloorOrder = Rpc.make("FloorOrder", {
+  payload: { order: S.Array(S.String) },
   success: FloorLayout,
   error: S.Union([RewriteError]),
 });
@@ -243,27 +243,7 @@ export const ModelsWrite = Rpc.make("ModelsWrite", {
   error: S.Union([Refused]),
 });
 
-/** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
-export const PolicySet = Rpc.make("PolicySet", {
-  payload: {
-    step: S.Literals(STEPS),
-    mode: S.Literals(STEP_MODES),
-    project: S.OptionFromOptional(S.String),
-    scope: S.OptionFromOptional(S.String),
-  },
-  success: Policy,
-  error: S.Union([PolicyError, TrackerError, RecordsError, Refused]),
-});
-
-export const PolicyClear = Rpc.make("PolicyClear", {
-  payload: {
-    scope: S.String,
-    step: S.OptionFromOptional(S.Literals(STEPS)),
-  },
-  success: Policy,
-  error: S.Union([PolicyError, Refused]),
-});
-
+/*** Policy verbs: one Rpc per exported Effect in `policy-command.ts`. */
 export const PolicyPause = Rpc.make("PolicyPause", {
   payload: { project: S.OptionFromOptional(S.String) },
   success: Policy,
@@ -276,10 +256,38 @@ export const PolicyResume = Rpc.make("PolicyResume", {
   error: S.Union([PolicyError]),
 });
 
+export const PolicyDrain = Rpc.make("PolicyDrain", {
+  payload: {},
+  success: Policy,
+  error: S.Union([PolicyError]),
+});
+
 export const PolicySlots = Rpc.make("PolicySlots", {
   payload: { count: S.Int.check(S.isGreaterThan(0)) },
   success: Policy,
   error: S.Union([PolicyError]),
+});
+
+/**
+ * Work-queue verbs: one Rpc per exported Effect in `store-commands.ts`, each
+ * replying with the queue in the operator's order.
+ */
+export const QueueAdd = Rpc.make("QueueAdd", {
+  payload: { id: S.String },
+  success: S.Array(S.String),
+  error: S.Union([PolicyError, RecordsError, Refused, TrackerError]),
+});
+
+export const QueueRemove = Rpc.make("QueueRemove", {
+  payload: { id: S.String },
+  success: S.Array(S.String),
+  error: S.Union([PolicyError]),
+});
+
+export const QueueMove = Rpc.make("QueueMove", {
+  payload: { id: S.String, position: S.Int.check(S.isGreaterThan(0)) },
+  success: S.Array(S.String),
+  error: S.Union([PolicyError, Refused]),
 });
 
 /** Project registry verbs: one Rpc per exported Effect in `project-command.ts`. */
@@ -315,13 +323,13 @@ export const ProjectRemove = Rpc.make("ProjectRemove", {
 
 /**
  * A row action and what it takes beyond the row's key: `complete` a reason for
- * the task log, `reject` the findings the author reads, `kill` an optional
- * reason, and `intervene` how to resume and,
+ * the task log, `kill` an optional reason, and `intervene` how to resume and,
  * except for a review, the rung.
  */
 export const RowAction = S.Union([
+  S.TaggedStruct("approve", { hold: S.String }),
+  S.TaggedStruct("return", { hold: S.String }),
   S.TaggedStruct("complete", { reason: S.String }),
-  S.TaggedStruct("reject", { notes: S.NonEmptyString }),
   S.TaggedStruct("kill", { reason: S.OptionFromOptional(S.String) }),
   S.TaggedStruct("intervene", {
     how: S.Literals(INTERVENTIONS),
@@ -411,7 +419,7 @@ export const UiContract = RpcGroup.make(
   Doctor,
   AgentHistory,
   FloorLayoutStream,
-  FloorPlace,
+  FloorOrder,
   CanvasPlace,
   Pipeline,
   Queue,
@@ -428,11 +436,13 @@ export const UiContract = RpcGroup.make(
   Models,
   ModelsCandidates,
   ModelsWrite,
-  PolicySet,
-  PolicyClear,
   PolicyPause,
   PolicyResume,
+  PolicyDrain,
   PolicySlots,
+  QueueAdd,
+  QueueMove,
+  QueueRemove,
   ProjectList,
   ProjectAdd,
   ProjectRemove,

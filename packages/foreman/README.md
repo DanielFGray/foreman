@@ -40,69 +40,67 @@ and `tasks list` together tell you everything foreman knows.
 3. **Reclaim.** A claim with no live worker and no activity for a day goes back
    to the queue. Ownership decides this, not age: a task with a live workspace
    is never touched.
-4. **Fill.** Reviews first, then new work. A task awaiting review is nearly
+4. **Fill.** Reviews first, then the work queue in the operator's order, then
+   fallback from the top of the task list. A task awaiting review is nearly
    finished and is blocking whatever depends on it; an unclaimed task has not
    started costing anything yet.
 
 ## What the fleet may do by itself
 
-Four steps spend tokens or write to your checkout, and each runs only where
-the policy in `~/.config/foreman/policy.json` (or `$FOREMAN_POLICY`) allows
-it:
+The work queue is the only grant of new work. `policy.queue` is an ordered
+list of task and epic ids; a task entry is that task, and an epic entry
+expands to its ready tasks in score order. An entry leaves when its task or
+epic is done or canceled, or is gone. `foreman queue add|rm|move <id>` writes
+the queue, and `foreman queue` prints the work queue apart from the task list.
+Queue writes refuse a fleet worker exactly as policy writes do.
 
-- **author** starts a task no attempt has touched.
-- **climb** starts a task again after an attempt that did not finish it. The
-  failure is recorded either way; this decides only whether the retry waits
-  for you.
-- **review** sends a reviewer to a finished branch.
-- **land** proves the merge in the proving ground and applies it.
+The task list is every ready task in score order, and grants nothing. When no
+queued task is ready, fallback may fill up to `policy.fallback` slots (default
+0, off) from the top of the task list, and only while the allowance gate says
+quota is spare. Priority leads the score: age, bug and epic credits stay below
+one priority band, so a fresh p1 outranks a week-old p2 bug.
+
+Foreman asks no permission to move a started task from author to review to land.
+An agent may still ask an operator decision live and wait for the answer. The work
+queue and `fallback` are the only grant of new work.
 
 ```json
 {
-  "paused": false,
-  "default": { "author": "off", "climb": "off", "review": "on", "land": "off" },
-  "scopes": { "ep-1234": { "author": "on", "review": "on" }, "ts-abcd": { "land": "off" } }
+  "mode": "running",
+  "slots": 3,
+  "fallback": 0,
+  "queue": ["ts-abcd", "ep-1234"]
 }
 ```
 
-`default` holds for every task, and each step is one of three modes: `on` runs
-it, `ask` makes the dispatcher report the task and wait for one approval, and
-`off` does nothing. `foreman approve <id>` gives one approval: it sets that
-task's own mode for the step to `on`. `foreman reject <id> --notes <findings>`
-answers an ask that a review put there the other way: it sends the task back to
-its author, as a returned review does, with the notes as the findings. `foreman wait --asks` returns when a new ask
-appears. A step's mode is the most specific one set: the task's own (`scopes`),
-then its nearest epic's, then outer epics', then its project's
-(`projects.<p>.steps`), then `default`. A scope can narrow as well as widen
-(`off` on an epic while the project is `on`). A task stays under its epic until
-it is done, so a scope covers its work to the end. The dispatcher drops a scope
-whose task or epic is closed or gone from the tracker. `slots`
-is how many agents may work at once.
+The policy's `mode` says whether a tick acts at all:
 
-The policy also says whether a tick acts at all. The dispatcher is in one of
-three states:
+- **running**: Each tick settles, tidies, reclaims, recovers and fills.
+- **draining**: As running, but fill starts no queued or fallback task. Work
+  already under way (a review to land, a returned task) finishes, then the
+  fleet idles. An agent waiting on a question is parked at once, so the fleet
+  does not wait on a question nobody will answer.
+- **paused**: The tick reads the world and publishes the reading, and writes
+  nothing: no task-store change, no git change, no workspace opened, stopped
+  or closed, no policy change.
 
-- **running**: a step is not `off` at some level. Each tick settles, tidies, reclaims,
-  recovers and fills.
-- **paused**: `paused` is set. Scope modes are kept for later.
-- **idle**: every step is `off` at every level.
+Change it with `foreman policy` (`drain`, `pause`, `resume`, `slots <n>`,
+`fallback <n>`, `tracker`, `pull-request`, `heavy-slots <n>`), `foreman queue`, or the
+Foreman pane. Both write the file the same way, and the dispatcher reads it on
+every tick. A `resume` of a drained or paused fleet also starts the day's
+checkup agent (`docs/design/checkup.md`). With no file the fleet is running with an empty queue and fallback
+0, so nothing starts. A file that does not decode pauses the fleet, and the
+Foreman pane shows why.
 
-A paused or idle tick reads the world and publishes the reading, and writes
-nothing: no task-store change, no git change, no workspace opened, stopped or
-closed, no policy change. Settle, tidy, reclaim and recover wait too, so a
-workspace whose agent stopped stays open until the fleet runs again.
+The cutover from the retired policy keys is ordered: save the file, copy `next`
+into `queue`, choose explicit queue entries or `fallback: N`, then remove the
+retired keys. See `docs/design/queue.md`.
 
-Change it with `foreman policy` (`pause`, `resume`, `set <step> on|ask|off
-[--project P | --scope ID]`, `clear --scope ID [--step S]`, `slots <n>`) or from
-the Foreman pane. Both write the file the same way, and the dispatcher reads it on every
-tick. With no file the fleet takes no step. A file that does not decode pauses
-the fleet, and the Foreman pane shows why.
-
-`foreman dispatch` and `foreman add --dispatch` ignore the step settings and
-scope modes, but not `slots`: each starts the author you asked for when a slot is free,
-and refuses when the busy agents already fill the limit, so `slots` bounds every
-agent foreman starts. They are the operator's: each refuses a caller
-in a fleet worker's terminal, and a worker files with `foreman add` alone.
+`foreman dispatch` and `foreman add --dispatch` ignore pauses but not `slots`:
+each starts the author you asked for when a slot is free, and refuses when the
+busy agents already fill the limit, so `slots` bounds every agent foreman
+starts. They are the operator's: each refuses a caller in a fleet worker's
+terminal, and a worker files with `foreman add` alone.
 
 The poll interval is how long foreman waits to notice something nobody told it
 about.
@@ -183,7 +181,7 @@ queue never starts one on its own.
 
 Where else an agent works is the project's pipeline: in your checkout on the
 task's branch, in a worktree of its own under
-`$XDG_DATA_HOME/foreman/worktrees/`, or directly on your branch, as its
+`~/.herdr/worktrees/`, or directly on your branch, as its
 workspace blocks say. A task branch starts at the tip of the branch it lands on. In a
 worktree, the author prompt forbids touching the main checkout or switching
 branches.
@@ -275,12 +273,12 @@ dispatch that failed after opening it — and the dashboard offers `c` to close
 it. The task itself is left alone: a done or canceled task must not be
 reopened, and a queued one is dispatched again into a fresh workspace.
 
-A task whose dispatch fails twice with the same error stops being offered and
-appears under **Attention** as a dispatch failure, with the error on the row.
-Fix the cause, then restart the dispatcher. For the supplied systemd unit,
-run `systemctl --user restart foreman.service`. This clears the failure counts
-for all tasks. The `retry` command starts a replacement for a vanished worker.
-It cannot clear the running dispatcher's memory.
+A task whose dispatch fails twice with the same error, or three times with any
+errors, stops being offered and appears under **Attention** as a dispatch
+failure, with the latest error on the row.
+Fix the cause, then run `foreman retry <id>` or press the row's retry button.
+The retry ends the count, which is kept in the task's log, and the task is
+offered again. The dispatcher needs no restart.
 
 A task whose last exit or block is absent from the drawing appears under
 **Attention** as `exit gone`, with the reason. The run records the exit id, and
@@ -335,7 +333,10 @@ it — the same `tasks unlabel` foreman runs when a review ends.
 A reviewer arrives with no sunk cost in the implementation, which is the point.
 It may fix trivia in place; anything substantive goes back to the queue with the
 findings logged, and the branch stays put so the next agent continues from it.
-On approval the reviewer names the exit `approved` on the tip it read. Foreman then checks
+A papercut the author filed as its own `fix(...)` commit is judged like the rest
+of the diff: a wrong or too-large one is reverted in place, and landing opens
+the papercut as its own task. On approval the reviewer names the exit `approved`
+on the tip it read. Foreman then checks
 the shared checkout again, proves the merge, applies it, and marks the task done.
 A dirty checkout leaves the approval waiting for a later tick; a conflicting
 merge is returned to the queue. The reviewer needs neither merge nor completion
@@ -589,8 +590,8 @@ entered first.
 
 Some ready tasks never enter the queue. One that is parked, or one every rung
 has failed, waits under Needs you; one labelled `onboard` is held for the
-project's onboarding. A task whose dispatch failed twice in a row is held out
-by the dispatcher for as long as it runs; that count lives in its memory only.
+project's onboarding. A task whose dispatches keep failing is held out until
+`foreman retry`; the count is kept in the task's log.
 One function, `queueFrom` in `src/queue.ts`, makes this split for both the
 dispatcher and `foreman queue`.
 
@@ -623,8 +624,15 @@ strictly.
   "minGapMillis": 1000,
   "staleAfterHours": 24,
   "landedWindowDays": 7,
-  // The model `foreman intake` starts its Claude Code agent on.
-  "intake": { "model": "opus" },
+  // When an account counts as ahead of its clock and goes on break: over pace
+  // is usedPercent > max(elapsedPercent + marginPercent, freeSharePercent).
+  // "default" covers every account; "accounts" overrides either number for one
+  // account, keyed by the name `foreman quota` prints. Shown values are the
+  // defaults.
+  "pacing": {
+    "default": { "freeSharePercent": 10, "marginPercent": 0 },
+    "accounts": { "anthropic subscription": { "marginPercent": 5 } },
+  },
 }
 ```
 
@@ -668,9 +676,17 @@ appended to the task's own task history with its role and agent kind, and with
 the model when the agent integration reports one — the record travels with the
 task, which is what makes attempts comparable once it lands.
 
-Worktrees live under `$XDG_DATA_HOME/foreman/worktrees/<project>/<task>`, out of
-the repository — an in-tree worktree would mean editing `.gitignore` in every
-project foreman touches.
+Worktrees live under `~/.herdr/worktrees/<repo>/foreman-<task>` (set
+`FOREMAN_WORKTREES` to move the root), out of the repository — an in-tree
+worktree would mean editing `.gitignore` in every project foreman touches. That
+is where herdr-app's worktree mod puts its own, so both tools, editors and file
+pickers find the same checkouts. `<repo>` is the folder name of the project's
+checkout, which can differ from the project's name; the second part is the
+branch `foreman/<task>` with each run of characters outside `[A-Za-z0-9._-]`
+replaced by `-`. A worktree made before this layout stays at
+`$XDG_DATA_HOME/foreman/worktrees/<project>/<task>` until its task closes;
+foreman finds a task's worktree by its branch, so it keeps working. The proving
+checkout stays at `$XDG_DATA_HOME/foreman/verify/<project>`.
 
 ## Running it
 
@@ -716,13 +732,17 @@ bun src/main.ts status          # one reading, printed
 ### Intake
 
 `foreman intake <project> [words...]` hands what you want done to the project's
-intake agent: Claude Code in the project's checkout (`intake.model` in the
-config, default `opus`; instructions in `prompts/intake.md`). It interviews you
-in its own terminal, then files tasks at `open` with `foreman add` and never
-dispatches. A live intake terminal of the project (label `fm.intake`) is sent
-the words instead of a new agent starting. Its terminal has no fleet or task
-label, so the dispatcher never reads it as a worker. The factory floor offers
-it as a "say" button on each project card and in the top bar.
+intake agent: a rung of the ladder, started in the project's checkout with that
+rung's harness, model and thinking level (instructions in
+`prompts/intake.md`). Choose the rung with `foreman policy intake <rung>`
+(fleet default) or `foreman policy intake <rung> --project <project>`. Intake
+refuses to start when the rung is disabled, or when its account is spent or on
+break, and names the reason. It interviews you in its own terminal, then files
+tasks at `open` with `foreman add` and never dispatches. A live intake terminal
+of the project (label `fm.intake`) is sent the words instead of a new agent
+starting. Its terminal has no fleet or task label, so the dispatcher never
+reads it as a worker. The factory floor offers it as a "say" button on each
+project card and in the top bar.
 
 ### Heavy commands
 
@@ -754,7 +774,7 @@ Two clients use it:
 - **The factory floor**, a herdr-app mod in `packages/foreman-herdr/factory/`: every
   project as a summary card (its pipeline and editing open in a window), live,
   with the fleet controls, the quota meters
-  and what needs you. Ctrl+wheel zooms it. Install the mods into herdr-app's mods folder and put it in a layout:
+  and what needs you. Ctrl+wheel zooms it. Install the mods and the layouts into herdr-app's home and put it in a layout:
 
   ```bash
   packages/foreman-herdr/scripts/install-mods

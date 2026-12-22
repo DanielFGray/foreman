@@ -5,10 +5,6 @@
 // a tick, and the pane says so rather than showing it as live.
 export const STALE_MS = 120000;
 
-// A step cycles through its modes: on runs it, ask waits for one approval per
-// task, off does nothing.
-export const NEXT_MODE = { on: "ask", ask: "off", off: "on" };
-
 // A row's key is a task id, a workspace label that holds one (`foreman/<id>`),
 // or a project or account name, which has no task to show. A local task id is
 // `ts-` or `ep-` and six hex digits; an issue id is `<project>#<number>` on
@@ -17,12 +13,11 @@ export const TASK_ID = /\b(?:ts|ep)-[0-9a-f]{6}\b|[\w.-]+#(?:[A-Za-z][A-Za-z0-9]
 
 const WAITING = {
   checks: "waits for its checks",
-  you: "waits for your approval",
   github: "waits for a merge on GitHub",
 };
 
-// What the dispatcher is doing, as the file names it: running, paused, idle
-// (every step off at every level) or failed (its host is starting it again). A file
+// What the dispatcher is doing, as the file names it: running, draining, paused
+// or failed (its host is starting it again). A file
 // a one-shot `foreman status` wrote names no dispatcher, and a reading older
 // than STALE_MS is stale. `age` is in milliseconds, or null with no reading.
 export const dispatcherState = (published, now) => {

@@ -11,6 +11,7 @@ import {
   meterOf,
   panelOf,
   powerBadges,
+  sparkBars,
   toneOf,
 } from "./power.js";
 
@@ -122,9 +123,32 @@ describe("meterOf", () => {
     expect(blank.tip).toContain("no memory pressure reading");
   });
 
+  test("the CPU history rides along for the sparkline; none is given as an empty list", () => {
+    expect(meterOf(MACHINE, 2 * GiB).history).toEqual(MACHINE.cpuHistory);
+    expect(meterOf({ ...MACHINE, cpuHistory: [] }, 2 * GiB).history).toEqual([]);
+  });
+
+  test("a reading with no cpuHistory field (a daemon older than the field) draws no sparkline and does not throw", () => {
+    const bare = { total: MACHINE.total, psi: MACHINE.psi, load: MACHINE.load, cpu: MACHINE.cpu };
+    const meter = meterOf(bare, 2 * GiB);
+    expect(meter.history).toEqual([]);
+    expect(sparkBars(meter.history)).toEqual([]);
+  });
+
   test("with no machine or no available figure there is no meter", () => {
     expect(meterOf(MACHINE, null)).toBeNull();
     expect(meterOf(null, 1)).toBeNull();
+  });
+});
+
+describe("sparkBars", () => {
+  test("each CPU point is a bar as tall as its share, at least one pixel, warm from 75%", () => {
+    expect(sparkBars([0, 50, 100])).toEqual([
+      { height: 1, warm: false },
+      { height: 5.5, warm: false },
+      { height: 11, warm: true },
+    ]);
+    expect(sparkBars([74.9, 75])[1].warm).toBe(true);
   });
 });
 

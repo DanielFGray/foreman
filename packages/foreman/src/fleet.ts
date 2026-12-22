@@ -1,5 +1,7 @@
 import { Context, Effect, Option, Schema } from "effect";
 import { FleetError } from "./errors.ts";
+import type { Seat } from "./ladder.ts";
+import { RUN_ENV } from "./run-fence.ts";
 
 /**
  * The multiplexer, as foreman needs it.
@@ -86,6 +88,19 @@ export class Fleet extends Context.Service<
     ) => Effect.Effect<void, FleetError>;
 
     /**
+     * The harness session id of a role's live agent, read from its terminal and
+     * the harness's own session store; none when the terminal runs no known
+     * harness or its session cannot be told from the others in that folder.
+     *
+     * What a correction round resumes: the author's terminal ends at its
+     * handoff, so the id is read before it does.
+     */
+    readonly sessionOf: (
+      worker: Worker,
+      role: AgentRole,
+    ) => Effect.Effect<Option.Option<string>, FleetError>;
+
+    /**
      * The last `lines` of history above a role's screen, as text, or none when
      * the role has no terminal to read.
      *
@@ -120,6 +135,14 @@ export class Fleet extends Context.Service<
      * label, so the roster never reads it as a worker.
      */
     readonly intake: (options: IntakeOptions) => Effect.Effect<IntakeResult, FleetError>;
+
+    /**
+     * Starts the day's checkup: a Claude agent in the checkout, unless a
+     * terminal of that day's checkup is on record.
+     *
+     * The checkup has no task, so it holds no worker slot.
+     */
+    readonly checkup: (options: CheckupOptions) => Effect.Effect<IntakeResult, FleetError>;
 
     /** Brings a task's workspace to the front so a human can take over. */
     readonly focus: (worker: Worker) => Effect.Effect<void, FleetError>;
@@ -157,15 +180,18 @@ export class Fleet extends Context.Service<
     readonly notify: (title: string, body: string) => Effect.Effect<void, FleetError>;
 
     /**
-     * Whether this process runs inside one of the fleet's agent terminals.
+     * Which party this process acts for. Each write names the roles it admits;
+     * the table is `docs/design/policy-scopes.md`, "Writes".
      *
-     * A worker may file tasks but never start an agent: dispatching is the
-     * operator's, so `foreman dispatch` and `foreman add --dispatch` refuse a
-     * worker. A process outside the multiplexer is the operator's. A terminal
-     * the multiplexer cannot describe is an error, never the operator, so a
-     * worker is not let through by a question nobody answered.
+     * A worker may file tasks but never start an agent. A process outside the
+     * multiplexer is the operator's. A terminal the multiplexer cannot describe
+     * is an error, never the operator, so a caller is not let through by a
+     * question nobody answered. A terminal that also carries a task or role
+     * label is a worker whatever else it is labelled, so a worker cannot claim
+     * the checkup's grant by adding the checkup label to its own terminal or to
+     * a helper it starts.
      */
-    readonly inWorker: Effect.Effect<boolean, FleetError>;
+    readonly callerRole: Effect.Effect<CallerRole, FleetError>;
 
     /**
      * Every live terminal on this machine, foreman's and the operator's own,
@@ -193,17 +219,40 @@ export interface IntakeOptions {
   readonly project: string;
   /** The project's checkout, where a new agent starts. */
   readonly checkout: string;
-  /** The model a new agent runs. */
-  readonly model: string;
+  /**
+   * The registry seat a new agent runs on. Read only when a new agent starts:
+   * words sent to a live agent do not need one, so a seat that cannot be
+   * resolved or is held never refuses them.
+   */
+  readonly seat: Effect.Effect<Seat, FleetError>;
   /** What a new agent is told first: the rendered instructions. */
   readonly instructions: string;
   /** What the operator said; may be empty. */
   readonly words: string;
 }
 
+export interface CheckupOptions {
+  /** Foreman's own checkout, where the agent starts. */
+  readonly checkout: string;
+  /** The local day the checkup belongs to, as `YYYY-MM-DD`. */
+  readonly day: string;
+  /** The rendered checkup prompt. */
+  readonly instructions: string;
+}
+
+/** The hc label that marks a checkup terminal; its value is the day. */
+export const CHECKUP_LABEL = "fm.checkup";
+
+/**
+ * The party a process acts for. `checkup` is the morning checkup's agent, which
+ * holds only the grants `docs/design/policy-scopes.md` names; `worker` is a
+ * task's agent or any helper it started.
+ */
+export type CallerRole = "operator" | "checkup" | "worker";
+
 export interface IntakeResult {
   readonly address: string;
-  /** False when the words went into an agent that was already live. */
+  /** False when the agent was already there: intake words went into it, or the day had its checkup. */
   readonly started: boolean;
 }
 
@@ -212,6 +261,12 @@ export interface OpenOptions {
   readonly repository: string;
   readonly branch: string;
   readonly directory: string;
+
+  /**
+   * Where an earlier foreman put this task's worktree, which stays there; a
+   * detached worktree at either path is the task's, to put back on its branch.
+   */
+  readonly earlier?: string | undefined;
 
   /**
    * The branch the task's route lands on, which a new branch is cut from and
@@ -252,6 +307,17 @@ export interface SpawnOptions {
   readonly thinking?: string | undefined;
   readonly prompt: string;
   readonly role: AgentRole;
+  /**
+   * The store id of the run this agent is launched for, which its own writes
+   * name. Absent for an agent no run was recorded for (a diagnostic intervention).
+   */
+  readonly run?: number | undefined;
+  /** A harness session to resume: `prompt` is its next message. Absent for a fresh start. */
+  readonly resume?: string | undefined;
+  /** The session id foreman chose for a fresh start, for a harness that takes one. */
+  readonly session?: string | undefined;
+  /** The seat's usage account, for a launch-time quota status line. */
+  readonly account?: string | undefined;
 }
 
 /** The agent identity available after it accepts its task. */
@@ -274,8 +340,8 @@ export type AgentRole = Schema.Schema.Type<typeof AgentRole>;
 /**
  * The environment variable that names an agent's role to the commands it runs.
  * Both of a task's agents can be live at once (a reviewer reads while the
- * author's pane answers a correction), and the task's open run is the
- * reviewer's, so a command that acts on "the task's open run" needs the
+ * author's correction round runs), and each has an open run of
+ * its own, so a command that acts on "the task's open run" needs the
  * caller's role to tell whether that run is the caller's own.
  */
 export const ROLE_ENV = "FOREMAN_ROLE";
@@ -295,18 +361,23 @@ export const TASK_ENV = "FOREMAN_TASK";
  * read-only git (`status`, `diff`) from refreshing an index and taking
  * `index.lock`, which collides with a landing in the operator's checkout.
  * `FOREMAN_CHECKOUT` tells a harness adapter's agent rules where that
- * checkout is.
+ * checkout is. `TMPDIR` is the task's temp folder (`scratchIn`), deleted with
+ * the task's workspace.
  */
 export const agentEnv = (
   task: string,
   role: AgentRole,
+  run: number | undefined,
   checkout: string | undefined,
+  scratch: string,
 ): Readonly<Record<string, string>> => ({
   [ROLE_ENV]: role,
   [TASK_ENV]: task,
   GIT_OPTIONAL_LOCKS: "0",
+  TMPDIR: scratch,
   // The agent rules refuse the verbs that revert work in this checkout.
   ...(checkout === undefined ? {} : { [CHECKOUT_ENV]: checkout }),
+  ...(run === undefined ? {} : { [RUN_ENV]: String(run) }),
 });
 
 /** The environment variable that names the operator's checkout of the task's project. */
@@ -440,6 +511,27 @@ export const labelFor = (task: string): string => `foreman/${task}`;
 /** The task a workspace belongs to, or undefined if it is not foreman's. */
 export const taskOf = (label: string): string | undefined =>
   label.startsWith("foreman/") ? label.slice("foreman/".length) : undefined;
+
+/** Keep folder names compatible with herdr-app's worktree mod. */
+export const branchSlug = (branch: string): string =>
+  branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+
+const SLUG_PREFIX = `${branchSlug(labelFor(""))}-`;
+
+/**
+ * The task ids that could own a worktree folder name, best guess last; none
+ * when the name is not foreman's (herdr-app's own worktrees share the folder).
+ * The slug cannot be undone: an issue id `<project>#<n>` slugs to
+ * `foreman-<project>-<n>`, so a name starting with the project's name offers
+ * that issue id after the plain one.
+ */
+export const worktreeTaskIds = (name: string, project: string): ReadonlyArray<string> => {
+  if (!name.startsWith(SLUG_PREFIX) || name.length === SLUG_PREFIX.length) return [];
+  const plain = name.slice(SLUG_PREFIX.length);
+  return plain.startsWith(`${project}-`)
+    ? [plain, `${project}#${plain.slice(project.length + 1)}`]
+    : [plain];
+};
 
 /** What a wait on a task's agents does next: wait on a turn, wait for the store, or return. */
 export type WaitStep = "turn" | "idle" | "done";

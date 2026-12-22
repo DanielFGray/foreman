@@ -17,15 +17,17 @@ export const idleFleet = Layer.succeed(Fleet, {
   spawn: () => idle("spawn"),
   roster: Effect.succeed([]),
   awaitTurn: () => Effect.void,
+  sessionOf: () => Effect.succeedNone,
   say: () => idle("say"),
   screen: () => Effect.succeedNone,
   preview: () => idle("preview"),
   intake: () => idle("intake"),
+  checkup: () => idle("checkup"),
   focus: () => idle("focus"),
   stop: () => idle("stop"),
   close: () => idle("close"),
   notify: () => Effect.void,
-  inWorker: Effect.succeed(false),
+  callerRole: Effect.succeed("operator" as const),
   terminals: Effect.succeed([]),
 });
 

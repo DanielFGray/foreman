@@ -29,7 +29,6 @@ import { writtenDrawingOf } from "./pipeline-layout.ts";
 import type { Flow } from "./pipeline-view.ts";
 import { applyChange, PipelineChange } from "./pipeline-edit.ts";
 import { choicesOf } from "./pipeline-belt.ts";
-import { scopeChainsOf } from "./policy.ts";
 import { policyPath, readPolicy } from "./policy-file.ts";
 import { queueOf } from "./host.ts";
 import { graphReport } from "./pipeline-graph.ts";
@@ -538,7 +537,7 @@ const simulate = Command.make(
 
 /**
  * A project's tasks and epics in the statuses asked for, in columns by what
- * they wait for, with the mode each item's scopes set.
+ * they wait for.
  */
 export const pipelineGraph = (input: {
   readonly project: string;
@@ -546,27 +545,29 @@ export const pipelineGraph = (input: {
 }) =>
   Effect.gen(function* () {
     const tracker = yield* Tracker;
-    const records = yield* Records;
     const items = (yield* Effect.forEach(new Set(input.statuses), (status) =>
       tracker.list({ project: input.project, status }),
     )).flat();
     const dependencies = yield* tracker.dependencies(input.project);
     const known = new Map(items.map((item) => [item.id, item.status]));
-    for (const id of new Set(dependencies.map((edge) => edge.dependsOn))) {
+    for (const edge of dependencies) {
+      if (edge.outside !== undefined) known.set(edge.dependsOn, edge.outside.status);
+    }
+    const inside = new Set(
+      dependencies.filter((edge) => edge.outside === undefined).map((edge) => edge.dependsOn),
+    );
+    for (const id of inside) {
       if (known.has(id)) continue;
       const found = yield* tracker.lookup(id);
       if (Option.isSome(found)) known.set(id, found.value.status);
     }
-    const { policy } = yield* readPolicy(policyPath());
-    const { queue } = yield* queueOf(Option.some(input.project));
+    const { taskList } = yield* queueOf(Option.some(input.project));
     return graphReport({
-      queue: queue.map((task) => task.id),
+      queue: taskList.map((task) => task.id),
       project: input.project,
       items,
       dependencies,
       statusOf: (id) => known.get(id),
-      policy,
-      scopeChains: yield* scopeChainsOf(items, records.lookup),
       pipeline: yield* expandedLive(input.project),
     });
   });
@@ -587,21 +588,12 @@ const graph = Command.make("graph", { project, json, statuses }, ({ project, jso
     if (json) return yield* Console.log(JSON.stringify(report));
     for (const item of report.items) {
       const waits = item.waitsFor.length === 0 ? "" : `  waits for ${item.waitsFor.join(", ")}`;
-      const scoped = item.modes
-        .filter(({ scope }) => scope !== null)
-        .map(({ step, mode, scope }) => `${step}:${mode} by ${scope}`)
-        .join(", ");
-      yield* Console.log(
-        `${item.column} ${item.id} ${item.status} ${item.title}${waits}${scoped === "" ? "" : `  ${scoped}`}`,
-      );
+      yield* Console.log(`${item.column} ${item.id} ${item.status} ${item.title}${waits}`);
     }
-    yield* Console.log(
-      `held steps: ${report.heldSteps.join(" ") || "nothing; every gated step is on"}`,
-    );
   }),
 ).pipe(
   Command.withDescription(
-    "Print a project's tasks and epics, open and claimed unless --status says otherwise, in columns by what they wait for, with the modes their scopes set and the gated steps the policy holds. Writes nothing",
+    "Print a project's tasks and epics, open and claimed unless --status says otherwise, in columns by what they wait for. Writes nothing",
   ),
 );
 

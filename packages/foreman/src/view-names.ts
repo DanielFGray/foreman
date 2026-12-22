@@ -14,11 +14,11 @@ export const ACTIONS_LIST = [
   "kill",
   "intervene",
   "descend",
+  "approve",
+  "return",
   "unassign",
   "onboard",
   "adopt",
-  "approve",
-  "reject",
   "preview",
 ] as const;
 
@@ -50,7 +50,6 @@ export const KEY_ONLY_ACTIONS = [
   "unassign",
   "onboard",
   "adopt",
-  "approve",
   "preview",
 ] as const satisfies ReadonlyArray<Action>;
 
@@ -71,12 +70,11 @@ export const ACTION_HELP: Record<Action, string> = {
   focus: "Focus the pane of a task's live agent",
   kill: "Stop a live attempt, log why, and requeue the task on the same rung",
   intervene: "Resume a task at a rung, or send an agent to diagnose or review its last attempt",
+  approve: "Approve the protected changes shown for this hold",
+  return: "Return the held work to the author queue after logging what to change",
   descend: "Take back the last recorded failure, moving the task one rung down",
   unassign: "End an open review run that no reviewer is behind",
   onboard: "Send an agent to salvage the uncommitted work holding a project",
   adopt: "Put an unread branch in front of a reviewer",
-  approve: "Set the task's own mode for the step it waits on to on",
-  reject:
-    "Send a task waiting at a gate back to its author, with your notes as the findings the author reads next",
   preview: "Run the project's scripts/preview in a task's worktree, in the terminal preview-<task>",
 };

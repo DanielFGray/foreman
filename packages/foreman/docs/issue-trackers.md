@@ -54,20 +54,8 @@ run of foreman's and reopens it.
 
 ### The issue as an `Item`
 
-| `Item` field             | From the issue                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `id`                     | `<project>#<number>`                                                                                               |
-| `project`                | the project name (the checkout's folder name), not the repo                                                        |
-| `type`                   | `epic` when the issue has sub-issues (`subIssuesSummary.total > 0`) or its issue type is named `Epic`; else `task` |
-| `title`                  | `title`                                                                                                            |
-| `description`            | `body`, less the definition-of-done section                                                                        |
-| `definitionOfDone`       | the body's `## Definition of done` section, else `undefined`                                                       |
-| `status`                 | see the status table                                                                                               |
-| `priority`               | the `priority` label with value `1`, `2` or `3`; `2` when absent                                                   |
-| `parent`                 | the issue id of `parent`, when the parent is in the same repo; else `undefined`                                    |
-| `labels`                 | the issue's label names, less the `status` and `priority` labels                                                   |
-| `createdAt`, `updatedAt` | the issue's own                                                                                                    |
-| `lastActivityAt`         | the later of `updatedAt` and the newest comment                                                                    |
+Field mapping: `itemOf` in `src/github-tracker.ts`. `closedAt` is the
+issue's `closedAt` while it is closed.
 
 ### Status
 
@@ -75,15 +63,7 @@ GitHub has two issue states. Labels carry the rest. A label whose kind is
 `status` holds the status, parsed by `kindOf` in `src/records.ts` like every
 other label.
 
-| `Status`      | Issue                                                               |
-| ------------- | ------------------------------------------------------------------- |
-| `proposed`    | open, `status` label `proposed`                                     |
-| `draft`       | open, `status` label `draft`                                        |
-| `open`        | open, no `status` label, no assignee                                |
-| `in_progress` | open, `status` label `in_progress`                                  |
-| `blocked`     | derived, as in the tasks store: open with an open `blockedBy` issue |
-| `done`        | closed, `stateReason` `COMPLETED`                                   |
-| `canceled`    | closed, `stateReason` `NOT_PLANNED` or `DUPLICATE`                  |
+Status mapping: `statusOf` in `src/github-tracker.ts`.
 
 An open issue with an assignee and no `status` label is a claim made by a
 person. It is not ready, and foreman does not treat it as its own. A claim made
@@ -95,22 +75,18 @@ A tick reads each project's issues with one GraphQL query (section 5).
 `lookup` reads the issue from the snapshot when the tick holds it, else with a
 GraphQL query for that one issue.
 
-| Method                  | `gh` and GraphQL                                                                                                                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lookup(id)`            | the tick's snapshot, else one GraphQL query for the issue. A missing issue answers `None`; any other failure is a `TrackerError`.                                                                                                                                   |
-| `list(filter)`          | the project's snapshot, filtered in process by `status`, `parent`, `type`, `label`.                                                                                                                                                                                 |
-| `dependencies(project)` | each issue's `blockedBy` nodes in the snapshot. An edge to an issue in another repo is kept, with that issue's state, and names it `OWNER/NAME#n`.                                                                                                                  |
-| `ready(project)`        | open issues with no `status` label, no assignee, type `task`, and no open `blockedBy`. `ready(undefined)` joins the ready issues of every GitHub project with the tasks store.                                                                                      |
-| `logs(id)`              | `gh issue view <n> -R <repo> --comments`: the issue's comments, oldest first.                                                                                                                                                                                       |
-| `add(task)`             | `gh issue create -R <repo> --title … --body-file - --label …`; answers `<project>#<number>` from the URL it prints. Each label the repo lacks is made first.                                                                                                        |
-| `claim(id)`             | `gh issue edit <n> --add-label` for the `status` label `in_progress` and `--add-assignee @me`. On a closed issue, `gh issue reopen <n>` first.                                                                                                                      |
-| `reopen(id)`            | `gh issue reopen <n>` when closed; then removes every `status` label and the `@me` assignee.                                                                                                                                                                        |
-| `complete(id)`          | `gh issue close <n> --reason completed`, then removes the `status` label.                                                                                                                                                                                           |
-| `cancel(id)`            | `gh issue close <n> --reason "not planned"`, then removes the `status` label.                                                                                                                                                                                       |
-| `label`, `unlabel`      | `gh issue edit <n> --add-label` / `--remove-label`. A label the repo lacks is made first with `gh label create <name> --force`.                                                                                                                                     |
-| `relabel(id, change)`   | reads the labels, computes `change`, and writes the whole set in one call: `gh api -X PUT repos/<repo>/issues/<n>/labels`. Answers the labels it read.                                                                                                              |
-| `log(id, message)`      | `gh issue comment <n> --body-file -`.                                                                                                                                                                                                                               |
-| `refresh(project)`      | the project's GraphQL read (section 5). The dispatcher calls it for each project at the start of a reading. The snapshot holds until the next refresh or a write in that project. A failed read holds the project as `unreachable`. The tasks adapter does nothing. |
+| Method                              | `gh` and GraphQL                                                                                                                                                                                                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookup(id)`                        | the tick's snapshot, else one GraphQL query for the issue. A missing issue answers `None`; any other failure is a `TrackerError`.                                                                                                                                                                     |
+| `dependencies(project)`             | each issue's `blockedBy` nodes in the snapshot. An edge to an issue in another repo is kept as an outside edge, with that issue's status and repo, and names it `OWNER/NAME#n`; no reader looks that id up.                                                                                           |
+| `ready(project)`                    | open issues with no `status` label, no assignee, type `task`, and no open `blockedBy`. `ready(undefined)` joins the ready issues of every GitHub project with the tasks store.                                                                                                                        |
+| `add(task)`                         | `gh issue create -R <repo> --title … --body-file - --label …`; answers `<project>#<number>` from the URL it prints. Each label the repo lacks is made first.                                                                                                                                          |
+| `claim(id)`                         | `gh issue edit <n> --add-label` for the `status` label `in_progress` and `--add-assignee @me`. On a closed issue, `gh issue reopen <n>` first.                                                                                                                                                        |
+| `label`, `unlabel`                  | `gh issue edit <n> --add-label` / `--remove-label`. A label the repo lacks is made first with `gh label create <name> --force`.                                                                                                                                                                       |
+| `logs(id)`                          | `gh issue view <n> --json comments`: the whole log. Each entry keeps the comment text as written and the author's login apart.                                                                                                                                                                        |
+| `recentLogs(id)`                    | the latest comments the snapshot holds, with no call; an issue outside it has none. The dispatch-failure tally reads it for every task in a reading.                                                                                                                                                  |
+| `openOrClosedSince(project, since)` | the snapshot, joined with a paged query of its own for the closed issues updated since then (`filterBy: { since }`), less those closed before it. The snapshot stays as it was. With no project it reads every project, and one that fails fails the read, because `foreman burndown` counts with it. |
+| `refresh(project)`                  | the project's GraphQL read (section 5). The dispatcher calls it for each project at the start of a reading. The snapshot holds until the next refresh or a write in that project. A failed read holds the project as `unreachable`. The tasks adapter does nothing.                                   |
 
 Each move skips an issue that already has the status it leads to, as
 `TasksTracker.move` does. A move that failed half way is finished by the next
@@ -170,14 +146,13 @@ id. Each queued, claimed and reviewing row and placement also carries:
   snapshot, so its rows carry `url: null`.
 - At a PR landing: `pr` with `number`, `url`, `state` (`open`, `merged`,
   `closed`), `checks` (`pending`, `passing`, `failing`), and `waiting` (what the
-  merge waits for: `checks`; `you` while a land gate asks; `github` while a land
-  gate denies the merge). `waiting` comes from the plan's own land-gate decision
-  (`FleetState.merging`), scope modes included, so a front end applies no policy rule
-  of its own.
+  merge waits for: `checks`; `github` while the plan does not merge it).
+  `waiting` comes from the plan's own decision (`FleetState.merging`), so a
+  front end applies no policy rule of its own.
 
 Each project in the reading carries `tracker` (`tasks`, `github` or `linear`),
 `repo` when its checkout is on GitHub, whatever its tracker (the same
-`checkoutRepo` read the PR landing makes), and `unreachable` for a GitHub or
+`checkoutRepos` read the PR landing makes), and `unreachable` for a GitHub or
 Linear project (sections 5 and 7).
 
 Agents read and write a task through foreman, never a tracker's own CLI:
@@ -208,7 +183,7 @@ foreman/<id> --state open`), foreman uses it and creates none. So a publish
    with the reviewer's summary from the task's log as the body. The project's
    `review` setting chooses the kind (see "The reviewer cannot approve its own
    PR" below).
-3. **Merge**, by the land step's mode (section 4). foreman merges with
+3. **Merge**, once the required checks pass (section 4). foreman merges with
    `gh pr merge <pr> --merge --match-head-commit <C>`. `--match-head-commit`
    makes GitHub refuse the merge when the PR head is not `C`, so what lands is
    what the reviewer read. `--merge` makes a merge commit. foreman never squashes
@@ -229,7 +204,7 @@ The PR is the record of this step, as git is the record of the branch:
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | no PR for the branch                                    | at the land block, waiting to publish                                                                                                                                                                                     |
 | open, head `C`, checks pending                          | at the land block, waiting for checks                                                                                                                                                                                     |
-| open, head `C`, checks pass, `mergeStateStatus` `CLEAN` | at the land block, ready to merge by its mode                                                                                                                                                                             |
+| open, head `C`, checks pass, `mergeStateStatus` `CLEAN` | at the land block, ready to merge                                                                                                                                                                                         |
 | open, `mergeStateStatus` `DIRTY` (conflict)             | returns to the queue at the same rung: record `Conflicted`, as a local conflict does                                                                                                                                      |
 | open, a required check failed on `C`                    | returns a rung up: record `Broke`, with `gh pr checks <pr> --required` output in the log                                                                                                                                  |
 | open, head is not `C`                                   | the tip moved. The tip of a PR landing is the PR's `headRefOid`, so the approval is void and placement puts the task at the review again. foreman fetches the head into `foreman/<id>` before it dispatches the reviewer. |
@@ -277,29 +252,15 @@ approved. A closed PR from an earlier lap has another head and is passed over.
 The record that the setting was applied is the run it writes (a park, a
 requeue's new author run, or the canceled status), so no extra state is kept.
 
-## 4. Two policy steps: `publish` opens the PR, `land` merges it
+## 4. Landing by pull request
 
-`STEPS` in `src/policy.ts` is `author`, `climb`, `review`, `publish`, `land`.
-Opening a PR is its own policy step, `publish`, with `on`, `ask` and `off` like
-the other gated steps. A scope mode, an approval and a project's own mode work for
-`publish` as for every other step.
-
-In every mode the task completes when the PR merges.
-
-| Step      | `on`                                                                  | `ask`                                                                                                              | `off`                                                                                                        |
-| --------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `publish` | foreman pushes and opens the PR                                       | the task waits in Needs you as an ask for `publish`; `foreman approve <id>` allows it                              | foreman opens no PR; the task waits at the land block                                                        |
-| `land`    | foreman merges when the review is posted and the required checks pass | the task waits in Needs you as an ask for `land`; `foreman approve <id>` allows it, then foreman merges as in `on` | foreman does not merge; the operator merges on GitHub, and foreman completes the task when it reads `MERGED` |
-
-A PR landing therefore has two gates: the `publish` gate before step 1 and the
-`land` gate before step 3. The review post (step 2) runs after publish with no
-step of its own, because it writes only to the PR that publish opened. A local
-landing keeps its one `land` gate.
-
-Publish spends no model. It is still visible outside this machine (a push and a
-PR), so it has a step the operator can stop. This follows the rule in
-`docs/pipeline-engine.md`: a step that spends without a policy step would be one
-the operator cannot stop.
+Foreman checks [protected paths](design/landing.md#protected-paths) against
+the pull request's target branch. Foreman pushes the approved commit and
+opens its pull request, posts the review, and merges when the PR's required
+checks pass. The project's landing settings decide how the review
+is posted (`pullRequest.review`, `reviewTokenEnv`) and what a PR closed
+without a merge does (`pullRequest.closed`), and the pipeline's land block
+still names `how` and `onto`.
 
 A paused fleet or project still reads PR state and publishes it in the reading,
 and writes nothing: it neither pushes, opens, merges nor completes.
@@ -312,12 +273,15 @@ The tick reads each GitHub project once, with one `gh api graphql` query:
 
 - open issues (first 100, by `updatedAt`, with `after:` cursors past 100), each
   with labels, assignees, `parent`, `subIssuesSummary`, `issueType`, `blockedBy`
-  (first 20, with state), and the newest comment time;
+  (first 20, with state), and the latest 10 comments;
 - the issues foreman holds runs on that are closed (by number, `issue(number:)`
   aliases), so a task closed on GitHub reads as closed;
 - `rateLimit { remaining limit resetAt }`, for the budget check below.
 
-Comments (`logs`) are read only when a caller asks for one task's log.
+The snapshot's latest 10 comments answer `recentLogs`, so a reading reads every
+task's recent log with no call per issue. `logs`, the whole log that
+`foreman show`, the dashboard and a review summary read, costs a `gh issue view`
+of its own.
 
 PRs are not in that query. A PR is read by its head branch with
 `gh pr list --head foreman/<id>`, which reports `number`, `url`, `state`,
@@ -392,12 +356,12 @@ records them.
 Every issue can be worked, and the operator can limit the fleet to a selection.
 The mechanism is the same for every tracker, so no filter label is added:
 
-- With the `author` step `on`, every ready task is eligible.
-- With it `off`, only the tasks a scope allows run. A scope's mode covers one
-  task or every task under an epic (`foreman policy set <step> on --scope <id>`,
-  or a drag on the board). For GitHub an
-  epic is an issue with sub-issues. For Linear, an epic is an issue with children
-  (sections 1 and 7).
+Every ready task is in the task list, which grants nothing. Only the operator's
+work queue (`foreman queue add <task or epic>`) grants work; an epic entry
+expands to its ready tasks in score order. Fallback (`foreman policy fallback
+<n>`, default 0) may take the top of the task list only while no queued task
+is ready and quota is spare. For GitHub an epic is an issue with sub-issues.
+For Linear, an epic is an issue with children (sections 1 and 7).
 
 ### Project settings decide, labels do not
 
@@ -416,21 +380,7 @@ tracker CLI.
 
 ### Modules
 
-| Module                                                         | Owns                                                                                                                                                                               |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/tracker.ts`                                               | `Tracker`, `TasksTracker` and `ProjectTracker`, which routes by the id's project prefix (`ready`, `list`, `dependencies` by the project argument)                                  |
-| `src/github-tracker.ts`                                        | the GitHub adapter (section 1) and its one-read snapshot (section 5)                                                                                                               |
-| `src/github.ts`                                                | the `gh` runner, the ETag cache, PR reads and writes (`gh pr create`, `list`, `review`, `merge`, `checks`); nothing above it runs `gh pr`                                          |
-| `src/pull-request-landing.ts`                                  | the PR landing steps (section 3)                                                                                                                                                   |
-| `src/linear-tracker.ts`, `src/linear-auth.ts`, `src/linear.ts` | the Linear adapter, its login and token, and its HTTP client (section 7)                                                                                                           |
-| `src/records.ts`                                               | `layer` takes `Tracker` from `ProjectTracker`; `together` holds the records half of a transaction                                                                                  |
-| `src/repository.ts`                                            | `push` (a commit to a remote branch) and `fetchBranch` (the PR head into the task branch)                                                                                          |
-| `src/pipeline.ts`                                              | `LANDINGS`, and the validation of a PR landing: a `publish` gate and a `land` gate, and a GitHub repo                                                                              |
-| `src/policy.ts`, `src/policy-command.ts`                       | `STEPS`, `projects.<name>.tracker`, the Linear team and project, and `pullRequest` (`review`, `reviewTokenEnv`, `closed`); the `policy tracker` and `policy pull-request` commands |
-| `src/dispatcher/landing.ts`                                    | `land` branches on `how: pull-request` to publish, read the PR and merge; a project whose tracker did not answer takes no step                                                     |
-| `src/prompt.ts`, `prompts/*.md`                                | `foreman show` and `foreman log`                                                                                                                                                   |
-| `src/store-commands.ts`                                        | `foreman show`, `foreman log <id> -`                                                                                                                                               |
-| `src/published.ts`, `src/view.ts`                              | `url`, `pr`, project `tracker`, `repo`, `unreachable` (section 2)                                                                                                                  |
+Entry point: `Tracker` in `src/tracker.ts`; each adapter is named in section 1.
 
 ## 7. Linear
 
@@ -478,17 +428,8 @@ dispatcher has no person to ask, so the check runs at write time.
 
 ### The issue as an `Item`
 
-| `Item` field                               | From the issue                                                                               |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `id`                                       | `<project>#<identifier>`, for example `foreman#ENG-42`                                       |
-| `type`                                     | `epic` when the issue has children; else `task`                                              |
-| `title`, `description`                     | `title`; `description` less the definition-of-done section                                   |
-| `definitionOfDone`                         | the description's `## Definition of done` section                                            |
-| `status`                                   | the state table below                                                                        |
-| `priority`                                 | Linear `1` (urgent) and `2` (high) → `1`; `3` (medium) and `0` (none) → `2`; `4` (low) → `3` |
-| `parent`                                   | `<project>#<parent.identifier>` when the parent is in the same Linear project                |
-| `labels`                                   | the issue's label names                                                                      |
-| `createdAt`, `updatedAt`, `lastActivityAt` | the issue's own; the newest comment for the last                                             |
+Field mapping: `itemOf` in `src/linear-tracker.ts`. `closedAt` is the
+issue's `completedAt` or `canceledAt`, by the type of its state.
 
 The branch is `foreman/<project>#ENG-42`, which `git check-ref-format` accepts.
 
@@ -524,7 +465,7 @@ the wrong state type is a status the operator did not mean.
 
 The tick reads each Linear project with one GraphQL query. Each issue carries its
 `inverseRelations` of type `blocks`, with the blocker's identifier and state. A
-blocker in another project is kept, with its state, as in section 1.
+blocker in another project is kept as an outside edge, with its state and team key, as in section 1; it is named by its bare identifier (`ENG-7`), which no reader looks up.
 
 - **The read pages.** foreman reads `pageInfo { hasNextPage endCursor }` and
   pages with `after:` until `hasNextPage` is false.
@@ -539,18 +480,15 @@ blocker in another project is kept, with its state, as in section 1.
 
 ### Method by method
 
-| Method                          | Linear                                                                                                      |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `lookup(id)`                    | `issue(id: "<identifier>")`; `null` answers `None`.                                                         |
-| `list`, `dependencies`, `ready` | the tick's read, as for GitHub. `ready` takes `unstarted` tasks with no assignee and no incomplete blocker. |
-| `logs(id)`                      | the issue's `comments`, oldest first.                                                                       |
-| `add(task)`                     | `issueCreate` with team, project, title, description and the `unstarted` state.                             |
-| `claim(id)`                     | `issueUpdate` with the `started` state and the viewer as assignee, then the confirming read of section 1.   |
-| `reopen(id)`                    | `issueUpdate` with the `unstarted` state and no assignee.                                                   |
-| `complete(id)`                  | `issueUpdate` with the `completed` state.                                                                   |
-| `cancel(id)`                    | `issueUpdate` with the `canceled` state.                                                                    |
-| `label`, `unlabel`, `relabel`   | `issueUpdate` with `labelIds`; a label the team lacks is made with `issueLabelCreate`.                      |
-| `log(id, message)`              | `commentCreate`.                                                                                            |
+| Method                              | Linear                                                                                                                                              |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookup(id)`                        | `issue(id: "<identifier>")`; `null` answers `None`.                                                                                                 |
+| `logs(id)`                          | `comments(last: 250)` for the issue, oldest first. Each entry keeps the text as written and the author's name apart.                                |
+| `recentLogs(id)`                    | the latest 10 comments the snapshot holds, oldest first, with no query; an issue outside it has none.                                               |
+| `list`, `dependencies`, `ready`     | the tick's read, as for GitHub. `ready` takes `unstarted` tasks with no assignee and no incomplete blocker.                                         |
+| `openOrClosedSince(project, since)` | the snapshot, joined with a paged query of its own for the issues, archived ones included, whose `completedAt` or `canceledAt` is `since` or later. |
+| `claim(id)`                         | `issueUpdate` with the `started` state and the viewer as assignee, then the confirming read of section 1.                                           |
+| `label`, `unlabel`, `relabel`       | `issueUpdate` with `labelIds`; a label the team lacks is made with `issueLabelCreate`.                                                              |
 
 Each move skips an issue already in its target state, so a retry is safe. The
 records-first order of section 1 applies to Linear too.

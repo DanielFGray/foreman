@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ageText, chipMenu, doneText, refusedItems, spaceMenu, spaceRows } from "./menu.js";
+import { ageText, chipMenu, colourItems, doneText, refusedItems, spaceMenu, spaceRows } from "./menu.js";
 
 const chip = { terminal: "t1", pane: "p1", name: "build", title: "zsh", status: null };
 
@@ -63,14 +63,26 @@ describe("spaceMenu", () => {
   const two = [...one, { id: "s2", name: "app-2", terminals: 0 }];
   const line = { project: "app", folder: "/w/app" };
 
-  test("a line with one space offers select, rename, new, close and unregister", () => {
+  test("a line with one space offers select, rename, colour, new, close and unregister", () => {
     expect(spaceMenu({ ...line, spaces: one }).map((item) => item.id)).toEqual([
       "select:s1",
       "rename:s1",
+      "colour:s1",
       "new",
       "close:s1",
       "unregister",
     ]);
+  });
+  test("colour opens the picker for its space", () => {
+    const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "colour:s1");
+    expect(item.act).toEqual({ do: "colours", space: "s1" });
+  });
+  test("the home space has no colour to pick", () => {
+    const home = [{ id: "h", name: "~", terminals: 1 }];
+    const items = spaceMenu({ project: null, folder: null, spaces: [...home, ...one] });
+    const ids = items.map((item) => item.id);
+    expect(ids).toContain("colour:s1");
+    expect(ids).not.toContain("colour:h");
   });
   test("new starts a space in the line's folder", () => {
     const item = spaceMenu({ ...line, spaces: one }).find((one) => one.id === "new");
@@ -107,6 +119,69 @@ describe("spaceMenu", () => {
   });
   test("a line with no space offers new and unregister", () => {
     expect(spaceMenu({ ...line, spaces: [] }).map((item) => item.id)).toEqual(["new", "unregister"]);
+  });
+  test("a space in a main checkout offers new and open worktree, not remove", () => {
+    const items = spaceMenu({
+      ...line,
+      spaces: [{ id: "s1", name: "app", terminals: 1, git: "main" }],
+    });
+    expect(items.map((item) => item.id)).toEqual([
+      "select:s1",
+      "rename:s1",
+      "colour:s1",
+      "new",
+      "worktree:new",
+      "worktree:open",
+      "close:s1",
+      "unregister",
+    ]);
+    expect(items.find((item) => item.id === "worktree:new").act).toEqual({
+      do: "worktree",
+      space: "s1",
+      action: "new",
+    });
+  });
+  test("a linked worktree space also offers remove worktree", () => {
+    const items = spaceMenu({
+      project: null,
+      folder: null,
+      omitSelect: true,
+      spaces: [{ id: "s2", name: "feat", terminals: 1, git: "linked" }],
+    });
+    expect(items.map((item) => item.id)).toEqual([
+      "rename:s2",
+      "colour:s2",
+      "worktree:new",
+      "worktree:open",
+      "worktree:remove:s2",
+      "close:s2",
+    ]);
+    expect(items.find((item) => item.id === "worktree:remove:s2")).toMatchObject({
+      label: "remove worktree",
+      act: { do: "worktree", space: "s2", action: "remove" },
+    });
+  });
+  test("a project with no open spaces yet still offers worktree actions via folder", () => {
+    const items = spaceMenu({ ...line, git: "main", spaces: [] });
+    expect(items.map((item) => item.id)).toEqual([
+      "new",
+      "worktree:new",
+      "worktree:open",
+      "unregister",
+    ]);
+    expect(items.find((item) => item.id === "worktree:open").act).toEqual({
+      do: "worktree",
+      folder: "/w/app",
+      action: "open",
+    });
+  });
+});
+
+describe("colourItems", () => {
+  test("offers each theme colour, and picking one sets it for the space", () => {
+    const items = colourItems("s1");
+    expect(items.map((item) => item.label)).toEqual(["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"]);
+    expect(items[1].act).toEqual({ do: "colour", space: "s1", colour: "ansi3" });
   });
 });
 

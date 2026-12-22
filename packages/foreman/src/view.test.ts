@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, it, test } from "@effect/vitest";
 import { spendsAccount, spendsName, type Spends } from "./account.ts";
 import type { Active, FleetState, Held, Provider } from "./dispatcher/index.ts";
 import type { Usage } from "./quota.ts";
@@ -26,9 +26,7 @@ import {
 } from "./published.ts";
 import { Published, type DispatcherStatus } from "./published-schema.ts";
 import { BunServices } from "@effect/platform-bun";
-import { DateTime, Effect, Option, Schema as S } from "effect";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { DateTime, Effect, FileSystem, Option, Schema as S } from "effect";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
 
 const task = (id: string, status: TaskStatus, labels: ReadonlyArray<string>): Item => ({
@@ -42,6 +40,7 @@ const task = (id: string, status: TaskStatus, labels: ReadonlyArray<string>): It
   description: "",
   parent: Option.none(),
   lastActivityAt: new Date(),
+  closedAt: Option.none(),
   createdAt: new Date(),
   updatedAt: new Date(0),
   definitionOfDone: Option.none(),
@@ -62,6 +61,7 @@ const ready = (id: string, labels: ReadonlyArray<string> = [], description = "")
   createdAt: new Date(),
   updatedAt: new Date(0),
   lastActivityAt: new Date(0),
+  closedAt: Option.none(),
   definitionOfDone: Option.none(),
   type: "task",
   status: "open",
@@ -109,6 +109,7 @@ const provider = (
   reviewers,
   unreadable,
   onBreak: undefined,
+  holds: [],
 });
 
 const GO = spendsAccount({ vendor: "opencode", login: "go" });
@@ -125,13 +126,14 @@ const LONG_DESCRIPTION = [
 
 const state: FleetState = {
   projects: [],
-  starved: [],
+  steps: new Map(),
   repos: new Map(),
   urls: new Map(),
   pullRequests: new Map(),
   merging: new Set(),
   landingHolds: new Map(),
   targetRed: new Map(),
+  forgeStalled: new Map(),
   providers: [],
   orphans: [],
   workers: [],
@@ -185,11 +187,10 @@ const state: FleetState = {
   policyError: undefined,
   pipelines: new Map(),
   placed: [],
-  scopeChains: new Map(),
-  asks: [],
   observedAt: undefined,
   availableMemory: undefined,
   power: undefined,
+  idle: undefined,
 };
 
 const row = (view: Parameters<typeof rowsForView>[0], key: string) => {
@@ -286,6 +287,26 @@ describe("a task whose landing is held", () => {
   });
 });
 
+describe("a task parked for the operator", () => {
+  test("says why on its row: the first paragraph of the park, on one line", () => {
+    const reading = (parked: string): FleetState => ({
+      ...state,
+      yours: [{ ...ready("ts-p1"), parked }],
+    });
+    const detail = (parked: string) =>
+      rowsForView("attention", reading(parked)).find((row) => row.key === "ts-p1")?.detail;
+
+    expect(
+      detail(
+        "blocked (decision) at review: Parked on the export question.\nIt unblocks when it closes.\n\nBlocking finding\n1. The start is a cross-site GET.",
+      ),
+    ).toBe(
+      "blocked (decision) at review: Parked on the export question. It unblocks when it closes.",
+    );
+    expect(detail("x".repeat(500))?.length).toBeLessThan(300);
+  });
+});
+
 describe("a project whose landing target is red on its own", () => {
   test("has its own attention row, with the failure on it and no action", () => {
     const reading: FleetState = {
@@ -300,6 +321,19 @@ describe("a project whose landing target is red on its own", () => {
       (each) => each.view === "attention" && each.key === "foreman",
     );
     expect(published?.detail).toContain("error TS2769");
+  });
+});
+
+describe("a project whose last push to its forge failed", () => {
+  test("has its own attention row, with the reason on it and no action", () => {
+    const reading: FleetState = {
+      ...state,
+      forgeStalled: new Map([["foreman", "forge is on a public host"]]),
+    };
+    const row = rowsForView("attention", reading).find((each) => each.key === "forge foreman");
+    expect(row).toMatchObject({ column: "target", label: "forge behind", project: "foreman" });
+    expect(row?.detail).toContain("forge is on a public host");
+    expect(actionsFor("target", row)).toEqual([]);
   });
 });
 
@@ -633,6 +667,28 @@ describe("quota view and accounts", () => {
     ).toBe(false);
   });
 
+  test("an unreadable account held by a usage wall is one row that shows the wall and its end", () => {
+    const zen = spendsAccount({ vendor: "opencode", login: "zen" });
+    const held = {
+      ...provider(zen, { plan: undefined, allowances: [] }, [], "no usage source"),
+      holds: [
+        {
+          account: "opencode zen",
+          scope: { _tag: "Account", account: "opencode zen" },
+          spends: zen,
+          until: new Date(Date.now() + 3_600_000),
+          wall: "Free usage limit reached.",
+          rungs: ["free"],
+          reviewers: [],
+        } satisfies Provider["holds"][number],
+      ],
+    };
+    const rows = rowsForView("quota", { ...state, providers: [held] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.label).toContain("on hold");
+    expect(rows[0]?.detail).toContain("Free usage limit reached.");
+  });
+
   test("takes no key, because nothing on this row is the fix", () => {
     const row = rowsForView("attention", withQuota).find((each) => each.column === "quota");
     expect(actionsFor("quota", row)).toEqual([]);
@@ -673,44 +729,8 @@ describe("orphaned workspaces", () => {
   });
 });
 
-describe("an ask's reject", () => {
-  const ask = {
-    task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
-    step: "land" as const,
-    rung: "pro",
-  };
-  const returnExit = { id: "returned", name: "returned", to: "climb", fails: "author" as const };
-
-  test("is offered where a review put the task at the gate", () => {
-    const row = taskRowOf(
-      { ...state, asks: [{ ...ask, sendBack: { node: "review", exit: returnExit } }] },
-      ask.task.id,
-    );
-    expect(row?.actions).toEqual(["approve", "reject"]);
-  });
-
-  test("is not offered where no review did", () => {
-    const row = taskRowOf({ ...state, asks: [{ ...ask, sendBack: undefined }] }, ask.task.id);
-    expect(row?.actions).toEqual(["approve"]);
-  });
-});
-
 describe("taskRowOf", () => {
-  test("uses the dashboard actions for approval and returned landing rows", () => {
-    const ask = {
-      task: { id: "ts-ask", title: "task ts-ask", project: "fibrae" },
-      step: "land" as const,
-      rung: "pro",
-      sendBack: undefined,
-    };
-    const approval = taskRowOf({ ...state, asks: [ask] }, ask.task.id);
-    expect(approval).toMatchObject({
-      column: "asks",
-      label: "land  task ts-ask",
-      detail: "reviewed by pro and approved; approve to land it",
-      actions: ["approve"],
-    });
-
+  test("uses the dashboard actions for a returned landing row", () => {
     const returned = {
       ...active(task("ts-returned", "in_progress", []), undefined),
       cause: { _tag: "LandingReturned" as const, detail: "pull request closed" },
@@ -744,8 +764,8 @@ describe("publishedOf", () => {
     expect(S.decodeUnknownSync(Published)(JSON.parse(JSON.stringify(published)))).toEqual(
       published,
     );
-    // No step is on at any level under the default policy.
-    expect(published.dispatcher).toEqual({ state: "idle" });
+    // The default policy is running, with no queue and no fallback.
+    expect(published.dispatcher).toEqual({ state: "running" });
     expect(published.policy).toEqual(DEFAULT_POLICY);
     // The queue is read with `foreman queue`, not published.
     expect(published.rows.some((row) => row.view === "queue")).toBe(false);
@@ -773,6 +793,8 @@ describe("publishedOf", () => {
                   id: 1,
                   task: "ts-a",
                   role: "author",
+                  work: "build",
+                  session: Option.none(),
                   rung: Option.some("cheap"),
                   node: Option.some(author.id),
                   commit: Option.some("c1"),
@@ -783,11 +805,14 @@ describe("publishedOf", () => {
                   landed: false,
                   startedAt: Option.none(),
                   wall: Option.none(),
+                  turnEndedAt: Option.none(),
                 },
                 {
                   id: 2,
                   task: "ts-a",
                   role: "review",
+                  work: "review",
+                  session: Option.none(),
                   rung: Option.none(),
                   node: Option.none(),
                   commit: Option.none(),
@@ -798,6 +823,7 @@ describe("publishedOf", () => {
                   landed: false,
                   startedAt: Option.some(new Date("2026-12-08T00:00:00.000Z")),
                   wall: Option.none(),
+                  turnEndedAt: Option.none(),
                 },
               ],
             },
@@ -809,6 +835,7 @@ describe("publishedOf", () => {
               ahead: 3,
               stands: "queue",
               via: { from: "start", port: "next" },
+              handedBy: null,
             },
           },
           { task: task("ts-b", "open", []), placement: { _tag: "Parked", node: "attention" } },
@@ -829,7 +856,9 @@ describe("publishedOf", () => {
         state: "waiting",
         gates: [{ id: "start", step: "author" }],
         column: "queue",
-        modes: [],
+        stage: "author",
+        handedBy: null,
+        step: null,
         terminal: null,
         startedAt: "2026-12-08T00:00:00.000Z",
         url: null,
@@ -850,7 +879,9 @@ describe("publishedOf", () => {
         state: "parked",
         gates: [],
         column: "needs-you",
-        modes: [],
+        stage: null,
+        handedBy: null,
+        step: null,
         terminal: null,
         startedAt: null,
         url: null,
@@ -891,6 +922,7 @@ describe("publishedOf", () => {
               ahead: 1,
               stands: review.id,
               via: null,
+              handedBy: null,
             },
           },
           { task: task("ts-b", "open", []), placement: { _tag: "Parked", node: "attention" } },
@@ -915,6 +947,7 @@ describe("publishedOf", () => {
       project: failed.project,
       parent: null,
       epic: false,
+      queued: null,
       actions: ["complete", "intervene", "descend"],
       url: "https://github.com/o/r/issues/2",
       pr: null,
@@ -933,13 +966,24 @@ describe("publishedOf", () => {
       { ...second!, parent: Option.some("ep-drive") },
       { ...first!, id: "ts-q9", parent: Option.some("ep-drive") },
     ];
-    const rows = publishedQueue(queue, [
-      { epic, children: [task("ts-done", "done", []), task("ts-open", "open", [])] },
-    ]);
+    const rows = publishedQueue(
+      queue,
+      [{ epic, children: [task("ts-done", "done", []), task("ts-open", "open", [])] }],
+      [],
+    );
     expect(rows.map((row) => row.key)).toEqual([first!.id, "ep-drive", second!.id, "ts-q9"]);
     expect(rows[1]).toMatchObject({ epic: true, parent: null, actions: [] });
     expect(rows[1]?.label).toContain("1/2");
     expect(rows[2]).toMatchObject({ epic: false, parent: "ep-drive" });
+  });
+
+  test("numbers each work-queue entry by its place in the work queue, and no other row", () => {
+    const [first, second] = state.queue;
+    const rows = publishedQueue([first!, second!], [], [second!.id, "ts-not-queued"]);
+    expect(rows.map((row) => [row.key, row.queued])).toEqual([
+      [first!.id, null],
+      [second!.id, 1],
+    ]);
   });
 
   test("names no dispatcher for a one-shot read", () => {
@@ -956,56 +1000,19 @@ describe("publishedOf", () => {
     );
   });
 
-  test("replaces the file whole, leaving no temporary beside it", async () => {
-    const folder = await mkdtemp(`${tmpdir()}/published-`);
-    const path = `${folder}/state.json`;
-    const write = (dispatcher: Option.Option<DispatcherStatus>) =>
-      Effect.runPromise(
-        writePublished(path, publishedOf(state, dispatcher)).pipe(
-          Effect.provide(BunServices.layer),
-        ),
-      );
-    await write(Option.some({ state: "running" }));
-    await write(Option.none());
-    expect(JSON.parse(await readFile(path, "utf8")).dispatcher).toBeNull();
-    expect(await readdir(folder)).toEqual(["state.json"]);
-  });
-});
-
-describe("asks", () => {
-  const askState: FleetState = {
-    ...state,
-    asks: [
-      {
-        task: withRuns(
-          authoredOn(task("ts-k1", "in_progress", []), "cheap", true),
-          [reviewRun("cheap", { ending: "approved", commit: "c1" })],
-          "c1",
-        ),
-        step: "land",
-        rung: "cheap",
-        sendBack: undefined,
-      },
-    ],
-  };
-
-  test("an ask is an attention row after the decisions and before the needs-you row", () => {
-    const columns = rowsForView("attention", askState).map((each) => each.column);
-
-    expect(columns.indexOf("asks")).toBeGreaterThan(columns.indexOf("decisions"));
-    expect(columns.indexOf("asks")).toBeLessThan(columns.indexOf("yours"));
-  });
-
-  test("the row says what approving starts, and takes approve and nothing else", () => {
-    const ask = rowsForView("attention", askState).find((each) => each.key === "ts-k1");
-
-    expect(ask?.detail).toBe("reviewed by cheap and approved; approve to land it");
-    expect(ask && actionsFor(ask.column, ask)).toEqual(["approve"]);
-  });
-
-  test("a row without an ask takes no approve", () => {
-    expect(actionsFor("asks", row("attention", "ts-d1"))).toEqual([]);
-  });
+  it.live("replaces the file whole, leaving no temporary beside it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "published-" });
+      const path = `${folder}/state.json`;
+      const write = (dispatcher: Option.Option<DispatcherStatus>) =>
+        writePublished(path, publishedOf(state, dispatcher));
+      yield* write(Option.some({ state: "running" }));
+      yield* write(Option.none());
+      expect(JSON.parse(yield* fs.readFileString(path)).dispatcher).toBeNull();
+      expect(yield* fs.readDirectory(folder)).toEqual(["state.json"]);
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
 });
 
 describe("pull requests and projects in the published reading", () => {
@@ -1014,37 +1021,32 @@ describe("pull requests and projects in the published reading", () => {
     url: "https://github.com/o/r/pull/7",
     state: "OPEN",
     head: "c1",
+    base: "main",
     mergeState: "CLEAN",
     reviewed: [],
   } as const;
   const atLand = task("ts-pr", "in_progress", []);
   // The land gate as the plan decided it: merging, asked, or denied.
-  const reading = (
-    checks: "pending" | "pass" | "fail" | "none",
-    gate: "merge" | "ask" | "deny",
-  ): FleetState => ({
+  const reading = (checks: "pending" | "pass" | "fail" | "none", merging: boolean): FleetState => ({
     ...state,
-    merging: new Set(gate === "merge" ? [atLand.id] : []),
+    merging: new Set(merging ? [atLand.id] : []),
     placed: [{ task: atLand, placement: { _tag: "Outside" } }],
-    asks:
-      gate === "ask" ? [{ task: atLand, step: "land", rung: undefined, sendBack: undefined }] : [],
     pullRequests: new Map([
       [atLand.id, { _tag: "Open", pr, checks: { verdict: checks, output: "" } }],
     ]),
   });
 
-  test("an open PR waits on its checks, then on the plan's land gate", () => {
-    expect(pullRequestView(reading("pending", "merge"), atLand.id)).toEqual({
+  test("an open PR waits on its checks, then on the plan's merge", () => {
+    expect(pullRequestView(reading("pending", true), atLand.id)).toEqual({
       number: 7,
       url: pr.url,
       state: "open",
       checks: "pending",
       waiting: "checks",
     });
-    expect(pullRequestView(reading("pass", "ask"), atLand.id)?.waiting).toBe("you");
-    expect(pullRequestView(reading("none", "deny"), atLand.id)?.waiting).toBe("github");
-    expect(pullRequestView(reading("pass", "merge"), atLand.id)?.waiting).toBeUndefined();
-    expect(pullRequestView(reading("fail", "deny"), atLand.id)).toMatchObject({
+    expect(pullRequestView(reading("none", false), atLand.id)?.waiting).toBe("github");
+    expect(pullRequestView(reading("pass", true), atLand.id)?.waiting).toBeUndefined();
+    expect(pullRequestView(reading("fail", false), atLand.id)).toMatchObject({
       checks: "failing",
       waiting: undefined,
     });
@@ -1093,5 +1095,35 @@ describe("pull requests and projects in the published reading", () => {
         unreachable: "gh auth status: signed out",
       },
     ]);
+  });
+});
+
+describe("the idle fleet row", () => {
+  const since = new Date(Date.now() - 20 * 60_000);
+
+  test("names why nothing runs and leads the attention view", () => {
+    const rows = rowsForView("attention", {
+      ...state,
+      idle: { why: { _tag: "QueueEmpty" }, since },
+    });
+    expect(rows[0]).toMatchObject({
+      column: "idle",
+      label: "fleet idle  queue empty",
+    });
+    expect(rows[0]?.detail).toContain("queue work");
+  });
+
+  test("an account break names when the first account frees", () => {
+    const freesAt = new Date(Date.now() + 3 * 3_600_000);
+    const [row] = rowsForView("attention", {
+      ...state,
+      idle: { why: { _tag: "AllOnBreak", freesAt }, since },
+    });
+    expect(row?.label).toBe("fleet idle  eligible accounts on break or spent");
+    expect(row?.detail).toContain("first account frees in");
+  });
+
+  test("a fleet that is not idle has no row", () => {
+    expect(rowsForView("attention", state).some((row) => row.column === "idle")).toBe(false);
   });
 });

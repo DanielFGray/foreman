@@ -1,15 +1,11 @@
 /**
- * top-bar: the fleet's state in slot `hud.top`: the dispatcher (running,
- * paused, idle, failed), a pause or resume button, running agents against
- * slots with a button each to take one away or add one, the fleet-wide mode of
- * each step (author, climb, review, publish, land), a meter per account's
- * quota, and the machine-wide heavy queue. It leads with a button for each
+ * The top bar shares slot `hud.top` with other plugins. It leads with a button for each
  * panel another plugin lists on its `Panels` board (`panels.ts`), such as the
  * ladder and the tasks panel. The RAM meter is the `power`
  * plugin's, in the same slot. The bar flows: where the screen runs out it
  * wraps to a second line.
  *
- * Pausing, resuming and the slot count are the operator's explicit clicks,
+ * Changes to fleet mode and slot count are the operator's explicit clicks,
  * sent as policy verbs through the `Fleet` service; the bar never sends one on
  * its own. A verb foreman refuses shows its reason in the bar.
  */
@@ -17,21 +13,13 @@ import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import * as Command from "effect/ui/Command";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
-import type { FactoryView } from "foreman/factory-view";
-import type { Policy } from "foreman/policy";
-import { Factory, Fleet, FleetPolicy, type FleetControl } from "../../src/foreman-client.ts";
+import { FactoryView } from "foreman/factory-view";
+import { Factory, Fleet, type FleetControl } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { makePanelBoard, Panels, type Panel } from "./panels.ts";
-import {
-  fleetState,
-  heavyMeter,
-  type MeterParts,
-  quotaMeter,
-  slotsMeter,
-  stepChips,
-} from "./state.ts";
+import { fleetState, heavyMeter, type MeterParts, quotaMeter, slotsMeter } from "./state.ts";
 
 const Meter = Schema.Struct({
   label: Schema.String,
@@ -42,23 +30,22 @@ const Meter = Schema.Struct({
 
 const Reading = Schema.Struct({
   fleet: Schema.Struct({ text: Schema.String, role: Schema.String, tip: Schema.String }),
-  paused: Schema.Boolean,
+  mode: FactoryView.fields.mode,
   slots: Schema.Int,
   slotsMeter: Meter,
   meters: Schema.Array(Meter),
   heavy: Meter,
 });
 
-const Chip = Schema.Struct({ step: Schema.String, mode: Schema.String, role: Schema.String });
 const PanelButton = Schema.Struct({ key: Schema.String, label: Schema.String });
 
 const Message = UiSchema.TaggedEnum({
   Read: { reading: Schema.NullOr(Reading) },
-  Steps: { steps: Schema.Array(Chip) },
   Panels: { panels: Schema.Array(PanelButton) },
   Flip: { key: Schema.String },
   Pause: {},
   Resume: {},
+  Drain: {},
   Slots: { count: Schema.Int },
   Failed: { reason: Schema.String },
   Done: {},
@@ -66,7 +53,7 @@ const Message = UiSchema.TaggedEnum({
 
 const readingOf = (view: FactoryView): typeof Reading.Type => ({
   fleet: fleetState(view),
-  paused: view.paused,
+  mode: view.mode,
   slots: view.slots,
   slotsMeter: slotsMeter(view),
   meters: view.meters.map(quotaMeter),
@@ -80,7 +67,6 @@ const readingOf = (view: FactoryView): typeof Reading.Type => ({
 export const TopBar = (sources: {
   readonly factory: Stream.Stream<FactoryView>;
   readonly fleet: FleetControl;
-  readonly policy: Stream.Stream<Policy, string>;
   readonly panels: SubscriptionRef.SubscriptionRef<ReadonlyArray<Panel>>;
 }) => {
   const ask = (verb: Effect.Effect<void, { readonly detail: string }>) =>
@@ -90,6 +76,7 @@ export const TopBar = (sources: {
     );
   const Pause = Command.make("Pause", { args: {} }, () => ask(sources.fleet.pause));
   const Resume = Command.make("Resume", { args: {} }, () => ask(sources.fleet.resume));
+  const Drain = Command.make("Drain", { args: {} }, () => ask(sources.fleet.drain));
   const SetSlots = Command.make("SetSlots", { args: { count: Schema.Int } }, ({ count }) =>
     ask(sources.fleet.setSlots(count)),
   );
@@ -110,22 +97,21 @@ export const TopBar = (sources: {
     props: Schema.Struct({}),
     model: Schema.Struct({
       reading: Schema.NullOr(Reading),
-      steps: Schema.NullOr(Schema.Array(Chip)),
       panels: Schema.Array(PanelButton),
       failure: Schema.NullOr(Schema.String),
     }),
     message: Message,
     events: Schema.Never,
   }).make({
-    init: () => ({ reading: null, steps: null, panels: [], failure: null }),
+    init: () => ({ reading: null, panels: [], failure: null }),
     update: ($, message) =>
       Message.match(message, {
         Read: ({ reading }) => $.evolve({ reading }),
-        Steps: ({ steps }) => $.evolve({ steps }),
         Panels: ({ panels }) => $.evolve({ panels }),
         Flip: ({ key }) => $.run(FlipPanel.make({ key })),
         Pause: () => $.evolve({ failure: null }).run(Pause.make({})),
         Resume: () => $.evolve({ failure: null }).run(Resume.make({})),
+        Drain: () => $.evolve({ failure: null }).run(Drain.make({})),
         Slots: ({ count }) =>
           count < 1 ? $.model : $.evolve({ failure: null }).run(SetSlots.make({ count })),
         Failed: ({ reason }) => $.evolve({ failure: reason }),
@@ -145,13 +131,6 @@ export const TopBar = (sources: {
         sources.factory.pipe(
           Stream.map((view) => Message.Read({ reading: readingOf(view) })),
           // A reading that stops flowing is the plugin deactivating, not a failure to show.
-          Stream.catchCause(() => Stream.empty),
-        ),
-      ),
-      Subscription.make(
-        "policy",
-        sources.policy.pipe(
-          Stream.map((policy) => Message.Steps({ steps: stepChips(policy) })),
           Stream.catchCause(() => Stream.empty),
         ),
       ),
@@ -192,9 +171,15 @@ export const TopBar = (sources: {
             .row(
               h.dot().role(reading.fleet.role).tip(reading.fleet.tip),
               h.text(`fleet ${reading.fleet.text}`),
-              reading.paused
-                ? h.button().on("click", Message.Resume()).children("resume")
-                : h.button().on("click", Message.Pause()).children("pause"),
+              ...(reading.mode === "running"
+                ? [h.button().on("click", Message.Drain()).children("drain")]
+                : []),
+              ...(reading.mode === "paused"
+                ? []
+                : [h.button().on("click", Message.Pause()).children("pause")]),
+              ...(reading.mode === "running"
+                ? []
+                : [h.button().on("click", Message.Resume()).children("resume")]),
             )
             .gap(8),
           h
@@ -210,15 +195,6 @@ export const TopBar = (sources: {
                 .children("+"),
             )
             .gap(6),
-          model.steps === null
-            ? null
-            : h
-                .row(
-                  model.steps.map((chip) =>
-                    h.chip().role(chip.role).tip(`${chip.step}: ${chip.mode}`).children(chip.step),
-                  ),
-                )
-                .gap(6),
           reading.meters.map((one) => meter(one)),
           meter(reading.heavy, "status_working"),
           model.failure === null ? null : h.text(model.failure).role("status_error"),
@@ -230,14 +206,12 @@ export const TopBar = (sources: {
 
 export default definePlugin({
   id: "top-bar",
-  inject: { factory: Factory, fleet: Fleet, policy: FleetPolicy },
+  inject: { factory: Factory, fleet: Fleet },
   provide: [Panels],
-  activate: (context, { factory, fleet, policy }) =>
+  activate: (context, { factory, fleet }) =>
     Effect.gen(function* () {
       const { board, panels } = yield* makePanelBoard;
-      yield* context.view(
-        viewOf("bar", "hud.top", "Top bar", TopBar({ factory, fleet, policy, panels })),
-      );
+      yield* context.view(viewOf("bar", "hud.top", "Top bar", TopBar({ factory, fleet, panels })));
       yield* context.provide(Panels, board);
     }),
 });

@@ -24,6 +24,7 @@ const NAMED_VENDORS = [
   "zai",
   "zai-coding-plan",
   "cursor",
+  "google",
 ] as const;
 
 /**
@@ -40,6 +41,7 @@ export const Account = S.Union([
   S.Struct({ vendor: S.Literal("openrouter"), login: S.Literal("key") }),
   S.Struct({ vendor: S.Literal("zai"), login: S.Literals(["coding-plan", "key"]) }),
   S.Struct({ vendor: S.Literal("cursor"), login: S.Literal("subscription") }),
+  S.Struct({ vendor: S.Literal("google"), login: S.Literals(["gemini", "claude-gpt"]) }),
   S.Struct({
     vendor: S.Literal("other"),
     provider: S.String.check(
@@ -122,13 +124,28 @@ export const accountView = (spends: Spends): AccountView =>
  * command foreman has verified, so a pi seat's login is not read. A harness
  * foreman does not know has no route.
  */
+/** Which Google AI Pro quota group an Antigravity model draws from. */
+export type AntigravityGroup = "gemini" | "claude-gpt";
+
+/**
+ * Antigravity splits one Google login into two independent quota buckets:
+ * Gemini models and third-party Claude/GPT models.
+ */
+export const antigravityGroupOf = (model: string | undefined): AntigravityGroup => {
+  if (model === undefined) return "gemini";
+  const slash = model.lastIndexOf("/");
+  const bare = (slash === -1 ? model : model.slice(slash + 1)).toLowerCase();
+  return bare.startsWith("claude") || bare.startsWith("gpt") ? "claude-gpt" : "gemini";
+};
+
 export type Route =
   | { readonly _tag: "Program"; readonly program: SoleLogin }
+  | { readonly _tag: "Antigravity"; readonly group: AntigravityGroup }
   | { readonly _tag: "Opencode"; readonly provider: string }
   | { readonly _tag: "None"; readonly holder: string; readonly reason: string };
 
 /** The programs that hold one login each. */
-export type SoleLogin = "claude" | "codex" | "cursor";
+export type SoleLogin = "claude" | "codex" | "cursor" | "antigravity";
 
 /** Every program whose status command foreman reads. */
 export type Program = SoleLogin | "opencode";
@@ -147,6 +164,10 @@ export const routeOf = (seat: {
     Match.when("claude", (): Route => ({ _tag: "Program", program: "claude" })),
     Match.when("codex", (): Route => ({ _tag: "Program", program: "codex" })),
     Match.when("cursor", (): Route => ({ _tag: "Program", program: "cursor" })),
+    Match.when("antigravity", (): Route => ({
+      _tag: "Antigravity",
+      group: antigravityGroupOf(seat.model),
+    })),
     Match.when("opencode", () =>
       Option.match(prefix, {
         onNone: (): Route => ({
@@ -177,9 +198,11 @@ export const routeOf = (seat: {
 export const programOf = (route: Route): Option.Option<Program> =>
   route._tag === "Program"
     ? Option.some(route.program)
-    : route._tag === "Opencode"
-      ? Option.some("opencode")
-      : Option.none();
+    : route._tag === "Antigravity"
+      ? Option.some("antigravity")
+      : route._tag === "Opencode"
+        ? Option.some("opencode")
+        : Option.none();
 
 /** opencode's connections, by provider id: the method each was connected by. */
 export type Connections = ReadonlyMap<string, string>;
@@ -195,6 +218,36 @@ export interface LoginReading {
 
 export const NO_LOGINS: LoginReading = { sole: new Map(), opencode: Option.none() };
 
+/**
+ * `fresh`, with each transient failure answered by the login `known` last
+ * read for that program. A status command that is slow or answers in a new
+ * shape says nothing about which login its program holds, and the account's
+ * name keys its break, its walls and the tick's spread: renamed to its holder
+ * for one tick, an account on break would read as room. A permanent failure
+ * stands, because the operator changed something.
+ */
+export const keepAnswered = (known: LoginReading, fresh: LoginReading): LoginReading => ({
+  sole: new Map(
+    [...fresh.sole].map(([program, spends]) => {
+      const kept = known.sole.get(program);
+      return [
+        program,
+        isTransient(spends) && kept !== undefined && !isTransient(kept) ? kept : spends,
+      ];
+    }),
+  ),
+  opencode: Option.map(fresh.opencode, (connections) =>
+    Result.isFailure(connections) && isTransient(connections.failure)
+      ? Option.getOrElse(
+          Option.filter(known.opencode, (kept) => Result.isSuccess(kept)),
+          () => connections,
+        )
+      : connections,
+  ),
+});
+
+const isTransient = (spends: Spends): boolean => spends._tag === "Unread" && !spends.permanent;
+
 /** The account a seat on `route` spends, by the logins in `reading`. */
 export const spendsOf = (route: Route, reading: LoginReading): Spends =>
   Match.value(route).pipe(
@@ -202,6 +255,12 @@ export const spendsOf = (route: Route, reading: LoginReading): Spends =>
       Program: ({ program }) =>
         reading.sole.get(program) ??
         unread(`${program} login`, "the login was not read this tick", false),
+      Antigravity: ({ group }) => {
+        const base =
+          reading.sole.get("antigravity") ??
+          unread("antigravity login", "the login was not read this tick", false);
+        return base._tag === "Account" ? spendsAccount({ vendor: "google", login: group }) : base;
+      },
       Opencode: ({ provider }) =>
         Option.match(reading.opencode, {
           onNone: () =>
@@ -339,6 +398,18 @@ export const cursorLoginFrom = (stdout: string): Spends => {
         ? spendsAccount({ vendor: "cursor", login: "subscription" })
         : unread(holder, "cursor-agent is not signed in — run cursor-agent login", true),
   });
+};
+
+/**
+ * The account `agy login --status` names. Only the exit code is read: exit 0
+ * means signed in, exit 1 means signed out, and stdout (which prints the email)
+ * is ignored.
+ */
+export const antigravityLoginFrom = (exitCode: number): Spends => {
+  const holder = "antigravity login";
+  if (exitCode === 0) return spendsAccount({ vendor: "google", login: "gemini" });
+  if (exitCode === 1) return unread(holder, "agy is not signed in — run agy login", true);
+  return unread(holder, "agy login --status failed", false);
 };
 
 const OpencodeAuthList = S.Array(

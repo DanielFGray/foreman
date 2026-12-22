@@ -5,7 +5,7 @@
 import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { SqlClient } from "effect/sql";
 import { connectionAt, store } from "./connection.ts";
-import { Ending, isExit } from "./endings.ts";
+import { Ending, isNamed, PROCESS_ENDINGS } from "./endings.ts";
 import { TaskEvent } from "./item.ts";
 import {
   CommitRange,
@@ -15,11 +15,20 @@ import {
   unrecordedCommits,
   writeRange,
 } from "./run-commits.ts";
-import { AGENT_WORK, AUTHOR_WORK, DEFECT_KINDS, OUTCOMES, WORK } from "./run-values.ts";
+import { AGENT_WORK, AUTHOR_WORK, DEFECT_KINDS, LAP_WORK, OUTCOMES, WORK } from "./run-values.ts";
 import { Tasks, TaskError } from "./store.ts";
 import { formatGo, parseStored } from "./time.ts";
 
-export { Ending, isExit } from "./endings.ts";
+export {
+  BLOCKED_ENDINGS,
+  BLOCKED_REASONS,
+  type BlockedEnding,
+  type BlockedReason,
+  blockedReasonOf,
+  Ending,
+  isExit,
+  isNamed,
+} from "./endings.ts";
 export {
   CommitRange,
   type CommitRangeInput,
@@ -40,17 +49,18 @@ export type Outcome = typeof Outcome.Type;
 
 /**
  * What part a run plays on its task. An author writes the branch, a reviewer
- * reads it, and a check runs a pipeline block's command on it. A check runs no
- * agent.
+ * reads it, a check runs a pipeline block's command on it, and a land records
+ * the landing of a route that goes on past its land block. A check and a land
+ * run no agent.
  */
-export const Role = S.Literals(["author", "review", "check"]);
+export const Role = S.Literals(["author", "review", "check", "land"]);
 export type Role = typeof Role.Type;
 
 /** The `work` column: an author's run says what kind of work it was. */
 export const Work = S.Literals(WORK);
 export type Work = typeof Work.Type;
 
-/** An agent's work: a check is written by `recordCheck`, never opened. */
+/** An agent's work: a check and a land are written closed (`recordCheck`, `recordLanding`), never opened. */
 const AgentWork = S.Literals(AGENT_WORK);
 
 /** A defect a review recorded against a run. */
@@ -58,13 +68,20 @@ export const DefectKind = S.Literals(DEFECT_KINDS);
 export type DefectKind = typeof DefectKind.Type;
 
 export const roleOf = (work: Work): Role =>
-  work === "review" || work === "check" ? work : "author";
+  work === "review" || work === "check" || work === "land" ? work : "author";
+
+/** Whether a run landed: its outcome is `committed` or `answered`. */
+export const landedOf = (outcome: Option.Option<Outcome>): boolean =>
+  Option.exists(outcome, (value) => value === "committed" || value === "answered");
 
 /** One row of `runs`, as foreman reads it. */
 export const Run = S.Struct({
   id: S.Int,
   task: S.String,
   role: Role,
+  submission: S.optional(S.Literals(["land", "review"])),
+  /** What the run did; a `correction` is a round of its lap's author. */
+  work: Work,
   rung: S.Option(S.String),
   node: S.Option(S.String),
   commit: S.Option(S.String),
@@ -75,7 +92,13 @@ export const Run = S.Struct({
   base: S.Option(S.String),
   /** Absent while the run is open, and for a run foreman did not settle. */
   ending: S.Option(Ending),
+  notes: S.optional(S.Option(S.String)),
   rounds: S.Option(S.Int),
+  /**
+   * The harness's session id, when known: the session a correction round
+   * resumes. Absent until foreman assigned it at launch or found it at handoff.
+   */
+  session: S.Option(S.String),
   /** A run is open until it closes. */
   open: S.Boolean,
   /** The author run foreman landed when the task completed. */
@@ -87,6 +110,12 @@ export const Run = S.Struct({
    * long as the run: settle reads it to end the run `walled`.
    */
   wall: S.Option(S.String),
+  /**
+   * When the run's harness last reported its turn ended, cleared when the next
+   * turn starts. Absent while a turn runs or when the harness reports no turn
+   * hooks.
+   */
+  turnEndedAt: S.Option(S.Date),
 });
 export type Run = typeof Run.Type;
 
@@ -117,6 +146,8 @@ export const NewRun = S.Struct({
   base: S.OptionFromOptional(S.String),
   /** Correction rounds already counted; absent for a run that starts new. */
   rounds: S.OptionFromOptional(S.Int),
+  /** The harness session the run starts in or resumes, when foreman chose its id. */
+  session: S.OptionFromOptional(S.String),
   size: S.OptionFromOptional(S.Int),
   evidence: S.OptionFromOptional(S.String),
 });
@@ -160,6 +191,21 @@ export const CheckRun = S.Struct({
   ending: CheckEnding,
 });
 export type CheckRun = typeof CheckRun.Type;
+
+/**
+ * A land block's landing, on a route that goes on past the land: the exit it
+ * names, the commit that holds the task's work on the target, and that
+ * commit's first parent, the target before the work.
+ */
+export const LandRun = S.Struct({
+  project: S.String,
+  task: S.String,
+  node: S.String,
+  ending: S.String,
+  commit: S.String,
+  base: S.String,
+});
+export type LandRun = typeof LandRun.Type;
 
 /**
  * A verdict the operator wrote at a review block, in place of the reviewer's:
@@ -207,6 +253,11 @@ export type RoleEndingsInput = typeof RoleEndings.Encoded;
  * It is checked when written, so a process ending fails as a `TaskError`.
  */
 export const ExitRecord = S.Struct({
+  /**
+   * The run the exit was decided against. With it the exit lands only while
+   * that run is still open; absent, on the task's newest open agent run.
+   */
+  run: S.OptionFromOptional(S.Int),
   ending: S.String,
   /** The task's tip when the exit is named; absent when the task has no tip to read. */
   commit: S.OptionFromOptional(S.String),
@@ -214,6 +265,12 @@ export const ExitRecord = S.Struct({
   notes: S.OptionFromOptional(S.String),
   /** The commits an author's exit names, from its fork point to the tip. Absent for a reviewer's exit, which wrote none. */
   range: S.OptionFromOptional(CommitRange),
+  /**
+   * The role of the run the exit is named on, when the caller says. Two agent
+   * runs of different roles can be open at once (a reviewer's, and the
+   * author's answer to its correction round); absent, the newest open run.
+   */
+  role: S.OptionFromOptional(Role),
 });
 export type ExitRecord = typeof ExitRecord.Type;
 export type ExitRecordInput = typeof ExitRecord.Encoded;
@@ -244,7 +301,21 @@ export class RunError extends S.TaggedError<RunError>()("RunError", {
   detail: S.String,
 }) {}
 
+export interface SubmissionRun {
+  readonly project: string;
+  readonly task: string;
+  readonly slice: string;
+  readonly node: string;
+  readonly ending: Ending;
+  readonly commit: string;
+  readonly mode: "land" | "review";
+  readonly range: CommitRangeInput | undefined;
+}
+
+const SUBMISSION_KIND = { land: "outside", review: "outside-review" } as const;
+
 const RunRow = S.Struct({
+  kind: S.NullOr(S.String),
   id: S.Int,
   task: S.String,
   work: Work,
@@ -253,30 +324,39 @@ const RunRow = S.Struct({
   commit: S.OptionFromNullOr(S.String),
   base: S.OptionFromNullOr(S.String),
   ending: S.OptionFromNullOr(Ending),
+  notes: S.OptionFromNullOr(S.String),
   rounds: S.OptionFromNullOr(S.Int),
   outcome: S.OptionFromNullOr(Outcome),
   started_at: S.OptionFromNullOr(S.String),
   closed_at: S.OptionFromNullOr(S.String),
   wall: S.OptionFromNullOr(S.String),
+  turn_ended_at: S.OptionFromNullOr(S.String),
+  session: S.OptionFromNullOr(S.String),
 });
 
 const runOf = (row: typeof RunRow.Type): Run => ({
   id: row.id,
   task: row.task,
   role: roleOf(row.work),
+  work: row.work,
+  ...(row.kind === SUBMISSION_KIND.land
+    ? { submission: "land" as const }
+    : row.kind === SUBMISSION_KIND.review
+      ? { submission: "review" as const }
+      : {}),
   rung: row.rung,
   node: row.node,
   commit: row.commit,
   base: row.base,
   ending: row.ending,
+  ...(Option.isSome(row.notes) ? { notes: row.notes } : {}),
   rounds: row.rounds,
+  session: row.session,
   open: Option.isNone(row.closed_at),
-  landed: Option.exists(
-    row.outcome,
-    (outcome) => outcome === "committed" || outcome === "answered",
-  ),
+  landed: landedOf(row.outcome),
   startedAt: Option.flatMap(row.started_at, parseStored),
   wall: row.wall,
+  turnEndedAt: Option.flatMap(row.turn_ended_at, parseStored),
 });
 
 /**
@@ -307,6 +387,8 @@ export const RunRecord = S.Struct({
   activeMinutes: S.OptionFromNullOr(S.Finite),
   /** Input, cache and output tokens together; absent where the harness reported none. */
   tokens: S.OptionFromNullOr(S.Int),
+  /** The usage wall the run's harness reported, in its own words; absent when none was recorded. */
+  wall: S.OptionFromNullOr(S.String),
 });
 export type RunRecord = typeof RunRecord.Type;
 
@@ -351,6 +433,7 @@ const RecordRow = S.Struct({
   actual_cost_usd: S.OptionFromNullOr(S.Finite),
   active_minutes: S.OptionFromNullOr(S.Finite),
   tokens: S.OptionFromNullOr(S.Int),
+  wall: S.OptionFromNullOr(S.String),
 });
 
 const recordOf = ({
@@ -383,6 +466,7 @@ const ChargeRow = S.Struct({
   forgiven_at: S.OptionFromNullOr(S.String),
 });
 const ParkRow = S.Struct({ task: S.String, reason: S.String });
+const ParkedTaskRow = S.Struct({ task: S.String });
 
 /** A fleet event as written: the feed's `kind`, the task it is about, and one line. */
 export interface NewFleetEvent {
@@ -427,17 +511,37 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const ofRole = (role: Role) =>
       role === "author" ? sql.in("work", AUTHOR_WORK) : sql`work = ${role}`;
 
+    /**
+     * The run that carries a lap's totals: for an author the run that started
+     * the lap, not a correction round, because a harness reports one session's
+     * totals and the round resumes that session.
+     */
+    const carrying = (role: Role) =>
+      role === "author" ? sql.in("work", LAP_WORK) : sql`work = ${role}`;
+
+    /**
+     * Writes the harness session id of the task's latest run of this role that
+     * carries it, found after the run started (a harness that chooses its own id).
+     */
+    const recordSession = (task: string, role: Role, session: string) =>
+      sql`UPDATE runs SET session = ${session}
+        WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying(role)})`.pipe(
+        Effect.asVoid,
+      );
+
     /** Runs a `run-commits` query on this service's connection. */
     const inStore = <A, E>(query: Effect.Effect<A, E, SqlClient.SqlClient>) =>
       query.pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
     /**
      * The model's one name, and the spelling the harness launched under when
-     * that differs. An alias spells a model the registry knows by another name,
-     * so a run is filed under the target and every count of the model reads one.
+     * that differs. An alias spells a model the registry knows by another name
+     * within its harness, so a run is filed under the target and every count of
+     * the model reads one. Another harness's spelling of the same name is not
+     * this alias: it is that harness's own model.
      */
-    const nameOf = (spelling: string) =>
-      sql`SELECT model FROM aliases WHERE alias = ${spelling}`.pipe(
+    const nameOf = (harness: string, spelling: string) =>
+      sql`SELECT model FROM aliases WHERE harness = ${harness} AND alias = ${spelling}`.pipe(
         Effect.flatMap(rowsOf(ModelRow)),
         Effect.map((rows) => {
           const found = Option.fromIterable(rows);
@@ -452,18 +556,36 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const openRun = (input: NewRunInput) =>
       Effect.gen(function* () {
         const run = yield* S.decodeEffect(NewRun)(input).pipe(Effect.orDie);
-        const name = yield* nameOf(run.model);
+        const name = yield* nameOf(run.kind, run.model);
         const rows = yield* sql`INSERT INTO runs
           (project, task, slice, kind, pool, model, raw_model, rung, node, work, "commit", base, rounds, size,
-           evidence, started_at, closed_at, outcome)
+           evidence, session, started_at, closed_at, outcome)
           VALUES (${run.project}, ${run.task}, ${run.slice}, ${run.kind}, ${run.pool}, ${name.model}, ${name.raw},
                   ${Option.getOrNull(run.rung)}, ${run.node}, ${run.work},
                   ${Option.getOrNull(run.commit)}, ${Option.getOrNull(run.base)},
                   ${Option.getOrNull(run.rounds)}, ${Option.getOrNull(run.size)},
-                  ${Option.getOrNull(run.evidence)}, datetime('now'), NULL, NULL)
+                  ${Option.getOrNull(run.evidence)}, ${Option.getOrNull(run.session)}, datetime('now'), NULL, NULL)
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const created = yield* Effect.fromOption(Option.fromIterable(rows)).pipe(Effect.orDie);
         return created.id;
+      });
+
+    /** Records a submitted patch as a closed author run with no ladder rung. */
+    const recordSubmission = (run: SubmissionRun) =>
+      Effect.gen(function* () {
+        const range =
+          run.range === undefined
+            ? undefined
+            : yield* S.decodeEffect(CommitRange)(run.range).pipe(Effect.orDie);
+        const rows = yield* sql`INSERT INTO runs
+          (project, task, slice, kind, pool, model, node, work, "commit", ending, outcome,
+           started_at, closed_at)
+          VALUES (${run.project}, ${run.task}, ${run.slice}, ${SUBMISSION_KIND[run.mode]}, 'outside',
+                  'outside', ${run.node}, 'build', ${run.commit}, ${run.ending},
+                  ${outcomeOf(run.ending)}, datetime('now'), datetime('now'))
+          RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
+        const created = yield* Effect.fromOption(Option.fromIterable(rows)).pipe(Effect.orDie);
+        if (range !== undefined) yield* inStore(writeRange(created.id, range));
       });
 
     /**
@@ -476,6 +598,18 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         (project, task, slice, node, work, "commit", ending, started_at, closed_at)
         VALUES (${check.project}, ${check.task}, ${check.command}, ${check.node}, 'check',
                 ${check.commit}, ${check.ending}, datetime('now'), datetime('now'))`.pipe(
+        Effect.asVoid,
+      );
+
+    /**
+     * Records a landing, closed, with the exit its land block names. Written in
+     * the landing's own transaction, after the work is on the target.
+     */
+    const recordLanding = (land: LandRun) =>
+      sql`INSERT INTO runs
+        (project, task, slice, node, work, "commit", base, ending, started_at, closed_at)
+        VALUES (${land.project}, ${land.task}, ${land.node}, ${land.node}, 'land',
+                ${land.commit}, ${land.base}, ${land.ending}, datetime('now'), datetime('now'))`.pipe(
         Effect.asVoid,
       );
 
@@ -544,7 +678,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const addRound = (task: string) =>
       Effect.gen(function* () {
         const rows = yield* sql`UPDATE runs SET rounds = coalesce(rounds, 0) + 1
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole("author")})
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying("author")})
           RETURNING rounds`.pipe(Effect.flatMap(rowsOf(RoundsRow)));
         const counted = yield* Option.match(Option.fromIterable(rows), {
           onNone: () =>
@@ -559,52 +693,101 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      * role, and nothing else: settle decides how the run ends. A second report
      * replaces the first. Fails when no run of the role is open, so a report
      * never lands on another role's run.
+     *
+     * A caller that names the run it was launched for (`run`) writes only
+     * while that very run is open: the check and the write are one statement,
+     * so a run that replaced it between a read and this write is never
+     * touched. A write the fence refuses answers `"stale"` and changes nothing.
      */
-    const recordWall = (task: string, role: Role, reason: string) =>
+    const recordWall = (task: string, role: Role, reason: string, run?: number) =>
       Effect.gen(function* () {
         const changed = yield* sql`UPDATE runs SET wall = ${reason}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
-                        AND ${ofRole(role)})
+                        AND ${ofRole(role)} AND (${run ?? null} IS NULL OR id = ${run ?? null}))
           RETURNING id`;
-        if (changed.length === 0)
-          return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
+      });
+
+    /**
+     * Records when the run's harness reported its turn ended, or clears it
+     * (`at === null`) when the next turn starts. Fenced like `recordWall`: a
+     * caller that names its run writes only while that run is open.
+     */
+    const recordTurn = (task: string, role: Role, at: Date | null, run?: number) =>
+      Effect.gen(function* () {
+        const value = at === null ? null : at.toISOString();
+        const changed = yield* sql`UPDATE runs SET turn_ended_at = ${value}
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
+                        AND ${ofRole(role)} AND (${run ?? null} IS NULL OR id = ${run ?? null}))
+          RETURNING id`;
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no open ${role} run` });
       });
 
     /**
      * Writes a run's token counts and cost, as the harness's totals for the
      * whole run, over any it reported before. It lands on the latest run of
-     * the role, open or closed: a harness reports after the agent's last
-     * turn, and settle may close the run first.
+     * the role that carries a lap's totals (`carrying`), open or closed: a
+     * harness reports after the agent's last turn, and settle may close the
+     * run first.
+     *
+     * A caller that names the run it was launched for (`run`) writes only
+     * while that run is open, or closed on an ending its agent named
+     * (`isNamed`) and still the role's latest row: a run that closed with a
+     * process ending, or that a newer row of its role replaced, was taken
+     * from its agent. The totals land on the run that carries the named run's
+     * lap: the named run itself, or for a correction round the lap run before
+     * it. The check is part of the same statement, so a replacement between a
+     * read and this write never receives it. Foreman's `standingOf`
+     * (`run-fence.ts`) states the same rule. A write the fence refuses answers
+     * `"stale"` and changes nothing.
      */
-    const recordUsage = (task: string, role: Role, usage: Usage) =>
+    const recordUsage = (task: string, role: Role, usage: Usage, run?: number) =>
       Effect.gen(function* () {
+        const latest = sql`SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)}`;
+        const named = run ?? null;
         const changed = yield* sql`UPDATE runs
           SET input_tokens = ${usage.input}, output_tokens = ${usage.output},
             reasoning_tokens = ${usage.reasoning}, cache_read_tokens = ${usage.cacheRead},
             cache_write_tokens = ${usage.cacheWrite}, actual_cost_usd = ${usage.costUsd}
-          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole(role)})
+          WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying(role)}
+                        AND (${named} IS NULL OR id <= ${named}))
+            AND (${named} IS NULL OR EXISTS (SELECT 1 FROM runs AS named
+              WHERE named.id = ${named} AND named.task = ${task} AND ${ofRole(role)}
+                AND (named.closed_at IS NULL
+                  OR (NOT ${sql.in("named.ending", PROCESS_ENDINGS)} AND named.id = (${latest})))))
           RETURNING id`;
-        if (changed.length === 0)
-          return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
+        if (changed.length > 0) return "written" as const;
+        if (run !== undefined) return "stale" as const;
+        return yield* new TaskError({ id: task, detail: `${task} has no ${role} run` });
       });
 
     /**
-     * Writes the exit, its commit and its notes on the task's open agent run,
+     * Writes the exit (or blocked ending), its commit and its notes on the task's open agent run,
      * and nothing else: the caller makes the status move, in the same
      * transaction when it wants the two together. The notes are replaced, not
      * kept, so an exit without notes clears those of the exit it replaces.
      * Fails when the task has no open agent run, since a closed run cannot
-     * change its exit, or when `ending` is no exit.
+     * change its exit, or when `ending` is a process ending. An exit that
+     * names its run fails the same way once that run has closed, whatever run
+     * is open in its place: the check is part of the statement, so the
+     * caller's transaction writes nothing for a run that was replaced after
+     * it was read.
      */
     const writeExit = (task: string, exit: ExitRecord) =>
       Effect.gen(function* () {
-        if (!isExit(exit.ending))
+        if (!isNamed(exit.ending))
           return yield* new TaskError({ id: task, detail: `${exit.ending} is no exit` });
+        const named = Option.getOrNull(exit.run);
         const changed = yield* sql`UPDATE runs
           SET ending = ${exit.ending}, "commit" = coalesce(${Option.getOrNull(exit.commit)}, "commit"),
             notes = ${Option.getOrNull(exit.notes)}
           WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND closed_at IS NULL
-                        AND work <> 'check')
+                        AND ${Option.match(exit.role, { onNone: () => sql`work NOT IN ('check', 'land')`, onSome: ofRole })})
+            AND (${named} IS NULL OR id = ${named})
           RETURNING id`.pipe(Effect.flatMap(rowsOf(IdRow)));
         const run = changed[0];
         if (run === undefined)
@@ -649,7 +832,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
      */
     const landAuthorRun = (task: string, research: boolean) =>
       sql`UPDATE runs SET outcome = ${research ? "answered" : "committed"}
-        WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${ofRole("author")})
+        WHERE id = (SELECT max(id) FROM runs WHERE task = ${task} AND ${carrying("author")})
           AND closed_at IS NOT NULL`.pipe(Effect.asVoid);
 
     /** The runs of these tasks, oldest first, keyed by task id. A task with none has no entry. */
@@ -658,14 +841,14 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         const grouped = new Map<string, Array<Run>>();
         if (ids.length === 0) return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
         const rows =
-          yield* sql`SELECT id, task, work, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall
+          yield* sql`SELECT id, task, work, kind, rung, node, "commit", base, ending, rounds, outcome, started_at, closed_at, wall, turn_ended_at, session, notes
           FROM runs WHERE ${sql.in("task", ids)} ORDER BY id`.pipe(Effect.flatMap(rowsOf(RunRow)));
         for (const row of rows) pushTo(grouped, row.task, runOf(row));
         return grouped as ReadonlyMap<string, ReadonlyArray<Run>>;
       });
 
     const RECORD_COLUMNS = sql.literal(`id, project, task, work, rung, model, node, "commit",
-      ending, outcome, rounds, notes, started_at, closed_at, actual_cost_usd, active_minutes,
+      ending, outcome, rounds, notes, started_at, closed_at, actual_cost_usd, active_minutes, wall,
       CASE WHEN input_tokens IS NULL THEN NULL
         ELSE input_tokens + coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)
           + coalesce(output_tokens, 0) END AS tokens`);
@@ -795,6 +978,12 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         return new Map(rows.map((row) => [row.task, row.reason])) as ReadonlyMap<string, string>;
       });
 
+    /** Every parked task's id. */
+    const parkedTasks = sql`SELECT task FROM parks`.pipe(
+      Effect.flatMap(rowsOf(ParkedTaskRow)),
+      Effect.map((rows) => rows.map((row) => row.task)),
+    );
+
     /** Appends a fleet event; the store stamps its id and time. */
     const recordEvent = (event: NewFleetEvent) =>
       sql`INSERT INTO fleet_events (kind, task, project, text)
@@ -824,7 +1013,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
     const recordHandRun = (input: HandRunInput) =>
       Effect.gen(function* () {
         const run = yield* S.decodeEffect(HandRun)(input).pipe(Effect.orDie);
-        const name = yield* nameOf(run.model);
+        const name = yield* nameOf(run.kind, run.model);
         const rows = yield* sql`INSERT INTO runs
           (project, task, slice, kind, pool, model, raw_model, work, outcome, started_at, closed_at,
            rounds, size, report_accurate, notes)
@@ -855,6 +1044,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
 
     return {
       openRun,
+      recordSubmission,
       recordHandRun,
       recordCommits,
       commitsOfRun: (runId: number) => inStore(commitsOfRun(runId)),
@@ -862,11 +1052,14 @@ export class Runs extends Context.Service<Runs>()("Runs", {
         inStore(runsOfCommit(prefix, patchIds)),
       unrecordedCommits: inStore(unrecordedCommits(AUTHOR_WORK)),
       recordCheck,
+      recordLanding,
       recordVerdict,
       closeRun,
       deleteOpenRun,
       addRound,
+      recordSession,
       recordWall,
+      recordTurn,
       recordUsage,
       recordExit,
       nameExit,
@@ -886,6 +1079,7 @@ export class Runs extends Context.Service<Runs>()("Runs", {
       park,
       unpark,
       parksOf,
+      parkedTasks,
     } as const;
   }),
 }) {

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import { harnessLaunch, hitWall, launchArguments } from "./harness.ts";
 
@@ -12,6 +12,12 @@ describe("launchArguments", () => {
       "m",
       "--effort",
       "low",
+    ]);
+    expect(launchArguments({ kind: "antigravity", model, thinking: "high" })).toEqual([
+      "--model",
+      "m",
+      "--effort",
+      "high",
     ]);
     expect(launchArguments({ kind: "codex", model, thinking: "low" })).toEqual([
       "--model",
@@ -37,14 +43,16 @@ describe("harnessLaunch", () => {
   const base = { model: "m", prompt: "do the task", directory: "/w/t1" };
 
   test("hands the prompt to the harness as its last argument", () => {
-    expect(harnessLaunch({ ...base, kind: "claude", thinking: "high" }).argv).toEqual([
-      "claude",
-      "--model",
-      "m",
-      "--effort",
-      "high",
-      "do the task",
-    ]);
+    const claude = harnessLaunch({ ...base, kind: "claude", thinking: "high" }).argv;
+    expect(claude.slice(0, 5)).toEqual(["claude", "--model", "m", "--effort", "high"]);
+    const settings = JSON.parse(claude[6]!);
+    expect(settings.statusLine.command).toContain("claude-statusline.ts");
+    expect(settings.hooks.Stop[0].hooks[0].command).toContain("claude-turn-hook.ts' ended");
+    expect(settings.hooks.StopFailure[0].hooks[0].command).toContain("claude-turn-hook.ts' failed");
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain(
+      "claude-turn-hook.ts' started",
+    );
+    expect(claude.at(-1)).toBe("do the task");
     expect(harnessLaunch({ ...base, kind: "cursor" }).argv).toEqual([
       "cursor-agent",
       "--trust",
@@ -52,6 +60,90 @@ describe("harnessLaunch", () => {
       "m",
       "do the task",
     ]);
+    expect(harnessLaunch({ ...base, kind: "antigravity", thinking: "high" }).argv).toEqual([
+      "agy",
+      "--mode",
+      "auto",
+      "--sandbox",
+      "--settings",
+      '{"trustedWorkspaces":["/w/t1"],"allowNonWorkspaceAccess":true}',
+      "--model",
+      "m",
+      "--effort",
+      "high",
+      "-i",
+      "do the task",
+    ]);
+  });
+
+  test("resumes a stored session with the prompt as its next message", () => {
+    const claude = harnessLaunch({ ...base, kind: "claude", resume: "s1" }).argv;
+    expect(claude.slice(0, 6)).toEqual(["claude", "--model", "m", "--resume", "s1", "--settings"]);
+    expect(JSON.parse(claude[6]!).statusLine.command).toContain("claude-statusline.ts");
+    expect(claude.at(-1)).toBe("do the task");
+    expect(harnessLaunch({ ...base, kind: "cursor", resume: "s1" }).argv).toContain("--resume");
+    expect(harnessLaunch({ ...base, kind: "codex", resume: "s1" }).argv.slice(0, 3)).toEqual([
+      "codex",
+      "resume",
+      "--no-daemon",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "codex", resume: "s1" }).argv.slice(-2)).toEqual([
+      "s1",
+      "do the task",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "opencode", resume: "s1" }).argv).toEqual([
+      "opencode",
+      "--standalone",
+      "--auto",
+      "--session",
+      "s1",
+      "--prompt",
+      "do the task",
+    ]);
+    expect(harnessLaunch({ ...base, kind: "antigravity", resume: "s1" }).argv).toEqual([
+      "agy",
+      "--mode",
+      "auto",
+      "--sandbox",
+      "--settings",
+      '{"trustedWorkspaces":["/w/t1"],"allowNonWorkspaceAccess":true}',
+      "--model",
+      "m",
+      "--resume",
+      "s1",
+      "-i",
+      "do the task",
+    ]);
+  });
+
+  test("gives claude the session id foreman chose, and no other harness", () => {
+    const claude = harnessLaunch({ ...base, kind: "claude", session: "s1" }).argv;
+    expect(claude.slice(0, 6)).toEqual([
+      "claude",
+      "--model",
+      "m",
+      "--session-id",
+      "s1",
+      "--settings",
+    ]);
+    expect(JSON.parse(claude[6]!).statusLine.command).toContain("claude-statusline.ts");
+    expect(claude.at(-1)).toBe("do the task");
+    expect(harnessLaunch({ ...base, kind: "codex", session: "s1" }).argv).not.toContain("s1");
+  });
+
+  test("lets a codex author commit in a linked worktree, and adds nothing in the checkout", () => {
+    const roots = (argv: ReadonlyArray<string>) =>
+      argv.flatMap((arg, at) => (argv[at - 1] === "--add-dir" ? [arg] : []));
+    const inWorktree = { ...base, kind: "codex", directory: "/w/t1", repository: "/r/app" };
+    const expected = [
+      "/r/app/.git/worktrees/t1",
+      "/r/app/.git/objects",
+      "/r/app/.git/refs",
+      "/r/app/.git/logs",
+    ];
+    expect(roots(harnessLaunch(inWorktree).argv)).toEqual(expected);
+    expect(roots(harnessLaunch({ ...inWorktree, resume: "s1" }).argv)).toEqual(expected);
+    expect(roots(harnessLaunch({ ...inWorktree, directory: "/r/app" }).argv)).toEqual([]);
   });
 
   test("runs codex in a process of its own, so the rung's model holds", () => {
@@ -79,7 +171,7 @@ describe("harnessLaunch", () => {
     const launch = harnessLaunch({ ...base, kind: "opencode", repository: "/src/foreman" });
     const [plugin] = JSON.parse(launch.env["OPENCODE_CONFIG_CONTENT"]!).plugin;
     // opencode loads a local plugin only from a directory, through its `./server` export.
-    expect(plugin).toEndWith("/packages/opencode");
+    expect(plugin).toMatch(/\/packages\/opencode$/);
     const manifest = JSON.parse(readFileSync(join(plugin, "package.json"), "utf8"));
     expect(existsSync(join(plugin, manifest.exports["./server"]))).toBe(true);
   });

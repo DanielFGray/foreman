@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { Option } from "effect";
 import type { RunRecord } from "tasks";
 import { notesLines, summarizeRuns } from "./run-summary.ts";
@@ -12,6 +12,7 @@ const run = (fields: Partial<RunRecord> & Pick<RunRecord, "id" | "work">): RunRe
   model: Option.none(),
   node: Option.none(),
   commit: Option.none(),
+  wall: Option.none(),
   ending: Option.none(),
   outcome: Option.none(),
   rounds: Option.none(),

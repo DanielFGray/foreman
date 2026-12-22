@@ -205,8 +205,14 @@ export interface HeavyRunRow {
   readonly task: string | null;
   readonly command: string;
   readonly label: string | null;
-  /** The tree the command ran on (`treeOf`); null where git could not say. */
+  /** The tree the command ran on (`Repository.treeOf`); null where git could not say. */
   readonly tree: string | null;
+  /**
+   * The command's directory within its checkout (`git rev-parse --show-prefix`,
+   * `""` at the root); null where git could not say. One tree holds many
+   * directories, so a reuse matches on it.
+   */
+  readonly prefix: string | null;
   /** True for a row that reuses an earlier green run and ran nothing. */
   readonly reused: boolean;
 }
@@ -223,6 +229,7 @@ export const heavyRow = (input: {
   readonly argv: ReadonlyArray<string>;
   readonly label: string | null;
   readonly tree: string | null;
+  readonly prefix: string | null;
 }): HeavyRunRow => ({
   startedAt: input.startedAt.toISOString(),
   endedAt: input.endedAt.toISOString(),
@@ -236,6 +243,7 @@ export const heavyRow = (input: {
   command: input.argv.join(" "),
   label: input.label,
   tree: input.tree,
+  prefix: input.prefix,
   reused: false,
 });
 

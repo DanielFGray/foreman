@@ -4,7 +4,7 @@ import {
   isEnabled,
   mayAuthor,
   accountOf,
-  seatsOnAccounts,
+  seatsOnWall,
   type Ladder,
   type LastStarts,
   type Rung,
@@ -12,7 +12,7 @@ import {
 } from "./ladder.ts";
 import { authoredBy, reviewFailedBy } from "./lap.ts";
 import type { AgentNode } from "./pipeline.ts";
-import { failuresOf, type Item, walledBy } from "./records.ts";
+import { countOf, failuresOf, type Item, SIZE, walledBy } from "./records.ts";
 import { drawnBy, reviewerFor, type Reviewer, type Seats } from "./reviewers.ts";
 
 /**
@@ -34,8 +34,12 @@ export const NO_SEATS: PerRole<ReadonlySet<string>> = { author: new Set(), revie
  */
 export type BlockSeat<A extends Seat = Seat> =
   | { readonly _tag: "Dispatch"; readonly seat: A }
-  /** Every seat the block could run is on a spent account. A later reading asks again. */
-  | { readonly _tag: "Waiting" }
+  /**
+   * The block has no seat to run the task on now. `seats` are the ones the
+   * task would take, each on a spent account or one on break; none when the
+   * block's rule names no seat that can take it. A later reading asks again.
+   */
+  | { readonly _tag: "Waiting"; readonly seats: ReadonlyArray<A> }
   /** No seat of the block is left for this task: the task parks for the operator. */
   | { readonly _tag: "Exhausted" };
 
@@ -53,7 +57,7 @@ export type BlockSeat<A extends Seat = Seat> =
 export const seatAt = (
   seats: Seats,
   block: AgentNode,
-  task: Pick<Item, "runs" | "charges">,
+  task: Pick<Item, "labels" | "runs" | "charges">,
   walled: PerRole<ReadonlySet<string>>,
   paced: PerRole<ReadonlySet<string>>,
   drawn: ReadonlySet<string> = new Set(),
@@ -69,25 +73,38 @@ export const seatAt = (
  * Which rung an author block runs `task` on.
  *
  * - `ladder`: the least recently started rung of the lowest level above the
- *   task's failures.
+ *   task's start level and failures.
  * - a rung name: that rung. A failure of that rung on this task leaves the
  *   block nothing to run, so the task parks.
  */
 const rungAt = (
   ladder: Ladder,
   block: AgentNode,
-  task: Pick<Item, "charges">,
+  task: Pick<Item, "labels" | "charges">,
   walled: ReadonlySet<string>,
   drawn: ReadonlySet<string>,
   lastStarts: LastStarts,
   paced: ReadonlySet<string>,
 ): BlockSeat<Rung> => {
   if (block.model === "ladder") {
-    const choice = authorFor(ladder, failuresOf(task), walled, drawn, lastStarts, paced);
+    const choice = authorFor(
+      ladder,
+      failuresOf(task),
+      countOf(task, SIZE),
+      walled,
+      drawn,
+      lastStarts,
+      paced,
+    );
     return choice._tag === "Dispatch"
       ? { _tag: "Dispatch", seat: choice.rung }
       : choice._tag === "Waiting"
-        ? { _tag: "Waiting" }
+        ? {
+            _tag: "Waiting",
+            seats: ladder.filter(
+              (rung) => choice.walled.includes(rung.name) || choice.onBreak.includes(rung.name),
+            ),
+          }
         : { _tag: "Exhausted" };
   }
   if (failuresOf(task).includes(block.model)) return { _tag: "Exhausted" };
@@ -95,13 +112,12 @@ const rungAt = (
   // The operator can enable a rung or switch its author role on again, so a
   // pin to a rung that cannot take the block waits, as it does for a spent
   // account.
-  return rung !== undefined &&
-    isEnabled(rung) &&
-    mayAuthor(rung) &&
-    !walled.has(rung.name) &&
-    !paced.has(rung.name)
-    ? { _tag: "Dispatch", seat: rung }
-    : { _tag: "Waiting" };
+  if (rung === undefined || !isEnabled(rung) || !mayAuthor(rung)) {
+    return { _tag: "Waiting", seats: [] };
+  }
+  return walled.has(rung.name) || paced.has(rung.name)
+    ? { _tag: "Waiting", seats: [rung] }
+    : { _tag: "Dispatch", seat: rung };
 };
 
 /**
@@ -131,7 +147,11 @@ const reviewerAt = (
     lastStarts,
     paced,
   );
-  return choice._tag === "Dispatch" ? { _tag: "Dispatch", seat: choice.reviewer } : choice;
+  return choice._tag === "Dispatch"
+    ? { _tag: "Dispatch", seat: choice.reviewer }
+    : choice._tag === "Waiting"
+      ? { _tag: "Waiting", seats: choice.walled }
+      : choice;
 };
 
 /**
@@ -144,7 +164,7 @@ const reviewerAt = (
 export const drawSeat = (
   seats: Seats,
   block: AgentNode,
-  task: Pick<Item, "runs" | "charges">,
+  task: Pick<Item, "labels" | "runs" | "charges">,
   walled: PerRole<ReadonlySet<string>>,
   paced: PerRole<ReadonlySet<string>>,
   drawn: Set<string> | undefined,
@@ -176,9 +196,15 @@ export const taskWalls = (
   task: Pick<Item, "runs">,
   walled: PerRole<ReadonlySet<string>>,
 ): PerRole<ReadonlySet<string>> => {
-  const accounts = walledBy(task, seats);
+  const walls = walledBy(task, seats);
   return {
-    author: new Set([...walled.author, ...seatsOnAccounts(seats.ladder, accounts)]),
-    review: new Set([...walled.review, ...seatsOnAccounts(seats.reviewers, accounts)]),
+    author: new Set([
+      ...walled.author,
+      ...walls.flatMap((scope) => seatsOnWall(seats.ladder, scope).map((seat) => seat.name)),
+    ]),
+    review: new Set([
+      ...walled.review,
+      ...walls.flatMap((scope) => seatsOnWall(seats.reviewers, scope).map((seat) => seat.name)),
+    ]),
   };
 };

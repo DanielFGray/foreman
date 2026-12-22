@@ -17,15 +17,25 @@ export const LANE_NAMES = {
   landed: "landed",
 };
 
-export const floorOrder = (factory) => {
-  const ordered = [...factory.boxes].sort((a, b) => a.column - b.column || a.row - b.row);
-  return [...ordered.filter((box) => !isIdle(box)), ...ordered.filter(isIdle)];
+// The cards in floor order: those `saved` names (the operator's order,
+// foreman's `FloorLayout.order`) first, in that order; then the busy projects
+// by column then row, then the idle ones.
+export const floorOrder = (factory, saved = []) => {
+  const named = new Map(factory.boxes.map((box) => [box.project, box]));
+  const first = saved.flatMap((project) => (named.has(project) ? [named.get(project)] : []));
+  const ordered = [...factory.boxes]
+    .filter((box) => !saved.includes(box.project))
+    .sort((a, b) => a.column - b.column || a.row - b.row);
+  return [...first, ...ordered.filter((box) => !isIdle(box)), ...ordered.filter(isIdle)];
 };
 
 // The terminals that are not a task's agent, grouped by project. A space
 // belongs to the project whose checkout holds the space's folder (the deepest,
-// when one holds another); `byProject` maps a project name to its chips. A
-// space in no project is an `unplaced` tile with its terminals as chips.
+// when one holds another), or whose task's agent runs in it: a task's
+// worktree can sit outside the checkout (herdr-app's worktree folder), and
+// the box's tokens name their terminals. `byProject` maps a project name to
+// its chips. A space in no project is an `unplaced` tile with its terminals
+// as chips.
 // `spaceIds` maps a project name to the ids of its spaces; an unplaced tile
 // carries its space's id and folder. `skip` is the terminals the floor already shows as tokens. A chip is what the
 // floor draws for one terminal: program, status, and the title and folder for
@@ -33,20 +43,20 @@ export const floorOrder = (factory) => {
 export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
   const skipped = new Set(skip);
   const agentAt = new Map(agents.map((agent) => [agent.address, agent]));
+  const taskHome = new Map(
+    boxes.flatMap((box) =>
+      (box.tokens ?? []).flatMap((token) => (token.terminal ? [[token.terminal, box]] : [])),
+    ),
+  );
   const byProject = new Map();
   const spaceIds = new Map();
+  const taskSpaceIds = new Map();
   const unplaced = [];
-  const projects = boxes.filter((box) => box.directory !== null);
-  // The deepest checkout holding `folder`, or null.
-  const homeOf = (folder) =>
-    projects
-      .filter((box) => within(box.directory, folder))
-      .reduce((deepest, box) => (deepest === null || box.directory.length > deepest.directory.length ? box : deepest), null);
   const add = (map, key, items) => map.set(key, [...(map.get(key) ?? []), ...items]);
   for (const space of spaces) {
     const tabs = new Set(space.tabs.map((tab) => tab.id));
     const chips = panes
-      .filter((pane) => pane.terminal !== null && tabs.has(pane.tab) && !skipped.has(pane.terminal))
+      .filter((pane) => pane.terminal !== null && tabs.has(pane.tab))
       .map((pane) => ({
         terminal: pane.terminal,
         pane: pane.pane,
@@ -65,23 +75,39 @@ export const handsOf = (boxes, spaces, panes, skip, agents = []) => {
     // entirely, so each terminal goes by its own live folder. The space's
     // folder places only a space with no terminals.
     const homes = new Set();
+    const taskHomes = new Set();
     const left = [];
+    let unplacedSpace = false;
     for (const chip of chips) {
-      const home = homeOf(chip.folder);
+      const checkout = checkoutOf(boxes, chip.folder);
+      const home = checkout ?? taskHome.get(chip.terminal) ?? null;
+      if (checkout !== null) homes.add(checkout.project);
+      else if (home !== null) taskHomes.add(home.project);
+      else unplacedSpace = true;
+      if (skipped.has(chip.terminal)) continue;
       if (home === null) left.push(chip);
-      else {
-        add(byProject, home.project, [chip]);
-        homes.add(home.project);
-      }
+      else add(byProject, home.project, [chip]);
     }
     if (chips.length === 0) {
-      const home = homeOf(space.folder);
+      const home = checkoutOf(boxes, space.folder);
       if (home !== null) homes.add(home.project);
     }
     for (const project of homes) add(spaceIds, project, [space.id]);
-    if (left.length > 0 || (chips.length === 0 && homes.size === 0))
-      unplaced.push({ key: space.id, name: space.name, chips: left, space: space.id, folder: space.folder });
+    for (const project of taskHomes)
+      if (!homes.has(project)) add(taskSpaceIds, project, [space.id]);
+    if (unplacedSpace || (chips.length === 0 && homes.size === 0 && taskHomes.size === 0))
+      unplaced.push({
+        key: space.id,
+        name: space.name,
+        chips: left,
+        space: space.id,
+        folder: space.folder,
+      });
   }
+  // A space held only by a task's agents comes after the project's own, so a
+  // new terminal from the card opens in a space of the checkout when one is
+  // open, never in a task's tab.
+  for (const [project, ids] of taskSpaceIds) add(spaceIds, project, ids);
   return { byProject, spaceIds, unplaced };
 };
 
@@ -95,11 +121,25 @@ export const startCommand = ({ project, folder, space }, argv) => {
     : ["tab.new", { space, ...base }];
 };
 
-const within = (directory, folder) => folder === directory || folder.startsWith(`${directory}/`);
+// The deepest registered checkout that contains the terminal's folder.
+export const checkoutOf = (boxes, folder) => {
+  if (!folder) return null;
+  let home = null;
+  for (const box of boxes) {
+    const directory = box.directory;
+    if (!directory || (home !== null && directory.length <= home.directory.length)) continue;
+    if (
+      folder === directory ||
+      folder.startsWith(directory.endsWith("/") ? directory : `${directory}/`)
+    )
+      home = box;
+  }
+  return home;
+};
 
 // Which alerts a card marks, by the scope the server gives each
 // (`FactoryAlert.scope`): `lines` maps a project to the alerts that mark its
-// card. Task- and floor-scope alerts mark nothing; the side panel lists every
+// card. Task- and floor-scope alerts mark nothing; the agent rail lists every
 // alert regardless.
 export const alertMarksOf = (alerts) => {
   const lines = new Map();

@@ -209,6 +209,19 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
         );
       });
 
+    /**
+     * Whether a dependency `ready` counts as unresolved blocks `id`: one that
+     * is neither done nor canceled, nor an epic whose children all are.
+     */
+    const blocked = (id: string) =>
+      retrying(
+        sql`SELECT EXISTS (SELECT 1 FROM deps d JOIN items i ON d.depends_on = i.id
+          WHERE d.item_id = ${id} AND ${sql.literal(UNRESOLVED)}) AS blocked`,
+      ).pipe(
+        Effect.flatMap((raw) => S.decodeUnknownEffect(S.Array(BlockedRow))(raw).pipe(Effect.orDie)),
+        Effect.map((rows) => rows[0]?.blocked === 1),
+      );
+
     /** The fraction of each epic's direct children that are done. */
     const epicProgress = (epics: ReadonlyArray<string>) =>
       epics.length === 0
@@ -413,7 +426,9 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
 
     /**
      * Makes `second` wait for `first`. An edge that would close a cycle is
-     * refused, because no task on the cycle could ever start.
+     * refused, because no task on the cycle could ever start. So is one on a
+     * canceled question: a canceled task holds nothing, and the asker would go
+     * on without an answer.
      */
     const block = (first: string, second: string) =>
       sql
@@ -421,6 +436,15 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
           Effect.gen(function* () {
             yield* require(first);
             yield* require(second);
+            const canceled = yield* sql`SELECT 1 FROM items i
+              JOIN item_labels il ON il.item_id = i.id JOIN labels l ON il.label_id = l.id
+              WHERE i.id = ${first} AND i.status = 'canceled' AND l.name = 'question'`;
+            if (canceled.length > 0) {
+              return yield* new TaskError({
+                id: first,
+                detail: `cannot block ${second}: ${first} is a canceled question, so it would hold nothing`,
+              });
+            }
             const edges = [...(yield* allDependencies()), { item: second, dependsOn: first }];
             yield* Option.match(cycleIn(edges), {
               onNone: () => Effect.void,
@@ -581,6 +605,7 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
       require,
       list,
       ready,
+      blocked,
       dependencies,
       dependents,
       allDependencies,
@@ -626,6 +651,7 @@ const ItemRow = S.Struct({
   parent_id: S.NullOr(S.String),
   created_at: S.String,
   updated_at: S.String,
+  closed_at: S.NullOr(S.String),
   last_log_at: S.NullOr(S.String),
 });
 
@@ -640,6 +666,7 @@ const ChildRow = S.Struct({
   question: S.BooleanFromBit,
 });
 
+const BlockedRow = S.Struct({ blocked: S.Number });
 const ProgressRow = S.Struct({
   parent_id: S.String,
   done: S.Number,
@@ -651,7 +678,7 @@ const LogRow = S.Struct({
   created_at: S.String,
 });
 
-const ITEM_COLUMNS = `id, project, type, title, description, definition_of_done, status, priority, parent_id, created_at, updated_at,
+const ITEM_COLUMNS = `id, project, type, title, description, definition_of_done, status, priority, parent_id, created_at, updated_at, closed_at,
   (SELECT MAX(l.created_at) FROM logs l WHERE l.item_id = items.id) AS last_log_at`;
 
 /** True for a dependency, aliased `i`, that is not yet resolved. */
@@ -693,6 +720,7 @@ const itemOf = (
     labels: labels.map((label) => label.name),
     createdAt: storedDate(row.created_at),
     updatedAt,
+    closedAt: Option.flatMap(Option.fromNullishOr(row.closed_at), parseStored),
     lastActivityAt: Option.match(lastLog, {
       onNone: () => updatedAt,
       onSome: (logAt) => (logAt > updatedAt ? logAt : updatedAt),

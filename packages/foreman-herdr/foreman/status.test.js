@@ -108,8 +108,8 @@ describe("newlyLanded", () => {
 
 test("pullRequestLine joins what is known", () =>
   expect(
-    pullRequestLine({ number: 7, state: "open", checks: "passing", waiting: "you", url: "u" }),
-  ).toBe("PR #7 open · checks passing · waits for your approval · u"));
+    pullRequestLine({ number: 7, state: "open", checks: "passing", waiting: "github", url: "u" }),
+  ).toBe("PR #7 open · checks passing · waits for a merge on GitHub · u"));
 
 describe("refusalOf", () => {
   const stack = "    at <anonymous> (/repo/packages/foreman/src/pipeline-command.ts:141:56)";

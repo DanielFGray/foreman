@@ -8,19 +8,19 @@ const INTERVENTIONS = ["continue", "diagnose", "review"];
 // Actions that end or discard work ask for a second click.
 const CONFIRMED = new Set(["cancel", "close", "kill", "complete", "release", "requeue-fresh"]);
 
-export const choicesOf = (names) =>
+export const choicesOf = (names, hold) =>
   names.flatMap((name) => {
+    if (name === "approve" || name === "return") {
+      return hold === undefined
+        ? []
+        : [{ label: name, action: { _tag: name, hold }, confirm: true }];
+    }
     if (name === "intervene") {
       return INTERVENTIONS.map((how) => ({
         label: `intervene: ${how}`,
         action: { _tag: "intervene", how },
         confirm: false,
       }));
-    }
-    // The note is the operator's: the surface that offers this choice asks for it
-    // and adds it as `notes` before it runs the action.
-    if (name === "reject") {
-      return [{ label: name, action: { _tag: "reject" }, confirm: false, needsNotes: true }];
     }
     const tag = name.replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
     const action =

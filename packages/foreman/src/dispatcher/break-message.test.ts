@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "@effect/vitest";
 import { spendsAccount } from "../account.ts";
 import { breakEndFor, noSeat, type Provider } from "./model.ts";
 
@@ -11,6 +11,7 @@ const account = (provider: string, rungs: string[], until?: Date): Provider => (
   reviewers: [],
   unreadable: undefined,
   onBreak: until === undefined ? undefined : { until, windows: [] },
+  holds: [],
 });
 
 describe("why a block has no seat", () => {

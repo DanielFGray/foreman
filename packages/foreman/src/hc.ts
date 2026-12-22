@@ -1,10 +1,14 @@
+import { publishedPath, scratchFor } from "./paths.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BunServices } from "@effect/platform-bun";
-import { Config, Effect, Layer, Option, Schema as S, Stream } from "effect";
+import { Config, Effect, FileSystem, Layer, Option, Schema as S, Stream } from "effect";
 import {
   type AgentRole,
   AgentRole as AgentRoleSchema,
   agentEnv,
+  CHECKOUT_ENV,
+  CHECKUP_LABEL,
+  type CheckupOptions,
   type AttachOptions,
   type CloseOptions,
   Fleet,
@@ -21,8 +25,11 @@ import {
   labelFor,
 } from "./fleet.ts";
 import { FleetError } from "./errors.ts";
-import { harnessLaunch } from "./harness.ts";
+import { locateSession } from "sessions";
+import { harnessLaunch, type Launch } from "./harness.ts";
+import type { Seat } from "./ladder.ts";
 import { Repository, type Worktree } from "./repository.ts";
+import { spendsName } from "./account.ts";
 
 /**
  * The fleet over hc (herdr-core) terminals, shown by herdr-app.
@@ -48,6 +55,7 @@ export function hcFleetOver() {
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const repository = yield* Repository;
+      const fs = yield* FileSystem.FileSystem;
 
       /**
        * Runs one program and reports its exit code and both streams.
@@ -121,7 +129,9 @@ export function hcFleetOver() {
       /**
        * Foreman's own terminals, finished ones included: an agent that exited
        * is a role that is `gone`, which is a question for the operator, and only
-       * `stop` and `close` remove the record. Only these are ever acted on.
+       * `stop` and `close` remove the record. Only these are ever acted on. The
+       * checkup's terminal is among them; it has no task, so every reader that
+       * groups by task drops it.
        */
       const terminals = call(TerminalList, "roster", "terminal.list", {
         all: true,
@@ -266,6 +276,11 @@ export function hcFleetOver() {
                   .checkoutBranch(options.repository, options.branch, options.onto)
                   .pipe(Effect.mapError(fail("open")));
                 break;
+              case "occupied":
+                return yield* new FleetError({
+                  operation: "open",
+                  detail: `${resolution.path} is another branch's worktree, not ${options.branch}'s`,
+                });
               case "create":
                 yield* repository
                   .addWorktree(options.repository, options.branch, options.directory, options.onto)
@@ -322,11 +337,19 @@ export function hcFleetOver() {
               repository: worker.repository,
             });
             const place = yield* placement(worker.task, worker.repository ?? worker.directory);
+            const scratch = scratchFor(worker.task);
+            yield* fs
+              .makeDirectory(scratch, { recursive: true })
+              .pipe(Effect.mapError(fail("spawn")));
             const started = yield* call(Started, "spawn", "terminal.run", {
               argv: launch.argv,
               // The agent names its role to `foreman exit`, so an exit lands on
               // its own run and never on another role's open run in the task.
-              env: { ...launch.env, ...agentEnv(worker.task, options.role, worker.repository) },
+              env: {
+                ...launch.env,
+                ...agentEnv(worker.task, options.role, options.run, worker.repository, scratch),
+                ...(options.kind === "claude" ? { FOREMAN_STATE: publishedPath() } : {}),
+              },
               cwd: worker.directory,
               // A worker belongs to the fleet, not to whichever terminal foreman
               // was started from: ending foreman must not end its agents.
@@ -335,6 +358,7 @@ export function hcFleetOver() {
                 [FLEET]: "foreman",
                 [TASK]: worker.task,
                 [ROLE]: options.role,
+                ...(options.run === undefined ? {} : { [RUN]: String(options.run) }),
                 ...(worker.repository === undefined ? {} : { [REPOSITORY]: worker.repository }),
                 "herdr.space": place.space,
                 "herdr.tab": place.tab,
@@ -359,6 +383,26 @@ export function hcFleetOver() {
               discard: true,
             });
             return { kind: options.kind, model: options.model };
+          }),
+
+        sessionOf: (worker: Worker, role: AgentRole) =>
+          Effect.gen(function* () {
+            const target = (yield* ofTask(worker.task)).find(
+              (terminal) => terminal.labels[ROLE] === role && terminal.state === "live",
+            );
+            if (target === undefined) return Option.none<string>();
+            // The finder reads the harness's own session store, so it can fail on a
+            // store it cannot read; that is no session, not a fleet error.
+            return yield* Effect.try(() =>
+              Option.fromNullishOr(
+                locateSession({
+                  app: target.status?.app ?? null,
+                  argv: target.foreground?.argv ?? [],
+                  cwd: target.foreground?.cwd ?? target.cwd,
+                  createdMs: target.created_ms,
+                })?.id,
+              ),
+            ).pipe(Effect.orElseSucceed(() => Option.none<string>()));
           }),
 
         say: (worker: Worker, role: AgentRole, text: string) =>
@@ -439,12 +483,12 @@ export function hcFleetOver() {
               });
               return { address: plan.address, started: false } satisfies IntakeResult;
             }
-            const launch = harnessLaunch({
-              kind: "claude",
-              model: options.model,
-              prompt: intakePrompt(options.instructions, options.words),
-              directory: options.checkout,
-            });
+            const seat = yield* options.seat;
+            const launch = intakeLaunch(
+              seat,
+              options.checkout,
+              intakePrompt(options.instructions, options.words),
+            );
             const started = yield* call(Started, "intake", "terminal.run", {
               argv: launch.argv,
               env: launch.env,
@@ -456,6 +500,40 @@ export function hcFleetOver() {
               labels: plan.labels,
             });
             return { address: started.address, started: true } satisfies IntakeResult;
+          }),
+
+        checkup: (options: CheckupOptions) =>
+          Effect.gen(function* () {
+            const today = (yield* call(TerminalList, "checkup", "terminal.list", {
+              all: true,
+              labels: { [CHECKUP_LABEL]: options.day },
+            })).terminals[0];
+            if (today !== undefined) return { address: today.address, started: false };
+            const open = (yield* call(TerminalList, "checkup", "terminal.list", {})).terminals;
+            const place = placementOf(open, "checkup", options.checkout);
+            const launch = harnessLaunch({
+              // The backlog holds private data, so the agent is Claude.
+              kind: "claude",
+              model: undefined,
+              prompt: options.instructions,
+              directory: options.checkout,
+              repository: options.checkout,
+            });
+            const started = yield* call(Started, "checkup", "terminal.run", {
+              argv: launch.argv,
+              // The agent stands in the operator's checkout, so its rules apply.
+              env: { ...launch.env, [CHECKOUT_ENV]: options.checkout },
+              cwd: options.checkout,
+              name: `checkup-${options.day}`,
+              no_parent: true,
+              labels: {
+                [FLEET]: "foreman",
+                [CHECKUP_LABEL]: options.day,
+                "herdr.space": place.space,
+                "herdr.tab": place.tab,
+              },
+            });
+            return { address: started.address, started: true };
           }),
 
         focus: (worker: Worker) =>
@@ -493,6 +571,8 @@ export function hcFleetOver() {
             // removing its worktree or checking the branch out from under it
             // would end that work, so the workspace is left as it is.
             if ((yield* handTerminals).some((other) => other.labels[TASK] === options.task)) return;
+            // Its agents have ended, so nothing writes to the task's temp folder now.
+            yield* fs.remove(scratchFor(options.task), { recursive: true, force: true });
             const worker = workersOf(all)[0];
             const home = worker?.repository ?? options.repository;
             if (home === undefined) return;
@@ -541,7 +621,7 @@ export function hcFleetOver() {
           ),
         ),
 
-        inWorker: Effect.gen(function* () {
+        callerRole: Effect.gen(function* () {
           const address = yield* Config.option(Config.String("HC_TERMINAL_ID")).pipe(
             Effect.mapError(
               (cause) => new FleetError({ operation: "caller", detail: String(cause) }),
@@ -551,14 +631,24 @@ export function hcFleetOver() {
           // its own, so the terminals that started the caller are asked too.
           // The walk stops at a terminal hc reports no parent for, and at one
           // already asked, so a cycle hc might report cannot loop it.
+          // A helper can carry checkup labels of its own. Keep looking for
+          // a worker above it before granting queue access.
           const asked = new Set<string>();
+          let checkup = false;
           for (let next = Option.getOrNull(address); next !== null && !asked.has(next);) {
             asked.add(next);
             const terminal = yield* call(Terminal, "caller", "terminal.get", { terminal: next });
-            if (terminal.labels[FLEET] !== undefined) return true;
+            if (terminal.labels[FLEET] !== undefined) {
+              const isCheckup =
+                terminal.labels[CHECKUP_LABEL] !== undefined &&
+                terminal.labels[TASK] === undefined &&
+                terminal.labels[ROLE] === undefined;
+              if (!isCheckup) return "worker" as const;
+              checkup = true;
+            }
             next = terminal.parent ?? null;
           }
-          return false;
+          return checkup ? ("checkup" as const) : ("operator" as const);
         }),
       };
     }),
@@ -569,6 +659,13 @@ export function hcFleetOver() {
 const FLEET = "fm.fleet";
 const TASK = "fm.task";
 const ROLE = "fm.role";
+/**
+ * The store id of the run a worker's terminal was launched for, the same id
+ * as the agent's `FOREMAN_RUN`. Foreman writes it and reads it nowhere yet:
+ * the agent's writes are fenced by `FOREMAN_RUN` (`run-fence.ts`), and the
+ * label waits for a reader that stops the terminals of taken runs.
+ */
+const RUN = "fm.run";
 const REPOSITORY = "fm.repo";
 const PID = "fm.pid";
 /** The task a preview terminal serves the worktree of. */
@@ -607,9 +704,9 @@ export const INTAKE = "fm.intake";
  * words into the project's live intake agent, or start one in its place.
  *
  * A new agent's labels name the project's intake and where herdr-app shows it
- * (the project's space), and never the fleet or a task: those labels are what
- * make a terminal a worker, and an intake agent is the operator's
- * conversation, which foreman reads and acts on nowhere.
+ * (the project's space), and never the fleet or a task: the fleet label makes
+ * a terminal foreman's and the task label makes it a worker's, and an intake
+ * agent is the operator's conversation, which foreman reads and acts on nowhere.
  */
 export const intakePlan = (
   open: ReadonlyArray<{
@@ -634,6 +731,21 @@ export const intakePlan = (
   };
 };
 
+/**
+ * The program that starts an intake agent on `seat`, in `checkout`. The seat's
+ * harness decides the program, so an intake seat is any registry seat.
+ */
+export const intakeLaunch = (seat: Seat, checkout: string, prompt: string): Launch =>
+  harnessLaunch({
+    kind: seat.harness,
+    model: seat.model,
+    thinking: seat.thinking,
+    account: spendsName(seat.spends),
+    prompt,
+    directory: checkout,
+    repository: checkout,
+  });
+
 /** The first message of a new intake agent: its instructions, then what the operator said. */
 export const intakePrompt = (instructions: string, words: string): string =>
   words.trim() === "" ? instructions : `${instructions}\n\nThe operator says:\n\n${words.trim()}`;
@@ -652,10 +764,13 @@ const idle = (task: string, directory: string, repository: string): Worker => ({
 
 /**
  * Where a task with nothing running finds its worktree: the one git has out
- * for its branch, else one registered at foreman's own path for it, which is
- * foreman's and only needs putting back on the branch, else a new one. Only a
- * path git has no worktree registered at is a create; anything else collides
- * with `git worktree add` on every attempt.
+ * for its branch, else a detached one at a path foreman made for it (its new
+ * path or its `earlier` one), which only needs putting back on the branch,
+ * else a new one. A path another branch holds is `occupied`: the shared
+ * worktrees folder also holds other tools' worktrees, and putting one of them
+ * on this task's branch would switch someone else's checkout. A path git has
+ * no worktree registered at is a create; anything else collides with
+ * `git worktree add` on every attempt.
  *
  * A directory that is the repository itself (branch mode) is a `switch`: the
  * operator's checkout is put on the branch rather than a worktree being made.
@@ -664,16 +779,27 @@ const idle = (task: string, directory: string, repository: string): Worker => ({
  */
 export const resolveOpen = (
   worktrees: ReadonlyArray<Worktree>,
-  options: { readonly branch: string; readonly directory: string; readonly repository: string },
-): { readonly kind: "adopt" | "restore" | "create" | "switch"; readonly path: string } => {
+  options: {
+    readonly branch: string;
+    readonly directory: string;
+    readonly repository: string;
+    readonly earlier?: string | undefined;
+  },
+): {
+  readonly kind: "adopt" | "restore" | "create" | "switch" | "occupied";
+  readonly path: string;
+} => {
   const onBranch = worktreeFor(worktrees, options.branch);
   if (onBranch) return { kind: "adopt", path: onBranch.path };
   if (options.directory === options.repository) return { kind: "switch", path: options.directory };
-  const atPath = worktrees.find(
-    (worktree) => worktree.path === options.directory && !worktree.prunable,
-  );
-  return atPath
-    ? { kind: "restore", path: atPath.path }
+  const at = (path: string | undefined) =>
+    worktrees.find((worktree) => worktree.path === path && !worktree.prunable);
+  const detached = [options.directory, options.earlier]
+    .map(at)
+    .find((worktree) => worktree?.branch === undefined && worktree !== undefined);
+  if (detached) return { kind: "restore", path: detached.path };
+  return at(options.directory)
+    ? { kind: "occupied", path: options.directory }
     : { kind: "create", path: options.directory };
 };
 
@@ -690,6 +816,11 @@ const worktreeFor = (worktrees: ReadonlyArray<Worktree>, branch: string): Worktr
  * working the task, so the task reads as claimed. Hand terminals carry no
  * fleet label, so `Fleet` never acts on them.
  *
+ * A hand terminal stands in only for the role it holds. A role it does not
+ * hold keeps its foreman terminal, so a finished foreman review is still the
+ * task's review beside a hand author. A terminal carrying only `fm.task` is
+ * never taken for a dispatched one: that needs `fm.fleet`.
+ *
  * A role's state is its newest terminal's: `spawn` ends the spent ones after
  * the replacement starts, so for a moment both exist.
  */
@@ -703,12 +834,16 @@ export const workersOf = (all: ReadonlyArray<Terminal>): ReadonlyArray<Worker> =
   // live hand one.
   const handWorks = (task: string, mine: ReadonlyArray<Terminal>) =>
     !mine.some((terminal) => terminal.state === "live") && hand.has(task);
+  // The roles a hand terminal holds: its role label, or author when it has none.
+  const heldByHand = (terminals: ReadonlyArray<Terminal>) =>
+    new Set(terminals.map((terminal) => terminal.labels[ROLE] ?? "author"));
   return [
-    ...[...foreman].map(([task, mine]) =>
-      handWorks(task, mine)
-        ? workerOf(task, hand.get(task)!, "hand")
-        : workerOf(task, mine, "foreman"),
-    ),
+    ...[...foreman].map(([task, mine]) => {
+      if (!handWorks(task, mine)) return workerOf(task, mine, "foreman");
+      const held = heldByHand(hand.get(task)!);
+      const kept = mine.filter((terminal) => !held.has(terminal.labels[ROLE] ?? ""));
+      return workerOf(task, [...hand.get(task)!, ...kept], "hand");
+    }),
     ...[...hand]
       .filter(([task]) => !foreman.has(task))
       .map(([task, mine]) => workerOf(task, mine, "hand")),
@@ -833,7 +968,15 @@ export const Terminal = S.Struct({
   state: S.String,
   created_ms: S.Finite,
   pid: S.optional(S.NullOr(S.Finite)),
-  foreground: S.optional(S.NullOr(S.Struct({ pid: S.optional(S.NullOr(S.Finite)) }))),
+  foreground: S.optional(
+    S.NullOr(
+      S.Struct({
+        pid: S.optional(S.NullOr(S.Finite)),
+        argv: S.optional(S.NullOr(S.Array(S.String))),
+        cwd: S.optional(S.NullOr(S.String)),
+      }),
+    ),
+  ),
   labels: S.Record(S.String, S.String),
   /** The terminal it was started from, when it was started inside one. */
   parent: S.optional(S.NullOr(S.String)),
