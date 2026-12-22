@@ -63,7 +63,7 @@ In one transaction, foreman:
 While a task that waits for the question is unfinished, the question is a
 decision row, `answered from a decision`, with the action `overrule`. The
 checkup shows the same questions. The row goes when every such task has closed,
-so a question that no task waits for never shows.
+so a question that no task waits for is never shown as a row.
 
 `foreman overrule <id>` reopens the question and removes the label. Waiting
 tasks are blocked again, and the question is not checked again. A task that

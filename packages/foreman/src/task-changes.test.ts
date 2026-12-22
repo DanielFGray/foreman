@@ -42,6 +42,7 @@ const task = (id: string, over: Partial<Item> = {}): Item => ({
   description: "",
   parent: Option.none(),
   lastActivityAt: new Date(),
+  closedAt: Option.none(),
   createdAt: new Date(),
   updatedAt: new Date(0),
   definitionOfDone: Option.none(),

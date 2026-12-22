@@ -38,6 +38,7 @@ const closed = new TaskItem({
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   updatedAt: new Date("2026-01-01T00:00:00.000Z"),
   lastActivityAt: new Date("2026-01-01T00:00:00.000Z"),
+  closedAt: Option.none(),
 });
 
 describe("runTitles", () => {

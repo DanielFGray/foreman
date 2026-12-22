@@ -3,7 +3,13 @@ import { Item, type ListFilterInput, type Status } from "tasks";
 import { Github, GithubError } from "./github.ts";
 import type { Policy } from "./policy.ts";
 import { projectSet } from "./projects.ts";
-import { type Adapter, defineAdapter, type TaskEdit, type TrackedDependency } from "./tracker.ts";
+import {
+  type Adapter,
+  defineAdapter,
+  keepOpenOrClosedSince,
+  type TaskEdit,
+  type TrackedDependency,
+} from "./tracker.ts";
 import { TrackerError } from "./errors.ts";
 import { allTrackerPages } from "./tracker-pages.ts";
 
@@ -67,7 +73,7 @@ export const githubTracker = (
           }
           // `issues` is the open list; every other key is a closed issue asked for by number.
           const { issues: list, ...aliases } = page.repository;
-          const open = yield* decode(OpenIssues, `read ${project}`)(list);
+          const open = yield* decode(IssuePage, `read ${project}`)(list);
           const asked = yield* decode(
             S.Array(S.NullOr(IssueNode)),
             `read ${project}`,
@@ -130,40 +136,54 @@ export const githubTracker = (
         ),
       );
 
-    const labeled = (project: string, label: string) =>
+    /** Every page of an issue query of its own, which leaves the snapshot as it was. */
+    const paged = (
+      project: string,
+      command: string,
+      query: string,
+      variables: Readonly<Record<string, string>>,
+    ) =>
       Effect.gen(function* () {
         const repo = yield* repoOf(project);
         const [owner = "", name = ""] = repo.split("/");
         const found = yield* allTrackerPages(
           (after) =>
             Effect.gen(function* () {
-              const data = yield* github.graphql(labeledIssuesQuery, {
+              const data = yield* github.graphql(query, {
                 owner,
                 name,
-                label,
+                ...variables,
                 ...(after === undefined ? {} : { after }),
               });
-              const page = yield* decode(SnapshotData, `list ${label}`)(data);
+              const page = yield* decode(SnapshotData, command)(data);
               if (page.repository === null)
                 return yield* new TrackerError({
-                  command: `list ${label}`,
+                  command,
                   detail: `no repository ${repo}`,
                 });
-              const issues = yield* decode(OpenIssues, `list ${label}`)(page.repository.issues);
+              const issues = yield* decode(IssuePage, command)(page.repository.issues);
               return {
                 nodes: issues.nodes,
                 hasNextPage: issues.pageInfo.hasNextPage,
                 endCursor: issues.pageInfo.endCursor,
               };
             }),
-          () =>
-            new TrackerError({
-              command: `list ${label}`,
-              detail: "GitHub omitted the cursor for another page",
-            }),
+          () => new TrackerError({ command, detail: "GitHub omitted the cursor for another page" }),
         );
         return found.map((issue) => itemOf(project, repo, issue));
-      }).pipe(Effect.mapError(fail(`list ${label}`)));
+      }).pipe(Effect.mapError(fail(command)));
+
+    const labeled = (project: string, label: string) =>
+      paged(project, `list ${label}`, labeledIssuesQuery, { label });
+
+    const openOrClosedSince = (project: string, since: Date) =>
+      Effect.gen(function* () {
+        const held = yield* items(project);
+        const closedSince = yield* paged(project, `read closed of ${project}`, closedSinceQuery, {
+          since: since.toISOString(),
+        });
+        return keepOpenOrClosedSince([...held, ...closedSince], since);
+      });
 
     const issueOf = (task: string) => {
       const parsed = parseId(task);
@@ -478,6 +498,12 @@ export const githubTracker = (
           : items(filter.project ?? parseId(filter.parent ?? "")?.project ?? "").pipe(
               Effect.map((all) => all.filter(matches(filter))),
             ),
+      openOrClosedSince: (project, since) =>
+        project === undefined
+          ? Effect.fail(
+              new TrackerError({ command: "list", detail: "a GitHub list needs a project" }),
+            )
+          : openOrClosedSince(project, since),
       labeled,
       dependencies: (project) =>
         snapshot(project).pipe(
@@ -704,6 +730,10 @@ export const itemOf = (project: string, repo: string, issue: IssueNode): Item =>
     labels: labels.filter((name) => !reserved(name)),
     createdAt: new Date(issue.createdAt),
     updatedAt,
+    closedAt:
+      issue.state === "CLOSED"
+        ? Option.map(Option.fromNullishOr(issue.closedAt), (at) => new Date(at))
+        : Option.none(),
     lastActivityAt:
       lastComment !== undefined && new Date(lastComment) > updatedAt
         ? new Date(lastComment)
@@ -751,7 +781,7 @@ export const splitBody = (
 const SNAPSHOT_COMMENTS = 10;
 
 const ISSUE_FIELDS = `
-  number title body state stateReason createdAt updatedAt
+  number title body state stateReason createdAt updatedAt closedAt
   labels(first: 50) { nodes { name } }
   assignees(first: 10) { nodes { login } }
   parent { number repository { nameWithOwner } }
@@ -778,6 +808,22 @@ const labeledIssuesQuery = `
 query($owner: String!, $name: String!, $label: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $after, states: [OPEN, CLOSED], labels: [$label], orderBy: { field: CREATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ...issue }
+    }
+  }
+  rateLimit { remaining limit resetAt }
+}
+fragment issue on Issue { ${ISSUE_FIELDS} }`;
+
+/**
+ * The issues closed since a time, and some closed before it: GitHub's `since`
+ * filters on the last update, which a closure sets and a later comment moves.
+ */
+const closedSinceQuery = `
+query($owner: String!, $name: String!, $since: DateTime!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $after, states: CLOSED, filterBy: { since: $since }, orderBy: { field: CREATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes { ...issue }
     }
@@ -822,6 +868,7 @@ const IssueNode = S.Struct({
   stateReason: S.NullOr(S.String),
   createdAt: S.String,
   updatedAt: S.String,
+  closedAt: S.NullOr(S.String),
   labels: S.Struct({ nodes: S.Array(S.Struct({ name: S.String })) }),
   assignees: S.Struct({ nodes: S.Array(S.Struct({ login: S.String })) }),
   parent: S.NullOr(S.Struct({ number: S.Finite, repository: Repo })),
@@ -837,7 +884,7 @@ export type IssueNode = typeof IssueNode.Type;
 const RateLimit = S.Struct({ remaining: S.Finite, limit: S.Finite, resetAt: S.String });
 type RateLimit = typeof RateLimit.Type;
 
-const OpenIssues = S.Struct({
+const IssuePage = S.Struct({
   pageInfo: S.Struct({ hasNextPage: S.Boolean, endCursor: S.NullOr(S.String) }),
   nodes: S.Array(IssueNode),
 });

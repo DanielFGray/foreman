@@ -19,6 +19,7 @@ const item = (id: string, over: Partial<Item> = {}): Item =>
     createdAt: new Date(0),
     updatedAt: new Date(0),
     lastActivityAt: new Date(0),
+    closedAt: Option.none(),
     ...over,
   });
 

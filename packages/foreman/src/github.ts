@@ -194,8 +194,7 @@ export class Github extends Context.Service<
     return Github.of({ exec: gh.exec, run, get, graphql });
   });
 
-  static readonly layerWith = Layer.effect(this, this.make);
-  static readonly layer = this.layerWith.pipe(Layer.provide(Gh.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Gh.layer));
 }
 
 /** The words of a `gh` call a log line names it by: `gh issue edit 42`. */

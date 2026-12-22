@@ -15,6 +15,8 @@ const recording = (name: string, calls: Array<string>, items: ReadonlyArray<Item
     refresh: (project) => note(`refresh ${project}`),
     lookup: (task) => note(`lookup ${task}`).pipe(Effect.as(Option.none())),
     list: (filter) => note(`list ${JSON.stringify(filter)}`).pipe(Effect.as(items)),
+    openOrClosedSince: (project, since) =>
+      note(`openOrClosedSince ${project} ${since.toISOString()}`).pipe(Effect.as(items)),
     labeled: (project, label) =>
       note(`labeled ${project} ${label}`).pipe(
         Effect.as(items.filter((item) => item.project === project && item.labels.includes(label))),
@@ -44,6 +46,7 @@ const failing = defineAdapter(
       "refresh",
       "lookup",
       "list",
+      "openOrClosedSince",
       "labeled",
       "dependencies",
       "ready",
@@ -153,6 +156,18 @@ describe("routeByProject", () => {
       const { tracker } = world(onGithub, failing);
       const ready = yield* tracker.ready(undefined);
       expect(ready.map((each) => each.id)).toEqual(["ts-1"]);
+    }),
+  );
+
+  it.live("a read of closed work everywhere joins the trackers and fails with any of them", () =>
+    Effect.gen(function* () {
+      const since = new Date(0);
+      const { tracker } = world(onGithub);
+      const items = yield* tracker.openOrClosedSince(undefined, since);
+      expect(items.map((each) => each.id)).toEqual(["ts-1", "beta#7"]);
+      const broken = world(onGithub, failing).tracker;
+      const error = yield* Effect.flip(broken.openOrClosedSince(undefined, since));
+      expect(error.detail).toBe("adapter not built");
     }),
   );
 

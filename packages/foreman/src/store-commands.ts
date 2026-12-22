@@ -2,6 +2,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { Clock, Console, DateTime, Effect, Option, Schema } from "effect";
 import { durationOf, type Item, landedOf, prose, Role, roleOf, RunRecord } from "tasks";
 import { notesLines, RunSummary, summarizeRuns } from "./run-summary.ts";
+import { Burndown, burndownLines, burndownView } from "./burndown.ts";
 import { callerReference, Records } from "./records.ts";
 import { recordCommand } from "./runs-record.ts";
 import {
@@ -426,6 +427,31 @@ const work = Flag.String("work").pipe(
 const notes = Flag.Boolean("notes").pipe(
   Flag.withDefault(false),
   Flag.withDescription("Keep only the runs that carry notes"),
+);
+
+const projectWithAlias = Flag.String("project").pipe(
+  Flag.withAlias("p"),
+  Flag.withDescription("Limit the report to one project. Defaults to all projects."),
+  Flag.optional,
+);
+
+export const burndownCommand = Command.make(
+  "burndown",
+  { project: projectWithAlias, json },
+  (args) =>
+    Effect.gen(function* () {
+      const reading = yield* burndownView(args.project);
+      if (args.json) {
+        return yield* Console.log(
+          JSON.stringify(yield* Schema.encodeEffect(Burndown)(reading), null, 2),
+        );
+      }
+      for (const line of burndownLines(reading)) yield* Console.log(line);
+    }),
+).pipe(
+  Command.withDescription(
+    "Report tasks filed, closed and landed in the last day, open count, and days to empty",
+  ),
 );
 
 /**
