@@ -53,10 +53,30 @@ nothing left is idle on purpose, so it raises no idle alarm.
 
 ## Writes and the published shape
 
-Every policy write goes through `updatePolicy`, which refuses a caller in a
-fleet worker's terminal (`Fleet.inWorker`). That covers policy writes, queue
-writes and schedules alike. The dispatcher's only write is cleanup of closed
-or gone work-queue entries.
+Every policy write goes through `updatePolicy` or `updateQueue` in
+`src/policy-file.ts`. Each names the callers it admits, and the check runs
+before the file is read, so a refused write leaves the file as it was. The
+caller is `Fleet.callerRole`:
+
+- `operator`: any process outside a fleet terminal, including `serve` and the UI server.
+- `checkup`: the morning checkup's terminal, which carries the fleet label and
+  the `fm.checkup` label.
+- `worker`: a task's agent, or a helper it started. A worker's terminal anywhere
+  on the chain of parents wins over a checkup label, so a helper cannot claim
+  the checkup's grant.
+
+| Write | Admits |
+| --- | --- |
+| `updatePolicy`: slots, mode, fallback, schedules, project registration | operator |
+| `updateQueue`: `foreman queue add`, `rm`, `move` | operator, checkup |
+
+Writes outside the policy file are gated where they start: `dispatch`,
+`add --dispatch`, `submit` and a protected-landing decision admit the operator
+only. The checkup's other grants (close a question, open or cancel a proposal,
+descend a park, prune a batch) have no caller gate in foreman: they are task
+store writes through `tasks` and `foreman prune-cancel`, and `foreman descend`
+runs through the dispatcher's action without one. A worker can reach those
+too. That is a gap, not a grant.
 
 The published contract carries no per-task mode, ask or approve field. The
 pipeline graph is a read of what waits for what, and the UI contract names no

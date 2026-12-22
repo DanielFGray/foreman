@@ -380,7 +380,7 @@ const dispatch = Command.make("dispatch", { id, rung }, (args) =>
 export type Dispatching = Pick<Dispatcher["Service"], "read" | "state" | "author">;
 
 /** The part of the fleet that says whether the caller is one of its workers. */
-export type Caller = Pick<Fleet["Service"], "inWorker">;
+export type Caller = Pick<Fleet["Service"], "callerRole">;
 
 /**
  * Starts a queued task's author, unless the caller is a fleet worker.
@@ -420,16 +420,18 @@ export const notQueued = (id: string, state: Pick<FleetState, "projects" | "your
   }). If it is ready and its project is not listed, register its checkout with foreman project add.`;
 };
 
-/** Refuses a caller that runs inside a fleet worker's terminal. */
+/** Refuses every caller but the operator: a fleet worker or the checkup. */
 const operatorOnly = (caller: Caller) =>
-  caller.inWorker.pipe(
-    Effect.flatMap((worker) =>
-      worker
-        ? new Refused({
+  caller.callerRole.pipe(
+    Effect.flatMap((role) =>
+      role === "operator"
+        ? Effect.void
+        : new Refused({
             detail:
-              "a fleet worker files tasks but never dispatches them: run foreman add without --dispatch, and the operator dispatches",
-          })
-        : Effect.void,
+              role === "worker"
+                ? "a fleet worker files tasks but never dispatches them: run foreman add without --dispatch, and the operator dispatches"
+                : "the checkup never dispatches: the operator starts agents",
+          }),
     ),
   );
 

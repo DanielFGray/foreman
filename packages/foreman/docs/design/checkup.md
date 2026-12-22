@@ -27,9 +27,18 @@ memory: removing the day's terminal lets the next resume start another.
 ## The terminal
 
 It runs Claude, because the backlog holds private data, in foreman's checkout,
-in that checkout's space. It carries `fm.fleet` and no `fm.task`: it is
-foreman's agent, so `Fleet.inWorker` refuses it what only the operator writes,
-and it is no task's worker, so it holds no slot and settle never ends it.
+in that checkout's space. It carries `fm.fleet` and `fm.checkup` and no
+`fm.task`, so `Fleet.callerRole` is `checkup`: it may set the work queue and
+nothing else the operator writes (`docs/design/policy-scopes.md`, "Writes"). It
+is no task's worker, so it holds no slot and settle never ends it.
+
+The `fm.checkup` label is the grant's marker, not a second one: the day is its
+value, and the role follows from the label. `fm.role` is for a task's agents
+and is not set on this terminal.
+
+The checkup agent runs the `foreman` on the operator's PATH, which is the same
+binary as the operator's own shell. Its policy writes therefore carry no schema
+risk the operator's own writes lack.
 
 ## Needs you
 

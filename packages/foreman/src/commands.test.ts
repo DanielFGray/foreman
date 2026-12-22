@@ -112,7 +112,7 @@ const doubles = (setup: Setup) =>
           return setup.answer ?? { _tag: "Started", rung: Option.getOrElse(rung, () => "cheap") };
         }),
     };
-    const caller: Caller = { inWorker: Effect.succeed(setup.worker ?? false) };
+    const caller: Caller = { callerRole: Effect.succeed(setup.worker ? "worker" : "operator") };
     return { tracker, dispatcher, caller, added, authored };
   });
 

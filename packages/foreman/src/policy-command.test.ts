@@ -38,7 +38,7 @@ const commandLayer = Prompts.Default.pipe(
   Layer.provideMerge(ScratchStore.connected),
   Layer.provideMerge(Paths.layer),
   Layer.provideMerge(
-    callerFleet(false, {
+    callerFleet("operator", {
       checkup: (options) =>
         Effect.suspend(() => {
           if (refuseCheckup) {

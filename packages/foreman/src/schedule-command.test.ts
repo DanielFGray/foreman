@@ -22,7 +22,7 @@ describe("foreman schedule add", () => {
   const run = (args: ReadonlyArray<string>) =>
     Effect.exit(
       Command.runWith(scheduleCommand, { version: "test" })(args).pipe(
-        Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))),
+        Effect.provide(Layer.merge(BunServices.layer, callerFleet("operator"))),
       ),
     );
 
@@ -198,7 +198,7 @@ describe("foreman schedule add", () => {
       const printed: string[] = [];
       const exit = yield* Effect.exit(
         Command.runWith(scheduleCommand, { version: "test" })(["list", "--json", "demo"]).pipe(
-          Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))),
+          Effect.provide(Layer.merge(BunServices.layer, callerFleet("operator"))),
           Effect.provideService(Console.Console, {
             ...console,
             log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),
@@ -239,7 +239,7 @@ describe("foreman schedule add", () => {
       const failed: string[] = [];
       const exit = yield* Effect.exit(
         Command.runWith(scheduleCommand, { version: "test" })(["list", "--json", "demo"]).pipe(
-          Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))),
+          Effect.provide(Layer.merge(BunServices.layer, callerFleet("operator"))),
           Effect.provideService(Console.Console, {
             ...console,
             log: (...args: ReadonlyArray<string>) => printed.push(args.join(" ")),

@@ -553,7 +553,7 @@ class World {
       }),
     notify: (title: string) =>
       this.write("fleet.notify", () => void this.notifications.push(title)),
-    inWorker: Effect.sync(() => this.callerIsWorker),
+    callerRole: Effect.sync(() => (this.callerIsWorker ? "worker" : "operator")),
     terminals: Effect.succeed([]),
   };
 
@@ -11285,7 +11285,7 @@ describe("Dispatcher clock schedules", () => {
       ]);
     }).pipe(
       Effect.provideService(Console.Console, { ...console, log: () => {} }),
-      Effect.provide(Layer.mergeAll(BunServices.layer, callerFleet(false), TestClock.layer())),
+      Effect.provide(Layer.mergeAll(BunServices.layer, callerFleet("operator"), TestClock.layer())),
     );
 
   /**

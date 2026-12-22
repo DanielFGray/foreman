@@ -140,9 +140,9 @@ export class Fleet extends Context.Service<
      * Starts the day's checkup: a Claude agent in the checkout, unless a
      * terminal of that day's checkup is on record.
      *
-     * The terminal carries the fleet label, so it may not write what only the
-     * operator writes, and no task label, so it is nobody's worker and holds no
-     * slot.
+     * The terminal carries the fleet label and the checkup label, so its
+     * `callerRole` is `checkup`. It has no task label, so it is nobody's worker
+     * and holds no slot.
      */
     readonly checkup: (options: CheckupOptions) => Effect.Effect<IntakeResult, FleetError>;
 
@@ -182,15 +182,17 @@ export class Fleet extends Context.Service<
     readonly notify: (title: string, body: string) => Effect.Effect<void, FleetError>;
 
     /**
-     * Whether this process runs inside one of the fleet's agent terminals.
+     * Which party this process acts for. Each write names the roles it admits;
+     * the table is `docs/design/policy-scopes.md`, "Writes".
      *
-     * A worker may file tasks but never start an agent: dispatching is the
-     * operator's, so `foreman dispatch` and `foreman add --dispatch` refuse a
-     * worker. A process outside the multiplexer is the operator's. A terminal
-     * the multiplexer cannot describe is an error, never the operator, so a
-     * worker is not let through by a question nobody answered.
+     * A worker may file tasks but never start an agent. A process outside the
+     * multiplexer is the operator's. A terminal the multiplexer cannot describe
+     * is an error, never the operator, so a caller is not let through by a
+     * question nobody answered. A worker's terminal wins over a checkup label on
+     * the same chain, so a worker cannot claim the checkup's grant by labelling
+     * its helper.
      */
-    readonly inWorker: Effect.Effect<boolean, FleetError>;
+    readonly callerRole: Effect.Effect<CallerRole, FleetError>;
 
     /**
      * Every live terminal on this machine, foreman's and the operator's own,
@@ -241,6 +243,13 @@ export interface CheckupOptions {
 
 /** The hc label that marks a checkup terminal; its value is the day. */
 export const CHECKUP_LABEL = "fm.checkup";
+
+/**
+ * The party a process acts for. `checkup` is the morning checkup's agent, which
+ * holds only the grants `docs/design/policy-scopes.md` names; `worker` is a
+ * task's agent or any helper it started.
+ */
+export type CallerRole = "operator" | "checkup" | "worker";
 
 export interface IntakeResult {
   readonly address: string;

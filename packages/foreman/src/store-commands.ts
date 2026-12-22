@@ -15,7 +15,7 @@ import { projectList } from "./project-command.ts";
 import { cancelPruneCandidate, idleDaysOf, readPruneBatch } from "./prune-candidates.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
-import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
+import { policyPath, readPolicy, updateQueue } from "./policy-file.ts";
 import { addToQueue, moveInQueue, removeFromQueue } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
 import { breakNotes, queueOf, queueRowsOf } from "./host.ts";
@@ -71,7 +71,7 @@ export const addToWorkQueue = (id: string) =>
         detail: `no task or epic ${id} in any tracker`,
       });
     }
-    const policy = yield* updatePolicy(policyPath(), (current) => addToQueue(current, id));
+    const policy = yield* updateQueue(policyPath(), (current) => addToQueue(current, id));
     return policy.queue;
   });
 
@@ -87,7 +87,7 @@ const queueAdd = Command.make("add", { id }, (args) =>
 
 /** Removes one task or epic from the work queue; returns the queue. */
 export const removeFromWorkQueue = (id: string) =>
-  updatePolicy(policyPath(), (current) => removeFromQueue(current, id)).pipe(
+  updateQueue(policyPath(), (current) => removeFromQueue(current, id)).pipe(
     Effect.map((policy) => policy.queue),
   );
 
@@ -110,7 +110,7 @@ export const moveInWorkQueue = (id: string, position: number) =>
     if (!before.queue.includes(id)) {
       return yield* new Refused({ detail: `${id} is not in the work queue` });
     }
-    const policy = yield* updatePolicy(policyPath(), (current) =>
+    const policy = yield* updateQueue(policyPath(), (current) =>
       moveInQueue(current, id, position),
     );
     return policy.queue;

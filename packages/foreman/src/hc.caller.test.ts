@@ -54,18 +54,18 @@ const ask = (env: Record<string, string>, ...replies: ReadonlyArray<string>) => 
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
   );
   // A layer per call: each test scripts its own hc and environment.
-  return Fleet.use((fleet) => fleet.inWorker).pipe(
+  return Fleet.use((fleet) => fleet.callerRole).pipe(
     Effect.provide(Layer.mergeAll(layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env })))),
     Effect.exit,
     Effect.map((exit) => ({ exit, ran })),
   );
 };
 
-describe("HcFleet.inWorker", () => {
+describe("HcFleet.callerRole", () => {
   it.live("a process outside hc is the operator's, and hc is not asked", () =>
     Effect.gen(function* () {
       const { exit, ran } = yield* ask({}, "");
-      expect(exit).toEqual(Exit.succeed(false));
+      expect(exit).toEqual(Exit.succeed("operator"));
       expect(ran).toEqual([]);
     }),
   );
@@ -78,7 +78,7 @@ describe("HcFleet.inWorker", () => {
           result: terminal({ "fm.fleet": "foreman", "fm.task": "ts-1", "fm.role": "author" }),
         }),
       );
-      expect(exit).toEqual(Exit.succeed(true));
+      expect(exit).toEqual(Exit.succeed("worker"));
       expect(ran).toEqual([["connect"]]);
     }),
   );
@@ -89,7 +89,7 @@ describe("HcFleet.inWorker", () => {
         { HC_TERMINAL_ID: "t9" },
         JSON.stringify({ result: terminal({ where: "foreman / 1" }) }),
       );
-      expect(exit).toEqual(Exit.succeed(false));
+      expect(exit).toEqual(Exit.succeed("operator"));
     }),
   );
 
@@ -100,8 +100,32 @@ describe("HcFleet.inWorker", () => {
         JSON.stringify({ result: terminal({}, "t9", "t5") }),
         JSON.stringify({ result: terminal({ "fm.fleet": "foreman" }, "t5", "t1") }),
       );
-      expect(exit).toEqual(Exit.succeed(true));
+      expect(exit).toEqual(Exit.succeed("worker"));
       expect(ran).toEqual([["connect"], ["connect"]]);
+    }),
+  );
+
+  it.live("the checkup's terminal is the checkup", () =>
+    Effect.gen(function* () {
+      const { exit, ran } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({ result: terminal({ "fm.fleet": "foreman", "fm.checkup": "2026-12-21" }) }),
+      );
+      expect(exit).toEqual(Exit.succeed("checkup"));
+      expect(ran).toEqual([["connect"]]);
+    }),
+  );
+
+  it.live("a worker's helper labelled as the checkup is a worker", () =>
+    Effect.gen(function* () {
+      const { exit } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({
+          result: terminal({ "fm.fleet": "foreman", "fm.checkup": "2026-12-21" }, "t9", "t5"),
+        }),
+        JSON.stringify({ result: terminal({ "fm.fleet": "foreman", "fm.task": "ts-1" }, "t5") }),
+      );
+      expect(exit).toEqual(Exit.succeed("worker"));
     }),
   );
 
@@ -112,7 +136,7 @@ describe("HcFleet.inWorker", () => {
         JSON.stringify({ result: terminal({}, "t9", "t5") }),
         JSON.stringify({ result: terminal({}, "t5") }),
       );
-      expect(exit).toEqual(Exit.succeed(false));
+      expect(exit).toEqual(Exit.succeed("operator"));
       expect(ran).toEqual([["connect"], ["connect"]]);
     }),
   );
