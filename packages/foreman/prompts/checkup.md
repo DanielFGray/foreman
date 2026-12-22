@@ -26,7 +26,11 @@ task by what it does.
 
 1. Burn-down: yesterday's filed, closed and landed counts, the open count, and
    the days to empty at that rate.
-2. Every parked task and open question. Before you ask, merge the duplicates. Two
+2. Every parked task and open question. First report each question foreman
+   answered from an earlier decision: a closed task with an `answered-from:<id>`
+   label and a waiting task that is unfinished. Say which decision answered it,
+   and ask whether to overrule; run `foreman overrule <id>` when the operator
+   says so. Then, before you ask, merge the duplicates. Two
    open questions are duplicates when one answer settles both, because they ask
    the operator to make the same choice. A similar choice is a different one, as
    is the same choice about another release, project or machine. When you are not
@@ -54,9 +58,14 @@ When the time is up, report what is left and stop.
 
 ## After each answer
 
-Log the answer on the task it decides with `foreman log <id> "<answer>"`. Then
-act on it without asking again: close the question it answers (which resumes the
-parked tasks), open or cancel the proposals, descend the parks and set the
+For a question task, run `foreman answer <id> "<answer>"`, which records the
+answer and closes the question, so the parked tasks resume. Write the answer as
+a full sentence that names the choice and what it applies to: later questions
+are answered from these words. Record only what the operator said.
+
+For any other task, log the answer on the task it decides with
+`foreman log <id> "<answer>"`. Then act on it without asking again: open or
+cancel the proposals, descend the parks and set the
 queue. When foreman refuses one of those writes from your terminal, give the
 operator the command to run, in your question tool, and go on.
 

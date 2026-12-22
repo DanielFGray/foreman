@@ -1,85 +1,73 @@
 # Answering a question from a recorded decision
 
-Status: decided, not built. Matching method B; decision source: checkup-logged answers only.
-
 When an agent files a question task (label `question`), foreman may answer it
 from an earlier operator decision that names the same choice. A question with
-no such decision goes to the operator as today.
+no such decision goes to the operator.
 
-## Terms
+## What counts as a decision
 
-- **Question task**: a task with the label `question`. It holds one open
-  decision. It is parked on by the task it blocks.
-- **Operator decision**: a line the operator wrote, or approved, that settles a
-  choice. Its source is open (see Open points).
-- **Strict match**: the earlier decision names the same choice as the question.
-  A similar topic, or a related one, is not a match.
+`foreman answer <question> <answer>` records the operator's answer and closes
+the question. It writes an `Operator decision:` line on the task's log
+(`src/decision-answer.ts`). The checkup runs it for each question the operator
+answers. It refuses a worker.
+
+No other line counts. A task log has no author, so `Decision.` lines that agents
+write, and answers logged in free text, are never read. `foreman log` refuses
+the two lines foreman reads as fact. `tasks log` does not: a worker that writes
+the store through `tasks` can forge a decision. That is a gap, not a grant.
+
+## When a question is checked
+
+A tick that is not paused checks every open question of the registered projects
+that use the tasks tracker. The tick is the trigger because questions are filed
+by more than one path (a parked agent, `foreman add`, `tasks add`), and the
+tick sees them all. The check runs beside the tick, one at a time, so a model
+call never holds up dispatch. GitHub and Linear questions are not checked.
 
 ## The match rule
 
-A question is answered from a decision only when all three hold:
+A question is answered only when all of these hold:
 
-1. The decision settles the same choice. The same options are in play, and the
-   answer to the question is already given by the decision's own words.
-2. The decision is an operator decision, not an agent's note about one.
-3. The match is judged on the decision's text. The question's title and the
-   options it lists are the inputs.
+1. The decision is from a closed question of the **same project**.
+2. It settles the same choice: the same options are in play, and the decision's
+   own words give the answer. A similar or related topic is not a match, nor is
+   the same choice about another release, component or machine.
+3. The model names one candidate and quotes its answer exactly. Foreman checks
+   that the quote is in the answer.
 
-When no decision meets all three, the question stays open for the operator.
-When in doubt, the question stays open. A wrong answer costs the operator a
-decision they did not make. An unanswered question costs one round of attention.
+When in doubt the question stays open. A wrong answer costs the operator a
+decision they did not make; an unanswered question costs one round of attention.
+
+## Matching method
+
+A text search picks the five decisions that share the most words with the
+question. One `claude -p --model haiku` call judges them (`src/decision-judge.ts`),
+on the account claude is signed in to. A call is about $0.001 at list price, and
+its input stays bounded as decisions accumulate. A decision that shares no words
+with the question is never checked. Sending every decision to the model would
+find those, at a cost that grows with the record.
+
+Each question is checked once. The log line the check leaves, match or not,
+keeps a later tick from asking again; a failed model call leaves one too. A
+question with no candidate leaves no line, so a later decision is still tried.
+A decision recorded after a no-match is not applied to that question.
 
 ## Effects of a match
 
-On a match, foreman:
+In one transaction, foreman:
 
-1. Logs on the question task: `Answered from the operator's decision on <task>: <quote>`.
-   The quote is the decision's own text.
-2. Closes the question task. Closing it resumes the parked task, as it does
-   today.
-3. Shows the closed question in the needs-you list and in the checkup as
-   answered from decision `<task>`. The row carries an overrule action.
+1. Labels the question `answered-from:<task>`.
+2. Logs `Answered from the operator's decision on <task>: <quote>`.
+3. Closes it, which resumes the tasks that wait for it.
 
-The overrule action reopens the question. The operator then answers it by hand.
-Neither the overrule nor the answer leaves the match in place.
+While a task that waits for the question is unfinished, the question is a
+decision row, `answered from a decision`, with the action `overrule`. The
+checkup shows the same questions. The row goes when every such task has closed,
+so a question that no task waits for never shows.
 
-## Matching method (chosen: B)
+`foreman overrule <id>` reopens the question and removes the label. Waiting
+tasks are blocked again, and the question is not checked again. A task that
+already started on the answer keeps running; stop or correct it by hand.
 
-Two methods were weighed. Neither is built.
-
-**A. One model call over every decision.** Send the question and the list of
-all operator decisions. The model names the match or none.
-- Cost: one call per filed question. Input size grows with the number of
-  decisions on file, so cost rises as the record grows.
-- Recall: highest. The model sees every decision, with no word overlap needed.
-
-**B. Search, then one model check on the top candidates.** A text search over
-the decisions returns the top few (k). One small model call checks those k for a
-strict match.
-- Cost: one call per filed question, with input bounded by k. Search is free.
-- Recall: limited by the search. A decision with no shared words is never
-  checked.
-
-Recommendation: B, with k around 5. Its cost stays flat as decisions grow, and
-the model still judges the strict rule. If B misses real matches in practice,
-move to A for the questions it misses.
-
-## Limits
-
-- **Source of decisions.** A task log line starting `Decision.` is the agents'
-  convention (`prompts/author.md`, `prompts/review.md`). An agent may write it.
-  The log does not record who wrote a line. So a `Decision.` line is not, by
-  itself, an operator decision. The source must be settled before the search
-  runs (see Open points).
-- **Model judgment.** The strict rule is judged by a model. A model can
-  over-match. The overrule action is the check.
-- **No log in the list.** `foreman list --json` carries no log. A search needs
-  the task log for each candidate, through `foreman show` or a log query.
-- **Scope.** Whether a match may cross projects is open.
-
-## Open points
-
-1. Source of an operator decision: resolved. Only the checkup's logged answers
-   count.
-2. Matching method: resolved. Method B.
-3. Scope: open. Same project only, or all projects.
+An agent that parks itself on a question after it was answered is refused,
+because no open task blocks it. The answer is on the question's log.

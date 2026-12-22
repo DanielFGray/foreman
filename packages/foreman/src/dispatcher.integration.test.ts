@@ -1449,6 +1449,8 @@ describe("a question a recorded decision covers", () => {
         judge: () => Effect.succeed({ match: decided.id, quote: "Use sqlite." }),
       });
 
+      const layers = Layer.merge(layerFor(world), judge);
+
       const rowOf = Dispatcher.use((dispatcher) =>
         dispatcher.tick.pipe(
           Effect.andThen(SubscriptionRef.get(dispatcher.state)),
@@ -1464,16 +1466,13 @@ describe("a question a recorded decision covers", () => {
           "the question to close",
         );
         return yield* rowOf;
-      }).pipe(Effect.provide(layerFor(world)), Effect.provide(judge));
+      }).pipe(Effect.provide(layers));
 
       expect(row?.label).toContain("answered from a decision");
       expect(row?.detail).toContain("answered from decision ts-decided");
       expect(actionsFor("decisions", row)).toEqual(["overrule"]);
 
-      yield* taskOverrule({ id: question.id }).pipe(
-        Effect.provide(layerFor(world)),
-        Effect.provide(judge),
-      );
+      yield* taskOverrule({ id: question.id }).pipe(Effect.provide(layers));
       expect(world.tasks.get(question.id)).toMatchObject({ status: "open", labels: ["question"] });
       expect(world.blockedNow("ts-waiter")).toBe(true);
     }),

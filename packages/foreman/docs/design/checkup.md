@@ -38,6 +38,10 @@ A different version could rewrite the policy file with a different schema.
 
 While it is blocked on a question, the `needs-you` plugin lists it first.
 
+A question that an earlier answer covers is answered before the operator sees
+it, and the checkup reports it with the chance to overrule
+(`docs/design/chief-of-staff.md`).
+
 ## Duplicate questions
 
 Several tasks can each file a question about one choice. The checkup merges them
