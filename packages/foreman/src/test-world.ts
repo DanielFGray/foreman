@@ -8,7 +8,7 @@ import { Effect } from "effect";
  * One test run's world: an hc core of its own, scratch folders for every place
  * the tests write, and a run label on the Docker resources they create.
  * `openWorld` makes it and `closeWorld` tears it down, whatever the outcome of
- * the run. Both the bun preload and `foreman test-run` use it
+ * the run. The vitest global setup and `foreman test-run` both use it
  * (docs/design/hermetic-tests.md).
  */
 
@@ -28,6 +28,12 @@ export interface World {
    * Docker was not reachable then, so the run has no Docker resources to track.
    */
   readonly volumesBefore: ReadonlySet<string> | null;
+  /**
+   * Where the operator's installed Playwright browsers are. A run reads them
+   * and does not install into them. Playwright finds them through HOME, which
+   * the world moves into the scratch, so the world passes this path on.
+   */
+  readonly browsers: string;
 }
 
 /** A variable to set (a string) or remove (undefined) for a child process. */
@@ -36,17 +42,40 @@ export type Environment = Readonly<Record<string, string | undefined>>;
 export const openWorld = (): World => {
   // Probed before the scratch folder exists, so a probe that throws leaks nothing.
   const volumesBefore = dockerVolumeNames();
+  // Read before the environment is changed: once the world is entered, HOME is the scratch.
+  const browsers =
+    process.env["PLAYWRIGHT_BROWSERS_PATH"] ??
+    join(process.env["HOME"] ?? "", ".cache", "ms-playwright");
   const id = randomBytes(5).toString("hex");
   const scratch = mkdtempSync(join(tmpdir(), `foreman-test-${id}-`));
   for (const dir of ["tmp", "config", "data", "state"]) mkdirSync(join(scratch, dir));
   writeFileSync(gitConfigOf(scratch), WORLD_GIT_CONFIG);
-  return { id, session: `test-${id}`, scratch, volumesBefore };
+  return { id, session: `test-${id}`, scratch, volumesBefore, browsers };
 };
+
+/**
+ * The store and config variables a test process must not inherit from the
+ * operator. A dispatched agent carries them, and a child of `foreman test-run`
+ * inherits them unless the world removes them.
+ */
+export const STORE_VARIABLES = [
+  "FOREMAN_POLICY",
+  "FOREMAN_PIPELINES",
+  "FOREMAN_DRAFTS",
+  "FOREMAN_COMMANDS",
+  "FOREMAN_CONFIG",
+  "FOREMAN_FLOOR_LAYOUT",
+  "FOREMAN_STATE",
+];
 
 export const worldEnvironment = (world: World): Environment => ({
   ...Object.fromEntries(UNSET_FOR_WORLD.map((key) => [key, undefined])),
+  ...Object.fromEntries(STORE_VARIABLES.map((key) => [key, undefined])),
   HC_SESSION: world.session,
   FOREMAN_TEST_RUN: world.id,
+  // HOME is the scratch itself, so every path a test reads from HOME is inside the world.
+  HOME: world.scratch,
+  PLAYWRIGHT_BROWSERS_PATH: world.browsers,
   TMPDIR: join(world.scratch, "tmp"),
   TASKS_DB: join(world.scratch, "tasks.db"),
   XDG_CONFIG_HOME: join(world.scratch, "config"),
@@ -67,26 +96,13 @@ const WORLD_GIT_CONFIG = "[user]\n\tname = foreman test\n\temail = test@example.
 
 const gitConfigOf = (scratch: string): string => join(scratch, "gitconfig");
 
-/** The store and config variables a test process must not inherit from the operator. */
-const STORE_VARIABLES = [
-  "FOREMAN_POLICY",
-  "FOREMAN_PIPELINES",
-  "FOREMAN_DRAFTS",
-  "FOREMAN_COMMANDS",
-  "FOREMAN_CONFIG",
-  "FOREMAN_FLOOR_LAYOUT",
-  "FOREMAN_STATE",
-];
-
 /**
  * Opens a world and makes this process use it: the variables of
- * `worldEnvironment` are set and the operator's store variables removed. The
- * bun preload and the vitest global setup both call it, and each process
- * calls it once.
+ * `worldEnvironment` are set, and the operator's store variables removed. The
+ * vitest global setup calls it, once per process.
  */
 export const enterWorld = (): World => {
   const world = openWorld();
-  for (const key of STORE_VARIABLES) delete process.env[key];
   applyEnvironment(worldEnvironment(world));
   return world;
 };

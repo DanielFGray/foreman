@@ -16,7 +16,21 @@ A run's world is made by `openWorld` (`packages/foreman/src/test-world.ts`):
   operator's core, see no run terminals. The run's core is stopped at close,
   which ends its terminals.
 - **Scratch for every writable location.** `TMPDIR`, `XDG_CONFIG_HOME`,
-  `XDG_DATA_HOME` and `XDG_STATE_HOME` point into one scratch folder.
+  `XDG_DATA_HOME` and `XDG_STATE_HOME` point into one scratch folder. So does
+  `HOME`, which is the scratch itself: a tool that finds its files through
+  `HOME` then finds them in the world, and a path foreman reads from `HOME`
+  is never the operator's. Every path foreman reads from `HOME` or the XDG
+  folders is then inside the world, and a test can check that.
+- **The operator's browsers stay reachable.** Playwright looks for its
+  browsers under `HOME`, so moving `HOME` alone would hide them.
+  `PLAYWRIGHT_BROWSERS_PATH` names the operator's installed browsers
+  (the operator's value, else `~/.cache/ms-playwright`), read before `HOME`
+  moves. A run reads them and installs nothing.
+- **The operator's store variables are removed** (`STORE_VARIABLES`). A
+  dispatched agent carries them from its operator, and a child of
+  `foreman test-run` would otherwise read the operator's stores. Vitest's
+  global setup opens no world under `test-run`, so the world's environment
+  carries the removal for both entry points.
 - **A git config of its own.** `GIT_CONFIG_GLOBAL` names a scratch config that
   holds only a test identity, and `GIT_CONFIG_NOSYSTEM` drops the system one.
   The operator's configs can run hooks on every commit, and a hook that cannot

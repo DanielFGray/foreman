@@ -20,11 +20,19 @@ const scopedWorld = Effect.acquireRelease(Effect.sync(openWorld), (world) => clo
 
 describe("worldEnvironment", () => {
   test("points the core, the XDG folders and TMPDIR at the world's own paths", () => {
-    const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
+    const world = {
+      id: "abc",
+      session: "test-abc",
+      scratch: "/s",
+      volumesBefore: null,
+      browsers: "/b",
+    };
     const env = worldEnvironment(world);
     expect(env.HC_SESSION).toBe("test-abc");
     expect(env.FOREMAN_TEST_RUN).toBe("abc");
     expect(env.TMPDIR).toBe("/s/tmp");
+    expect(env.HOME).toBe("/s");
+    expect(env.PLAYWRIGHT_BROWSERS_PATH).toBe("/b");
     expect(env.XDG_CONFIG_HOME).toBe("/s/config");
     expect(env.XDG_DATA_HOME).toBe("/s/data");
     expect(env.FOREMAN_WORKTREES).toBe("/s/worktrees");
@@ -32,7 +40,13 @@ describe("worldEnvironment", () => {
   });
 
   test("gives git a config of the world's own, so the operator's hooks never reach a scratch repo", () => {
-    const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
+    const world = {
+      id: "abc",
+      session: "test-abc",
+      scratch: "/s",
+      volumesBefore: null,
+      browsers: "/b",
+    };
     const env = worldEnvironment(world);
     expect(env.GIT_CONFIG_GLOBAL).toBe("/s/gitconfig");
     expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
@@ -43,16 +57,14 @@ describe("worldEnvironment", () => {
     () =>
       Effect.gen(function* () {
         const world = yield* scopedWorld;
-        const home = yield* FileSystem.FileSystem.pipe(
-          Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "foreman-operator-home-" })),
-        );
-        // The operator's own config: a pre-commit hook that fails, as a scanner
-        // does when it cannot start inside the world, and no identity.
+        // The operator's own config, the file git reads when no config is named:
+        // a pre-commit hook that fails, as a scanner does when it cannot start
+        // inside the world. The world's HOME is the scratch, so this is that file.
         writeFileSync(
-          join(home, ".gitconfig"),
+          join(world.scratch, ".gitconfig"),
           '[hook "refuse"]\n\tevent = pre-commit\n\tcommand = false\n',
         );
-        const env = withEnvironment({ HOME: home }, worldEnvironment(world));
+        const env = withEnvironment(process.env, worldEnvironment(world));
         const repo = join(world.scratch, "tmp", "repo");
         mkdirSync(repo);
         yield* gitAnswer(repo, ["init", "-q"], env);
@@ -71,11 +83,59 @@ describe("worldEnvironment", () => {
         );
         expect(commit.stderr).toBe("");
         expect(commit.exitCode).toBe(0);
+
+        // The same commit with GIT_CONFIG_GLOBAL removed: git reads the
+        // operator's file, the hook refuses, and the identity comes from the
+        // environment so that the hook is the only thing that can fail it.
+        // gitAnswer cannot do this: it merges its env over the process's own,
+        // which still names the world's file. Bun.spawnSync takes the env whole.
+        const outside = withEnvironment(process.env, {
+          ...worldEnvironment(world),
+          GIT_CONFIG_GLOBAL: undefined,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.com",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.com",
+        });
+        const refused = Bun.spawnSync(["git", "commit", "-q", "--allow-empty", "-m", "second"], {
+          cwd: repo,
+          env: outside,
+          stderr: "pipe",
+        });
+        expect(refused.exitCode).not.toBe(0);
       }).pipe(Effect.provide(BunServices.layer)),
   );
 
+  test("removes every store variable an inherited environment holds, so a child reads the world's stores", () => {
+    const world = {
+      id: "abc",
+      session: "test-abc",
+      scratch: "/s",
+      volumesBefore: null,
+      browsers: "/b",
+    };
+    const stores = [
+      "FOREMAN_POLICY",
+      "FOREMAN_PIPELINES",
+      "FOREMAN_DRAFTS",
+      "FOREMAN_COMMANDS",
+      "FOREMAN_CONFIG",
+      "FOREMAN_FLOOR_LAYOUT",
+      "FOREMAN_STATE",
+    ];
+    const inherited = Object.fromEntries(stores.map((key) => [key, `/operator/${key}`]));
+    const merged = withEnvironment(inherited, worldEnvironment(world));
+    for (const key of stores) expect(merged).not.toHaveProperty(key);
+  });
+
   test("removes the variables that point at the operator's own terminal", () => {
-    const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
+    const world = {
+      id: "abc",
+      session: "test-abc",
+      scratch: "/s",
+      volumesBefore: null,
+      browsers: "/b",
+    };
     const inherited = {
       HC_TERMINAL_ID: "t8",
       HC_TERMINAL_SOCKET: "/run/x",

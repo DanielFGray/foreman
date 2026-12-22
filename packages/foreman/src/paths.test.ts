@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "@effect/vitest";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { commandKindsPath, legacyWorktreeFolder, resolve, worktreeIn } from "./paths.ts";
 
 const saved = {
@@ -23,8 +23,10 @@ afterEach(() => {
 
 describe("the test environment", () => {
   // A test that forgets its own override must not reach the operator's files.
-  test("resolves no operator-owned path under the home folder", () => {
-    const home = process.env["HOME"] ?? "";
+  // HOME is the world's scratch, so a path that is not under it came from
+  // outside the world: an operator's path inherited through the environment.
+  test("resolves every path inside the test world's folder", () => {
+    const world = `${process.env["HOME"] ?? ""}${sep}`;
     const paths = resolve();
     for (const path of [
       paths.policy,
@@ -35,10 +37,10 @@ describe("the test environment", () => {
       paths.published,
       paths.checkouts,
       paths.worktrees,
+      process.env["TASKS_DB"] ?? "",
     ]) {
-      expect(path.startsWith(home)).toBe(false);
+      expect(path.startsWith(world)).toBe(true);
     }
-    expect(process.env["TASKS_DB"]?.startsWith(home)).toBe(false);
   });
 });
 
