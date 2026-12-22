@@ -377,6 +377,20 @@ layer(cliServices, { excludeTestServices: true })("tasks dependencies", (it) => 
       expect(yield* refusal(["blocks", one, one])).toContain("that makes a cycle");
     }),
   );
+
+  it.effect("a canceled question takes no new edge; a canceled task does", () =>
+    Effect.gen(function* () {
+      const question = yield* created("Which one?", "-p", "q", "-l", "question");
+      const plain = yield* created("Plain", "-p", "q");
+      const waiter = yield* created("Waiter", "-p", "q");
+      yield* run(["cancel", question]);
+      yield* run(["cancel", plain]);
+      expect(yield* refusal(["blocks", question, waiter])).toContain("is a canceled question");
+      expect(yield* run(["show", waiter])).not.toContain("Dependencies");
+      yield* run(["blocks", plain, waiter]);
+      expect(yield* run(["show", waiter])).toContain(`Dependencies:\n  - ${plain}`);
+    }),
+  );
 });
 
 layer(cliServices, { excludeTestServices: true })("tasks status and prime", (it) => {

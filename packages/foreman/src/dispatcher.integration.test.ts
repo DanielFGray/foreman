@@ -597,6 +597,8 @@ class World {
         );
       }),
     blocked: (id) => Effect.sync(() => this.blockedNow(id)),
+    dependents: () => Effect.die("unused"),
+    unblock: () => Effect.die("unused"),
     ready: () => Effect.die("unused"),
     url: () => Effect.succeedNone,
     logs: (id) =>
