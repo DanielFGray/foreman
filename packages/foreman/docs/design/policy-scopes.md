@@ -55,16 +55,19 @@ nothing left is idle on purpose, so it raises no idle alarm.
 
 Every policy write goes through `updatePolicy` or `updateQueue` in
 `src/policy-file.ts`. Each names the callers it admits, and the check runs
-before the file is read, so a refused write leaves the file as it was. The
-caller is `Fleet.callerRole`:
+before the file is read, so a refused write leaves the file as it was.
 
-- `operator`: any process outside a fleet terminal, including `serve` and the UI server.
-- `checkup`: a fleet terminal with the `fm.checkup` label and no `fm.task` or
-  `fm.role` label. Nothing else reads as the checkup.
-- `worker`: any other fleet terminal on the chain of parents, including a task's
-  agent or a helper it started. A worker anywhere on the chain wins, and a task
-  or role label makes a terminal a worker whatever else it carries, so labels
-  cannot buy the checkup's grant.
+To determine the caller's role, Foreman checks the terminal and each
+parent that hc reports.
+
+- A fleet terminal with `fm.checkup` and neither `fm.task` nor `fm.role` grants
+  the checkup role to itself and its helpers.
+- Any other fleet terminal in the chain makes the caller a worker. This takes
+  precedence even if a task agent adds the checkup label to its terminal.
+- With no fleet terminal in the chain, the caller is the operator.
+
+This check relies on hc's labels and parent links. A terminal with no reported
+parent has no record of the caller that started it.
 
 | Write | Admits |
 | --- | --- |

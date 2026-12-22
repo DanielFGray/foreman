@@ -140,10 +140,7 @@ export class Fleet extends Context.Service<
      * Starts the day's checkup: a Claude agent in the checkout, unless a
      * terminal of that day's checkup is on record.
      *
-     * The terminal carries the fleet label and the checkup label and no task or
-     * role label, so its `callerRole` is `checkup`. Having no task label, it is
-     * nobody's worker and holds no slot. It has no task label, so it is nobody's worker
-     * and holds no slot.
+     * The checkup has no task, so it holds no worker slot.
      */
     readonly checkup: (options: CheckupOptions) => Effect.Effect<IntakeResult, FleetError>;
 

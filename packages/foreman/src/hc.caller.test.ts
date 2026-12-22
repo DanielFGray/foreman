@@ -116,6 +116,17 @@ describe("HcFleet.callerRole", () => {
     }),
   );
 
+  it.live("an unlabelled helper inherits the checkup's role", () =>
+    Effect.gen(function* () {
+      const { exit } = yield* ask(
+        { HC_TERMINAL_ID: "t9" },
+        JSON.stringify({ result: terminal({}, "t9", "t5") }),
+        JSON.stringify({ result: terminal({ "fm.fleet": "foreman", "fm.checkup": "day" }, "t5") }),
+      );
+      expect(exit).toEqual(Exit.succeed("checkup"));
+    }),
+  );
+
   it.live("a worker's helper labelled as the checkup is a worker", () =>
     Effect.gen(function* () {
       const { exit } = yield* ask(

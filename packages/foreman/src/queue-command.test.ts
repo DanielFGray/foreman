@@ -172,6 +172,7 @@ layer(storeLayer, { excludeTestServices: true })("foreman queue", (it) => {
       yield* run("checkup", "add", "ts-aaaaaa");
       yield* run("checkup", "add", "ts-bbbbbb");
       yield* run("checkup", "move", "ts-bbbbbb", "1");
+      expect(written().queue).toEqual(["ts-bbbbbb", "ts-aaaaaa"]);
       yield* run("checkup", "rm", "ts-aaaaaa");
       expect(written().queue).toEqual(["ts-bbbbbb"]);
     }),

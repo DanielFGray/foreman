@@ -42,7 +42,7 @@ export const readPolicy = (path: string) =>
   });
 
 /**
- * Rewrites the policy through `change`, the one way anything writes it.
+ * Rewrites the policy through `change` for the operator.
  *
  * Losing the race `rewrite` describes loses one write: a dropped scope the
  * dispatcher drops again next tick, or an operator's change that the next
@@ -54,8 +54,7 @@ export const readPolicy = (path: string) =>
  *
  * A worker's checkout runs code that may encode the policy in a schema the live
  * file does not yet use, and any write, even a no-op change, would migrate the
- * live file with it. The checkup runs from the checkout the fleet itself runs
- * from, so it does not carry that risk, and only the queue is granted to it.
+ * live file with it.
  */
 export const updatePolicy = (path: string, change: (policy: PolicyType) => PolicyType) =>
   guardedWrite(path, change, ["operator"]);

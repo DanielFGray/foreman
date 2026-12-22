@@ -27,22 +27,12 @@ memory: removing the day's terminal lets the next resume start another.
 ## The terminal
 
 It runs Claude, because the backlog holds private data, in foreman's checkout,
-in that checkout's space. It carries `fm.fleet` and `fm.checkup` and no
-`fm.task`, so `Fleet.callerRole` is `checkup`: it may set the work queue and
-nothing else the operator writes (`docs/design/policy-scopes.md`, "Writes"). It
-is no task's worker, so it holds no slot and settle never ends it.
+in that checkout's space. It has no task, so it holds no slot and settle
+never ends it. It may set the work queue under the caller rules in
+[Policy scopes](policy-scopes.md#writes-and-the-published-shape).
 
-Foreman reads the terminal as the checkup by this shape, and by nothing else:
-a fleet terminal (`fm.fleet`) that carries the checkup label (`fm.checkup`,
-whose value is the day) and no task label (`fm.task`) and no role label
-(`fm.role`). Any other fleet terminal on the caller's chain of parents is a
-worker, and a worker anywhere on the chain wins. The walk is `callerRole` in
-`src/hc.ts`. A task's terminal therefore stays a worker even when someone adds
-the checkup label to it.
-
-The checkup agent runs the `foreman` on the operator's PATH, which is the same
-binary as the operator's own shell. Its policy writes therefore carry no schema
-risk the operator's own writes lack.
+The checkup relies on PATH to select the operator's version of `foreman`.
+A different version could rewrite the policy file with a different schema.
 
 ## Needs you
 
