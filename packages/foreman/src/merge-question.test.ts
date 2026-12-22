@@ -79,7 +79,9 @@ layer(ScratchStore.with(connected), { excludeTestServices: true })("mergeQuestio
 
         const broken = { ...tracker, [write]: down };
         yield* Effect.flip(mergeQuestion(broken, dup.question, kept.question));
-        expect((yield* stateOf(dup.task)).blocked).toBe(true);
+        expect(yield* stateOf(dup.task)).toMatchObject({ blocked: true, logs: [] });
+        expect(yield* tracker.dependents(dup.question)).toEqual([dup.task]);
+        expect(yield* tracker.dependents(kept.question)).toEqual([kept.task]);
 
         yield* mergeQuestion(tracker, dup.question, kept.question);
         expect((yield* stateOf(dup.question)).status).toBe("canceled");
