@@ -77,9 +77,9 @@ move to A for the questions it misses.
   the task log for each candidate, through `foreman show` or a log query.
 - **Scope.** Whether a match may cross projects is open.
 
-## Open points (resolved)
+## Open points
 
-1. Source of an operator decision: only the checkup's logged answers, or any
-   task log line that the operator has approved.
-2. Matching method: A or B.
-3. Scope: same project only, or all projects.
+1. Source of an operator decision: resolved. Only the checkup's logged answers
+   count.
+2. Matching method: resolved. Method B.
+3. Scope: open. Same project only, or all projects.
