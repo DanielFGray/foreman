@@ -1,0 +1,33 @@
+{
+  "name": "foreman-floor",
+  "private": true,
+  "description": "The floor as a pane, in any program that runs trellis plugins",
+  "type": "module",
+  "scripts": {
+    "test": "run-s format:check lint typecheck test:unit",
+    "test:unit": "foreman test-run -- bunx --bun vitest run",
+    "typecheck": "bunx tsc --noEmit",
+    "lint": "oxlint --type-aware src",
+    "format": "oxfmt --write src",
+    "format:check": "oxfmt --check src"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "4.2.0",
+    "effect": "4.2.0",
+    "foreman": "workspace:*",
+    "trellis": "file:../../vendor/trellis-0.0.1.tgz"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.63.0",
+    "@effect/vitest": "4.2.0",
+    "@types/bun": "^1.3.14",
+    "happy-dom": "^21.0.4",
+    "npm-run-all": "^4.1.5",
+    "oxfmt": "^0.63.0",
+    "oxlint": "1.90.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  },
+  "license": "GPL-3.0-or-later"
+}

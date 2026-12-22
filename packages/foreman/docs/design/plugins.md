@@ -26,6 +26,8 @@ window, with no restart and no reload of the page.
   account unreadable ("The allowance gate" in `docs/design/accounts.md`). A
   reader that never yields the thread would still stop serve. A changed reader
   takes effect when serve restarts, as all of serve's code does.
+- **The floor is a pane, not a panel.** It takes a place in the layout beside the
+  terminals (`packages/foreman-floor`, `docs/design/floor.md`).
 - **herdr-app runs no plugins.** Its mods (`packages/foreman-herdr`) cannot load
   trellis. They share rules with the plugins (below), not panels.
 
