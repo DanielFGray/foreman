@@ -149,4 +149,4 @@ the baseline) in the scope with the held-slot environment. See
   keeps running outside any slot; the slot is released as soon as foreman dies.
 - The peak is sampled, not trapped: growth in the last 250 ms before the scope
   vanishes can be missed.
-- Only this host is covered.
+- Only this host is covered. `docs/design/remote-heavy.md` is the design for more.

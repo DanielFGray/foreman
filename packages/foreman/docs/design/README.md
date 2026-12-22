@@ -24,7 +24,8 @@ edit the record that holds it.
 - Plugins and panels: `docs/design/plugins.md`, `docs/design/panels.md`.
 - The floor pane: `docs/design/floor.md`.
 - Command and composite blocks: `docs/command-blocks.md`, `docs/composite-blocks.md`.
-- Trackers: `docs/issue-trackers.md`. Heavy runs: `docs/heavy.md`.
+- Trackers: `docs/issue-trackers.md`. Heavy runs: `docs/heavy.md`,
+  and on other machines `docs/design/remote-heavy.md`.
 - Events: `docs/design/events.md`, `docs/design/reactive-dispatcher.md`.
 - Harnesses and agent rules: `docs/design/harness-integrations.md`.
 - The morning checkup: `docs/design/checkup.md`.
