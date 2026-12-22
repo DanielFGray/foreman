@@ -978,6 +978,7 @@ describe("checkup prompt", () => {
       expect(at).not.toContain(-1);
       expect(prompt).toContain("30 minutes");
       expect(prompt).toContain("4 questions");
+      expect(prompt).toContain("foreman burndown --json");
       expect(prompt).toContain("foreman merge-question <duplicate> <kept>");
       expect(prompt).toContain("foreman prune-candidates --json");
       expect(prompt).toContain('foreman prune-cancel <id> --reason "<reason>"');
