@@ -85,12 +85,25 @@ layer(ScratchStore.with(connected), { excludeTestServices: true })("answer from 
         ],
       });
       expect(yield* tracker.blocked(waiter)).toBe(false);
+      const told = () =>
+        Effect.map(tracker.logs(waiter), (logs) => logs.map((entry) => entry.message));
+      expect(yield* told()).toEqual([
+        `${question} (What database holds release storage?) was answered from the operator's decision on ${earlier}: Use sqlite for release storage.`,
+      ]);
 
       yield* overruleAnswer(tracker, question);
       expect(yield* stateOf(question)).toMatchObject({ status: "open", from: undefined });
       expect(yield* tracker.blocked(waiter)).toBe(true);
+      expect((yield* told()).at(-1)).toBe(
+        `The answer to ${question} (What database holds release storage?) from the decision on ${earlier} was overruled: it waits for the operator again.`,
+      );
       expect(Option.isNone(yield* check)).toBe(true);
       expect(seen).toHaveLength(1);
+
+      yield* recordDecision(tracker, question, "Use duckdb.");
+      expect((yield* told()).at(-1)).toBe(
+        `The operator answered ${question} (What database holds release storage?): Use duckdb.`,
+      );
     }),
   );
 

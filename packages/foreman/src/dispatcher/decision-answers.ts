@@ -45,7 +45,9 @@ export const makeDecisionAnswers = Effect.gen(function* () {
 
   const checkOpen = (projects: Projects, policy: Policy) =>
     Effect.gen(function* () {
-      const open = (yield* questionsIn(projects, policy)).filter(isOpenQuestion);
+      // A paused project takes no step, though its rows are still read.
+      const running = projects.filter((project) => !policy.projects[project.name]?.paused);
+      const open = (yield* questionsIn(running, policy)).filter(isOpenQuestion);
       // Read once a project for the whole check, and only when a question needs it.
       const read = yield* Cache.make({
         capacity: Number.POSITIVE_INFINITY,
@@ -69,42 +71,39 @@ export const makeDecisionAnswers = Effect.gen(function* () {
    * still waits on the work of. Once every such task has closed, the answer is
    * spent and the row goes.
    */
-  const rows = (projects: Projects, policy: Policy) =>
-    Effect.gen(function* () {
-      const answered = (yield* questionsIn(projects, policy)).filter(
-        (question) => question.status === "done" && answeredFrom(question) !== undefined,
-      );
-      const found = yield* Effect.forEach(answered, (question) =>
-        Effect.gen(function* () {
-          const waiting = yield* tracker.dependents(question.id);
-          const live = yield* Effect.forEach(waiting, (id) => tracker.lookup(id));
-          const unfinished = live.some(
-            (task) =>
-              Option.isSome(task) &&
-              task.value.status !== "done" &&
-              task.value.status !== "canceled",
-          );
-          const item = yield* records.show(question.id);
-          const row: Active = {
-            task: item,
-            worker: undefined,
-            kind: undefined,
-            cause: {
-              _tag: "Answered",
-              detail: `answered from decision ${answeredFrom(question)}`,
-            },
-          };
-          return unfinished ? [row] : [];
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning(`reading who waits for ${question.id} failed: ${error.message}`).pipe(
-              Effect.as<ReadonlyArray<Active>>([]),
-            ),
+  const rows = Effect.fnUntraced(function* (projects: Projects, policy: Policy) {
+    const answered = (yield* questionsIn(projects, policy)).filter(
+      (question) => question.status === "done" && answeredFrom(question) !== undefined,
+    );
+    const found = yield* Effect.forEach(answered, (question) =>
+      Effect.gen(function* () {
+        const waiting = yield* tracker.dependents(question.id);
+        const live = yield* Effect.forEach(waiting, (id) => tracker.lookup(id));
+        const unfinished = live.some(
+          (task) =>
+            Option.isSome(task) && task.value.status !== "done" && task.value.status !== "canceled",
+        );
+        const item = yield* records.show(question.id);
+        const row: Active = {
+          task: item,
+          worker: undefined,
+          kind: undefined,
+          cause: {
+            _tag: "Answered",
+            detail: `answered from decision ${answeredFrom(question)}`,
+          },
+        };
+        return unfinished ? [row] : [];
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`reading who waits for ${question.id} failed: ${error.message}`).pipe(
+            Effect.as<ReadonlyArray<Active>>([]),
           ),
         ),
-      );
-      return found.flat();
-    });
+      ),
+    );
+    return found.flat();
+  });
 
   return {
     /** Starts checking the open questions, unless a check is already running. */

@@ -78,32 +78,31 @@ export const provenBy = (
 };
 
 /** The decisions the operator recorded on closed questions of one project. */
-export const decisionsIn = (
+export const decisionsIn = Effect.fnUntraced(function* (
   tracker: Pick<Tracker["Service"], "labeled" | "logs">,
   project: string,
-) =>
-  Effect.gen(function* () {
-    const closed = (yield* tracker.labeled(project, "question")).filter(
-      (item) => item.status === "done",
-    );
-    const found = yield* Effect.forEach(closed, (item) =>
-      tracker.logs(item.id).pipe(
-        Effect.map((logs): ReadonlyArray<Decision> => {
-          const line = logs.findLast((log) => log.message.startsWith(DECISION_LINE));
-          return line === undefined
-            ? []
-            : [
-                {
-                  task: item.id,
-                  question: item.title,
-                  answer: line.message.slice(DECISION_LINE.length),
-                },
-              ];
-        }),
-      ),
-    );
-    return found.flat();
-  });
+) {
+  const closed = (yield* tracker.labeled(project, "question")).filter(
+    (item) => item.status === "done",
+  );
+  const found = yield* Effect.forEach(closed, (item) =>
+    tracker.logs(item.id).pipe(
+      Effect.map((logs): ReadonlyArray<Decision> => {
+        const line = logs.findLast((log) => log.message.startsWith(DECISION_LINE));
+        return line === undefined
+          ? []
+          : [
+              {
+                task: item.id,
+                question: item.title,
+                answer: line.message.slice(DECISION_LINE.length),
+              },
+            ];
+      }),
+    ),
+  );
+  return found.flat();
+});
 
 type Writes = Pick<
   Tracker["Service"],
@@ -127,16 +126,15 @@ const atomically = <A, E, R>(command: string, writes: Effect.Effect<A, E, R>) =>
  * The question, refused unless it is one of the tasks store: only that tracker
  * lists a task's dependents, and only its writes the transaction covers.
  */
-const questionNamed = (tracker: Writes, id: string) =>
-  Effect.gen(function* () {
-    yield* tracker.dependents(id);
-    const found = yield* tracker.lookup(id);
-    if (Option.isNone(found)) return yield* new Refused({ detail: `no task ${id}` });
-    if (!found.value.labels.includes("question")) {
-      return yield* new Refused({ detail: `${id} is not a question` });
-    }
-    return found.value;
-  });
+const questionNamed = Effect.fnUntraced(function* (tracker: Writes, id: string) {
+  yield* tracker.dependents(id);
+  const found = yield* tracker.lookup(id);
+  if (Option.isNone(found)) return yield* new Refused({ detail: `no task ${id}` });
+  if (!found.value.labels.includes("question")) {
+    return yield* new Refused({ detail: `${id} is not a question` });
+  }
+  return found.value;
+});
 
 const openQuestionNamed = (tracker: Writes, id: string) =>
   questionNamed(tracker, id).pipe(
@@ -145,6 +143,14 @@ const openQuestionNamed = (tracker: Writes, id: string) =>
       (task) => new Refused({ detail: `${id} is ${task.status}` }),
     ),
   );
+
+/**
+ * Writes `line` on every task that waits for the question: an agent on such a
+ * task reads its log, not the question's.
+ */
+const tellWaiting = Effect.fnUntraced(function* (tracker: Writes, id: string, line: string) {
+  yield* Effect.forEach(yield* tracker.dependents(id), (waiting) => tracker.log(waiting, line));
+});
 
 /** Records the operator's answer to an open question and closes it. */
 export const recordDecision = (tracker: Writes, id: string, answer: string) =>
@@ -156,6 +162,7 @@ export const recordDecision = (tracker: Writes, id: string, answer: string) =>
       const from = answeredFrom(question);
       if (from !== undefined) yield* tracker.unlabel(id, `${ANSWERED_FROM}:${from}`);
       yield* tracker.log(id, `${DECISION_LINE}${answer}`);
+      yield* tellWaiting(tracker, id, `The operator answered ${id} (${question.title}): ${answer}`);
       yield* tracker.complete(id);
     }),
   );
@@ -212,6 +219,11 @@ export const answerFromDecision = <E = never, R = never>(
         yield* openQuestionNamed(tracker, id);
         yield* tracker.label(id, `${ANSWERED_FROM}:${decision.task}`);
         yield* tracker.log(id, `${ANSWERED_LINE}${decision.task}: ${quote.trim()}`);
+        yield* tellWaiting(
+          tracker,
+          id,
+          `${id} (${question.title}) was answered from the operator's decision on ${decision.task}: ${quote.trim()}`,
+        );
         yield* tracker.complete(id);
         return Option.some(decision.task);
       }),
@@ -234,5 +246,10 @@ export const overruleAnswer = (tracker: Writes, id: string) =>
       yield* tracker.unlabel(id, `${ANSWERED_FROM}:${from}`);
       yield* tracker.reopen(id);
       yield* tracker.log(id, `Overruled the answer from the decision on ${from}.`);
+      yield* tellWaiting(
+        tracker,
+        id,
+        `The answer to ${id} (${question.title}) from the decision on ${from} was overruled: it waits for the operator again.`,
+      );
     }),
   );

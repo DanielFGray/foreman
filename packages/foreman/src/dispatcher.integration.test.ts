@@ -1489,6 +1489,64 @@ describe("a question a recorded decision covers", () => {
       expect(world.blockedNow("ts-waiter")).toBe(true);
     }),
   );
+
+  it.live("shows its row only while a task that waits for it is unfinished", () =>
+    Effect.gen(function* () {
+      const question = item("ts-asked", "done", ["question", "answered-from:ts-decided"]);
+      const world = new World(question);
+      const rows = Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+          Effect.map((state) =>
+            rowsForView("attention", state).filter((row) => row.key === question.id),
+          ),
+        ),
+      ).pipe(Effect.provide(layerFor(world)));
+
+      expect(yield* rows).toEqual([]);
+      world.edges.push({ item: "ts-waiter", dependsOn: question.id });
+      for (const status of ["done", "canceled"] as const) {
+        world.tasks.set("ts-waiter", item("ts-waiter", "open", []));
+        expect(yield* rows).toHaveLength(1);
+        world.tasks.set("ts-waiter", item("ts-waiter", status, []));
+        expect(yield* rows).toEqual([]);
+      }
+    }),
+  );
+
+  it.live("is not checked while its project is paused", () =>
+    Effect.gen(function* () {
+      const decided = {
+        ...item("ts-decided", "done", ["question"]),
+        title: "Which database for release storage?",
+      };
+      const question = {
+        ...item("ts-asked", "open", ["question"]),
+        title: "What database holds release storage?",
+      };
+      const world = new World(decided);
+      world.tasks.set(question.id, question);
+      world.logs.push([decided.id, "Operator decision: Use sqlite."]);
+      let asked = 0;
+      const judge = Layer.succeed(DecisionJudge, {
+        judge: () => Effect.sync(() => (asked++, { match: null, quote: "" })),
+      });
+      const layers = layerFor(world, undefined, undefined, undefined, undefined, undefined, judge);
+      const checked = Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(Effect.andThen(Effect.sleep("100 millis"))),
+      ).pipe(Effect.provide(layers));
+
+      usePolicy({ projects: { test: { paused: true } } });
+      yield* checked;
+      expect(asked).toBe(0);
+      expect(world.logs).toHaveLength(1);
+
+      // The same world, running: the check the pause held back is made.
+      usePolicy({ projects: { test: { paused: false } } });
+      yield* checked;
+      expect(asked).toBe(1);
+    }),
+  );
 });
 
 describe("an agent's writes for its run", () => {

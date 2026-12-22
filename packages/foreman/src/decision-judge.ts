@@ -21,9 +21,12 @@ export const Verdict = S.Struct({
 });
 export type Verdict = typeof Verdict.Type;
 
-export class JudgeError extends S.TaggedError<JudgeError>()("JudgeError", {
-  detail: S.String,
-}) {
+export class JudgeError extends S.TaggedError<JudgeError, { readonly brand: unique symbol }>()(
+  "JudgeError",
+  {
+    detail: S.String,
+  },
+) {
   override get message() {
     return this.detail;
   }
@@ -110,7 +113,7 @@ const askClaude = (
       const said = `${stderr} ${stdout}`.trim().replace(/\s+/g, " ").slice(-300);
       return yield* new JudgeError({ detail: `claude exited ${code}: ${said}` });
     }
-    const reply = yield* S.decodeUnknownEffect(Reply)(stdout);
+    const reply = yield* S.decodeEffect(Reply)(stdout);
     return reply.structured_output;
   }).pipe(
     Effect.scoped,

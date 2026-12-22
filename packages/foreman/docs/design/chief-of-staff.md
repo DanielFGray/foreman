@@ -19,7 +19,7 @@ the store through `tasks` can forge a decision. That is a gap, not a grant.
 ## When a question is checked
 
 A tick that is not paused checks every open question of the registered projects
-that use the tasks tracker. The tick is the trigger because questions are filed
+that use the tasks tracker and are not paused. The tick is the trigger because questions are filed
 by more than one path (a parked agent, `foreman add`, `tasks add`), and the
 tick sees them all. The check runs beside the tick, one at a time, so a model
 call never holds up dispatch. GitHub and Linear questions are not checked.
