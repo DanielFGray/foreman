@@ -5,14 +5,14 @@ The **web UI** is foreman's UI server and the clients of its contract.
 
 - the **factory floor**, a herdr-app mod (`packages/foreman-herdr/factory/`, see
   `docs/factory.md`), where the operator watches and drives the fleet;
-- the **web app** (`packages/foreman-ui`), which serves two hash-selected views:
-  - the **status page** (default view): the fleet, the rows that need the
-    operator with their actions, and one line per project;
-  - the **Factory `#floor` view** (`#floor` or `#floor?project=<name>`): one
-    project's floor from `projectFloor` with live terminal cards.
+- the **web app** (`packages/foreman-ui`), the **status page**: the fleet, the
+  rows that need the operator with their actions, and one line per project.
 
-The operator's primary screen is herdr-app; the web app serves a browser for
-either the status page (such as on a phone) or the `#floor` view. The pipeline,
+The floor in a browser is a pane, not a view of the web app
+(`docs/design/floor.md`).
+
+The operator's primary screen is herdr-app; the web app serves the status page
+to a browser, such as on a phone. The pipeline,
 models and composite editors that the web page held are gone from it; they
 return as herdr-app mods over the same contract. Until then the herdr-app
 Foreman pane (`packages/foreman-herdr/foreman/`) edits pipelines through the
@@ -20,9 +20,7 @@ CLI, as before.
 
 ## Terms
 
-- **web app / status page**: the browser program in `packages/foreman-ui`,
-  whose default view is the status page and whose `#floor` hash route shows
-  one project's floor.
+- **web app / status page**: the browser program in `packages/foreman-ui`.
 - **factory floor**: the herdr-app mod in `packages/foreman-herdr/factory/`.
 - **UI server**: the HTTP and WebSocket server inside `foreman serve` that
   serves the page and answers its calls.
@@ -40,8 +38,7 @@ CLI, as before.
 ## Libraries
 
 - **The web app is React 19.** The server sends it at every path that names no
-  file; the page switches by URL hash between the status page (default) and
-  `#floor` (`packages/foreman-ui/src/App.tsx`).
+  file (`packages/foreman-ui/src/App.tsx`).
 - **The factory floor speaks the wire format by hand.** A herdr mod cannot load
   foreman's modules, so `packages/foreman-herdr/factory/rpc.js` writes Effect RPC's JSON
   messages itself: `Request`, an `Ack` per `Chunk`, and the `Exit` that ends a

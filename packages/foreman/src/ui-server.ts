@@ -80,7 +80,6 @@ import type { RowAction } from "./ui-contract.ts";
 import { Dispatcher } from "./dispatcher/index.ts";
 import { PageBuildError } from "./errors.ts";
 import { Paths } from "./paths.ts";
-import { termRoute } from "./terminal-stream.ts";
 import { blockedTasks, factoryOf, hudOf, sameFactory } from "./factory.ts";
 import type { FactoryView } from "./factory-view.ts";
 import { canvasPlace, floorOrder, readFloorLayout } from "./floor-layout-file.ts";
@@ -590,7 +589,6 @@ export const pageRoutesLayer = (assets: PageAssets) =>
 export const uiRoutesLayer = (gate: Gate) =>
   Layer.mergeAll(
     RpcServer.layerHttp({ group: UiContract, path: UI_RPC_PATH, protocol: "websocket" }),
-    termRoute,
     // Global middleware is itself a Layer (route middleware would use `.layer`).
     gateMiddleware(gate),
   ).pipe(Layer.provide(layerUiSerialization));

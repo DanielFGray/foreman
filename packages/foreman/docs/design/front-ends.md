@@ -10,8 +10,8 @@ The operator's screen has two front ends:
   (`packages/foreman-herdr/foreman/`), described below, reads `state.json` and
   runs `foreman` commands.
 - **Factory web app (`packages/foreman-ui`)**: served by `foreman serve` for a
-  browser (`docs/web-ui.md`). Its default view is the status page (dashboard);
-  `#floor` draws one project's floor from `projectFloor`.
+  browser (`docs/web-ui.md`). It is the status page (dashboard).
+  The floor in a browser is a pane (`docs/design/floor.md`).
 
 foreman also has panels that a program of the operator's shows beside its
 terminals: the plugins in `packages/foreman-plugins`, on the trellis kernel

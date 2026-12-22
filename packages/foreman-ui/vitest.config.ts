@@ -2,8 +2,6 @@ import { fileURLToPath } from "node:url";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import {
-  startTerminal,
-  stopTerminal,
   startUiServer,
   stopUiServer,
   storedPolicy,
@@ -63,8 +61,6 @@ export default defineConfig({
               startUiServer,
               stopUiServer,
               storedPolicy,
-              startTerminal,
-              stopTerminal,
             },
             // Give Chromium time to start before the first test.
             connectTimeout: 120_000,

@@ -47,18 +47,15 @@ const readyIn = (text: string): { port: number; folder: string } | undefined => 
   return port === undefined || folder === undefined ? undefined : { port: Number(port), folder };
 };
 
-/**
- * Starts the fixture UI server in a child process and returns its port. With
- * `terminal`, the server's floor carries one task placed on the `author`
- * block, running in that hc terminal.
- */
-export const startUiServer: BrowserCommand<
-  [origin: string, port?: number, terminal?: string],
-  number
-> = async (_context, origin, port, terminal) => {
+/** Starts the fixture UI server in a child process and returns its port. */
+export const startUiServer: BrowserCommand<[origin: string, port?: number], number> = async (
+  _context,
+  origin,
+  port,
+) => {
   if (child !== undefined) throw new Error("UI server is already running");
   const listenPort = port ?? (await freePort());
-  const args = [String(listenPort), origin, ...(terminal === undefined ? [] : [terminal])];
+  const args = [String(listenPort), origin];
   const proc = Bun.spawn([process.execPath, serverScript, ...args], {
     stdin: "ignore",
     stdout: "pipe",
@@ -92,30 +89,3 @@ const onFixtures = <A, E>(use: (folder: string) => Effect.Effect<A, E, BunServic
   fixtureFolder === undefined
     ? Promise.reject(new Error("UI server is not running"))
     : Effect.runPromise(use(fixtureFolder).pipe(Effect.provide(BunServices.layer)));
-
-/** Starts a background hc terminal running `command`, and resolves with its address. */
-export const startTerminal: BrowserCommand<[command: string], string> = async (
-  _context,
-  command,
-) => {
-  const proc = Bun.spawn(["hc", "run", "--bg", `sh -c '${command.replaceAll("'", "'\\''")}'`], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "inherit",
-  });
-  const out = (await new Response(proc.stdout).text()).trim();
-  if ((await proc.exited) !== 0) throw new Error(`hc run failed: ${out}`);
-  const listed = JSON.parse(
-    await new Response(Bun.spawn(["hc", "ls", "--json"], { stdout: "pipe" }).stdout).text(),
-  ) as { terminals: Array<{ address: string; state: string }> };
-  const live = listed.terminals.filter((terminal) => terminal.state === "live");
-  const address = live.at(-1)?.address;
-  if (address === undefined) throw new Error(`no live terminal after hc run: ${out}`);
-  return address;
-};
-
-/** Ends a terminal that `startTerminal` started. */
-export const stopTerminal: BrowserCommand<[address: string], void> = async (_context, address) => {
-  const proc = Bun.spawn(["hc", "kill", address], { stdout: "ignore", stderr: "inherit" });
-  await proc.exited;
-};

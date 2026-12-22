@@ -19,7 +19,6 @@ import {
 import { HttpRouter, HttpServer } from "effect/http";
 import { RpcClient, RpcSerialization, RpcTest } from "effect/rpc";
 import { Command } from "effect/cli";
-import { ChildProcessSpawner } from "effect/process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -393,14 +392,11 @@ layer(uiStore, { excludeTestServices: true })((it) => {
 
   /**
    * A web handler for the UI routes behind `gate`, over the suite's handlers,
-   * released when the test ends. The routes need the process spawner (`hc
-   * attach` for /term): production's HttpRouter.serve supplies it per request,
-   * and the handler here supplies the same service.
+   * released when the test ends.
    */
   const routesBehind = (gate: Gate) =>
     Effect.gen(function* () {
       const services = yield* Effect.context<Layer.Success<typeof suiteLayer>>();
-      const spawner = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
       const { handler } = yield* Effect.acquireRelease(
         Effect.sync(() =>
           HttpRouter.toWebHandler(
@@ -413,7 +409,7 @@ layer(uiStore, { excludeTestServices: true })((it) => {
         ),
         ({ dispose }) => Effect.promise(() => dispose()),
       );
-      return (request: Request) => Effect.promise(() => handler(request, spawner));
+      return (request: Request) => Effect.promise(() => handler(request));
     });
 
   const text = (response: Response) => Effect.promise(() => response.text());
@@ -1101,29 +1097,6 @@ layer(uiStore, { excludeTestServices: true })((it) => {
       yield* Fiber.interrupt(fiber);
       return second;
     });
-
-  it.layer(suiteLayer)("the /term route's checks", (it) => {
-    it.effect("refuses a foreign Origin with 403, and an address hc does not name with 400", () =>
-      Effect.gen(function* () {
-        const port = 7345;
-        const trusted = "http://127.0.0.1:17343";
-        const serve = yield* routesBehind({ ...serveGate(port), origins: [trusted] });
-        const term = (origin: string, address: string) =>
-          new Request(`http://127.0.0.1:${port}/term?t=${address}`, {
-            headers: {
-              host: `127.0.0.1:${port}`,
-              origin,
-              connection: "Upgrade",
-              upgrade: "websocket",
-              "sec-websocket-version": "13",
-              "sec-websocket-key": Buffer.from("foreman-ui-test").toString("base64"),
-            },
-          });
-        expect((yield* serve(term("http://example.com", "t1"))).status).toBe(403);
-        expect((yield* serve(term(trusted, "bad name"))).status).toBe(400);
-      }),
-    );
-  });
 
   it.layer(suiteLayer)("Pipeline and Queue streams", (it) => {
     it.effect("Pipeline sends again when the pipelines file changes", () =>

@@ -79,7 +79,7 @@ export const fixtureReading = (): Published => {
       fixtureRow("attention", "ts-ask", "needs you  Land the page", ["adopt"]),
       fixtureRow("landed", "ts-old", "Read the store once", []),
     ],
-    // One queued task the plan holds on a spent account, so the floor shows a stall.
+    // One queued task the plan holds on a spent account, so a reading holds a stall.
     placements: [
       {
         key: "ts-spent",
@@ -189,8 +189,6 @@ export const startFixtureServer = async (options?: {
   readonly port?: number;
   readonly trustedOrigins?: ReadonlyArray<string>;
   readonly page?: boolean;
-  /** The reading the server holds; the fixture reading when absent. */
-  readonly reading?: Published;
 }): Promise<FixtureServer> => {
   const folder = mkdtempSync(join(tmpdir(), "foreman-ui-fixtures-"));
   process.env["FOREMAN_PIPELINES"] = join(folder, "pipelines.json");
@@ -250,7 +248,7 @@ export const startFixtureServer = async (options?: {
     `).pipe(Effect.provide(store)),
   );
 
-  const reading = options?.reading ?? fixtureReading();
+  const reading = fixtureReading();
   const readings = Layer.effect(ReadingsRef, SubscriptionRef.make(reading));
   const services = Layer.mergeAll(
     Records.layer,
