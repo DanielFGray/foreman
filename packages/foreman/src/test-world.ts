@@ -43,8 +43,21 @@ export const openWorld = (): World => {
   return { id, session: `test-${id}`, scratch, volumesBefore };
 };
 
+/** The store and config variables a test process must not inherit from the operator. */
+const STORE_VARIABLES = [
+  "FOREMAN_POLICY",
+  "FOREMAN_PIPELINES",
+  "FOREMAN_DRAFTS",
+  "FOREMAN_COMMANDS",
+  "FOREMAN_CONFIG",
+  "FOREMAN_FLOOR_LAYOUT",
+  "FOREMAN_STATE",
+];
+
 export const worldEnvironment = (world: World): Environment => ({
   ...Object.fromEntries(UNSET_FOR_WORLD.map((key) => [key, undefined])),
+  // A dispatched agent carries these from its operator, and a child of `foreman test-run` inherits them.
+  ...Object.fromEntries(STORE_VARIABLES.map((key) => [key, undefined])),
   HC_SESSION: world.session,
   FOREMAN_TEST_RUN: world.id,
   TMPDIR: join(world.scratch, "tmp"),
@@ -67,26 +80,13 @@ const WORLD_GIT_CONFIG = "[user]\n\tname = foreman test\n\temail = test@example.
 
 const gitConfigOf = (scratch: string): string => join(scratch, "gitconfig");
 
-/** The store and config variables a test process must not inherit from the operator. */
-const STORE_VARIABLES = [
-  "FOREMAN_POLICY",
-  "FOREMAN_PIPELINES",
-  "FOREMAN_DRAFTS",
-  "FOREMAN_COMMANDS",
-  "FOREMAN_CONFIG",
-  "FOREMAN_FLOOR_LAYOUT",
-  "FOREMAN_STATE",
-];
-
 /**
  * Opens a world and makes this process use it: the variables of
- * `worldEnvironment` are set and the operator's store variables removed. The
- * bun preload and the vitest global setup both call it, and each process
- * calls it once.
+ * `worldEnvironment` are set, and the operator's store variables removed. The
+ * vitest global setup calls it, once per process.
  */
 export const enterWorld = (): World => {
   const world = openWorld();
-  for (const key of STORE_VARIABLES) delete process.env[key];
   applyEnvironment(worldEnvironment(world));
   return world;
 };

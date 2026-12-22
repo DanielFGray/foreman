@@ -31,6 +31,13 @@ describe("worldEnvironment", () => {
     expect(env.XDG_STATE_HOME).toBe("/s/state");
   });
 
+  test("removes the operator's store variables, so a child of test-run reads the world's stores", () => {
+    const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
+    const env = worldEnvironment(world);
+    expect(env.FOREMAN_STATE).toBeUndefined();
+    expect(env.FOREMAN_POLICY).toBeUndefined();
+  });
+
   test("gives git a config of the world's own, so the operator's hooks never reach a scratch repo", () => {
     const world = { id: "abc", session: "test-abc", scratch: "/s", volumesBefore: null };
     const env = worldEnvironment(world);
