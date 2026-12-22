@@ -367,7 +367,6 @@ const kept = Argument.String("kept").pipe(
   Argument.withDescription("The open question that asks the same thing and stays"),
 );
 
-/** Merges one question into another that asks the same thing (`mergeQuestion`). */
 export const mergeQuestionCommand = Command.make("merge-question", { duplicate, kept }, (args) =>
   Effect.gen(function* () {
     const moved = yield* mergeQuestion(yield* Tracker, args.duplicate, args.kept);

@@ -87,7 +87,7 @@ export const projectServices = Layer.merge(Repository.Default, HcFleet);
 export const storeServices = Layer.mergeAll(Records.layer, settingsLayer, Registry.layerSql).pipe(
   Layer.provideMerge(Paths.layer),
   Layer.provideMerge(BunServices.layer),
-  Layer.provide(store),
+  Layer.provideMerge(store),
   Layer.provide(Logins.layer),
 );
 

@@ -49,7 +49,9 @@ reason (`prompts/checkup.md`).
 `foreman merge-question <duplicate> <kept>` makes the writes
 (`src/merge-question.ts`). Each waiting task moves to the kept question and gets
 a log entry that names it, so its next agent finds the answer. The duplicate is
-canceled with a pointer. It may be in another project than the kept question, as
+canceled with a pointer. The writes are one transaction, and the store refuses a
+later block on a canceled question, so an agent cannot attach to the duplicate
+and go on unheld. It may be in another project than the kept question, as
 may the waiting tasks. The command works for the tasks tracker only: the GitHub
 and Linear reads list one project's edges, so a move would release the tasks
 they miss.

@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
-import type { TrackerError } from "./errors.ts";
-import { Refused } from "./errors.ts";
+import { SqlClient } from "effect/sql";
+import { Refused, TrackerError } from "./errors.ts";
 import type { Tracker } from "./tracker.ts";
 
 /**
@@ -9,20 +9,20 @@ import type { Tracker } from "./tracker.ts";
  * on their log, and `duplicate` is canceled. Whether the two ask the same thing
  * is the caller's judgement.
  *
- * Each task gets its new edge before it loses the old one, and the cancel goes
- * last, because a canceled task blocks nothing: a failure part way leaves every
- * waiting task held, and the same call again finishes the merge. A task that
- * starts waiting for `duplicate` during the call is not moved.
+ * The merge is one transaction on the tasks store, which takes the write lock:
+ * another process cannot attach a task between the read of the waiting tasks
+ * and the cancel, and a failure writes nothing. A later attach to `duplicate`
+ * is refused by the store.
  */
 export const mergeQuestion = (
   tracker: Pick<
     Tracker["Service"],
-    "lookup" | "logs" | "log" | "blocks" | "unblock" | "dependents" | "cancel"
+    "lookup" | "log" | "blocks" | "unblock" | "dependents" | "cancel"
   >,
   duplicate: string,
   kept: string,
-): Effect.Effect<ReadonlyArray<string>, TrackerError | Refused> =>
-  Effect.gen(function* () {
+): Effect.Effect<ReadonlyArray<string>, TrackerError | Refused, SqlClient.SqlClient> => {
+  const writes = Effect.gen(function* () {
     const refuse = (detail: string) => new Refused({ detail });
     const unresolvedQuestion = (id: string) =>
       Effect.gen(function* () {
@@ -35,27 +35,35 @@ export const mergeQuestion = (
         }
         return task;
       });
-    /** Logs `entry` unless the log holds it, so a repeated merge adds no copy. */
-    const logOnce = (id: string, entry: string) =>
-      Effect.gen(function* () {
-        if ((yield* tracker.logs(id)).some((log) => log.message === entry)) return;
-        yield* tracker.log(id, entry);
-      });
-
     if (duplicate === kept) return yield* refuse("a question cannot be merged into itself");
     const merged = yield* unresolvedQuestion(duplicate);
     const survivor = yield* unresolvedQuestion(kept);
     const waiting = yield* tracker.dependents(duplicate);
     for (const task of waiting) {
       yield* tracker.blocks(kept, task);
-      yield* logOnce(
+      yield* tracker.log(
         task,
         `The question ${duplicate} is merged into ${kept}. Read the answer on ${kept}.`,
       );
       yield* tracker.unblock(duplicate, task);
     }
-    yield* logOnce(kept, `Merged ${duplicate} into this question: ${merged.title}`);
-    yield* logOnce(duplicate, `Merged into ${kept}: ${survivor.title}`);
+    yield* tracker.log(kept, `Merged ${duplicate} into this question: ${merged.title}`);
+    yield* tracker.log(duplicate, `Merged into ${kept}: ${survivor.title}`);
     yield* tracker.cancel(duplicate);
     return waiting;
   });
+  return Effect.gen(function* () {
+    // Only a tracker that lists a question's waiting tasks is in the store the
+    // transaction covers. Ask before any write: `duplicate` alone does not say
+    // where `kept` lives.
+    yield* tracker.dependents(kept);
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql
+      .withTransaction(writes)
+      .pipe(
+        Effect.catchTag("SqlError", (cause) =>
+          Effect.fail(new TrackerError({ command: "merge-question", detail: String(cause) })),
+        ),
+      );
+  });
+};

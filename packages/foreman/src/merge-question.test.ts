@@ -1,11 +1,12 @@
+import { Database } from "bun:sqlite";
 import { expect, layer } from "@effect/vitest";
-import { Effect, Option } from "effect";
-import { Tasks } from "tasks";
+import { Effect, Layer, Option } from "effect";
+import { connectionAt, Tasks } from "tasks";
 import { TrackerError } from "./errors.ts";
 import { mergeQuestion } from "./merge-question.ts";
-import { DEFAULT_POLICY } from "./policy.ts";
+import { DEFAULT_POLICY, setProjectTracker } from "./policy.ts";
 import { ScratchStore } from "./scratch-store.ts";
-import { routeByProject, TasksTracker } from "./tracker.ts";
+import { type Adapter, routeByProject, TasksTracker } from "./tracker.ts";
 
 const setup = Effect.gen(function* () {
   const local = yield* TasksTracker;
@@ -37,7 +38,10 @@ const setup = Effect.gen(function* () {
 
 const down = () => Effect.fail(new TrackerError({ command: "write", detail: "no answer" }));
 
-layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })("mergeQuestion", (it) => {
+// The merge opens its transaction on the connection the tracker writes on.
+const connected = (file: string) => Tasks.layerSql.pipe(Layer.provideMerge(connectionAt(file)));
+
+layer(ScratchStore.with(connected), { excludeTestServices: true })("mergeQuestion", (it) => {
   it.effect("moves the edges of every project, points both ways and cancels", () =>
     Effect.gen(function* () {
       const { tracker, asked, stateOf } = yield* setup;
@@ -67,7 +71,7 @@ layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })("mergeQue
   );
 
   for (const write of ["blocks", "log", "unblock", "cancel"] as const) {
-    it.effect(`holds the waiting task when ${write} fails, and a retry finishes`, () =>
+    it.effect(`writes nothing when ${write} fails, and a retry finishes`, () =>
       Effect.gen(function* () {
         const { tracker, asked, stateOf } = yield* setup;
         const kept = yield* asked("alpha", `${write} kept?`);
@@ -102,6 +106,62 @@ layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })("mergeQue
       expect(yield* stateOf(dup.question)).toMatchObject({ status: "open", logs: [] });
       expect(yield* stateOf(dup.task)).toMatchObject({ blocked: true, logs: [] });
       expect((yield* stateOf(kept.question)).logs).toEqual([]);
+    }),
+  );
+
+  it.effect("lets no other connection attach a task between the read and the cancel", () =>
+    Effect.gen(function* () {
+      const { tracker, add, asked, stateOf } = yield* setup;
+      const kept = yield* asked("alpha", "raced kept?");
+      const dup = yield* asked("alpha", "raced dup?");
+      const late = yield* add("alpha", "late waiter");
+      const other = new Database((yield* ScratchStore).file);
+      const attach = () =>
+        other.run("INSERT INTO deps (item_id, depends_on) VALUES (?, ?)", [late, dup.question]);
+      let refused = "";
+      const raced = {
+        ...tracker,
+        cancel: (id: string) =>
+          Effect.suspend(() => {
+            try {
+              attach();
+            } catch (error) {
+              refused = String(error);
+            }
+            return tracker.cancel(id);
+          }),
+      };
+
+      yield* mergeQuestion(raced, dup.question, kept.question);
+      other.close();
+
+      expect(refused).toContain("locked");
+      const after = yield* Effect.flip(tracker.blocks(dup.question, late));
+      expect(after.message).toContain("is a canceled question");
+      expect((yield* stateOf(late)).logs).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a kept question of a tracker it cannot merge into, and writes nothing", () =>
+    Effect.gen(function* () {
+      const { asked, stateOf } = yield* setup;
+      const dup = yield* asked("alpha", "local dup?");
+      const local = yield* TasksTracker;
+      const { dependents: _, unblock: __, ...remote } = local;
+      const written: Array<string> = [];
+      const github: Adapter = {
+        ...remote,
+        log: (id) => Effect.sync(() => void written.push(id)),
+      };
+      const tracker = routeByProject(
+        { tasks: local, github, linear: github },
+        Effect.succeed(setProjectTracker(DEFAULT_POLICY, "beta", "github")),
+      );
+
+      const refused = yield* Effect.flip(mergeQuestion(tracker, dup.question, "beta#7"));
+      expect(refused.message).toContain("does not support dependents");
+      expect(written).toEqual([]);
+      expect(yield* stateOf(dup.question)).toMatchObject({ status: "open", logs: [] });
     }),
   );
 
