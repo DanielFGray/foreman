@@ -13,7 +13,12 @@ import { Effect, Fiber, Layer, Schedule, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { DEFAULT_PLUGIN_PORT } from "foreman/plugin-status-contract";
 import { type Frame, PluginContract } from "foreman-plugins/contract";
-import { makeWebRenderer, type TerminalCard, type WebRenderer } from "./web-renderer.ts";
+import {
+  type Emit,
+  makeWebRenderer,
+  type TerminalCard,
+  type WebRenderer,
+} from "trellis/panels/dom";
 
 /** The plugin host's WebSocket, on the page's host name at the host's port. */
 export const pluginHostUrl = (location: Pick<Location, "hostname" | "protocol">): string =>
@@ -25,7 +30,7 @@ interface Panel {
   readonly renderer: WebRenderer;
 }
 
-type Send = (view: string, node: number, event: string, payload: Record<string, unknown>) => void;
+type Send = (view: string, ...event: Parameters<Emit>) => void;
 
 /**
  * Starts the HUD in `container`. While the host is down it retries each
@@ -49,8 +54,7 @@ export const startHud = (container: HTMLElement, url: string, card: TerminalCard
     const body = document.createElement("div");
     body.className = "hud-body";
     element.append(header, body);
-    const emit = (node: number, event: string, payload: Record<string, unknown>) =>
-      send(frame.view, node, event, payload);
+    const emit: Emit = (node, event, payload) => send(frame.view, node, event, payload);
     if (frame.closable) {
       const close = document.createElement("button");
       close.type = "button";

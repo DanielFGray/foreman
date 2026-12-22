@@ -6,13 +6,7 @@
 import { describe, expect, it } from "vitest";
 import type { Op } from "foreman-plugins/contract";
 import { layoutTags, leafTags, textParents, type TagName } from "foreman-plugins/vocabulary";
-import {
-  chordOf,
-  makeWebRenderer,
-  paintedTags,
-  painters,
-  type Emit,
-} from "../../src/plugin/web-renderer.ts";
+import { chordOf, makeWebRenderer, paintedTags, painters, type Emit } from "trellis/panels/dom";
 
 const vocabulary = [...layoutTags, ...textParents, ...leafTags].sort();
 
@@ -22,7 +16,7 @@ const noCard = () => ({ element: document.createElement("div"), dispose: () => {
 const mount = () => {
   const root = document.createElement("div");
   document.body.replaceChildren(root);
-  const events: Array<{ node: number; event: string; payload: Record<string, unknown> }> = [];
+  const events: Array<{ node: number; event: string; payload: unknown }> = [];
   const emit: Emit = (node, event, payload) => events.push({ node, event, payload });
   const renderer = makeWebRenderer(root, { emit, card: noCard });
   return { root, events, renderer };

@@ -1,14 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { BunHttpServer, BunServices, BunSocket } from "@effect/platform-bun";
+import { BunSocket } from "@effect/platform-bun";
 import { Duration, Effect, Fiber, Layer, Queue, Stream } from "effect";
-import { HttpRouter } from "effect/http";
-import { RpcClient, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
-import type { FactoryView } from "foreman/factory-view";
-import { Factory } from "foreman/ui-contract";
-import { layerUiSerialization } from "foreman/ui-serialization";
+import { RpcClient, RpcSerialization } from "effect/rpc";
 import { type Frame, PluginContract } from "./contract.ts";
 import { foremanClient } from "./foreman-client.ts";
 import { makePluginHost, type PluginHost } from "./plugin-host.ts";
+import { fakeServe, reading } from "./serve-fixture.ts";
 import { pluginServer } from "./server.ts";
 import { Waiting } from "../plugins/agent-attention/attention.ts";
 import needsYou from "../plugins/needs-you/index.ts";
@@ -19,47 +16,6 @@ import { HANG_GUARD, waitFor, listening } from "foreman/test-wait";
 // serve may be listening there.
 const SERVE_PORT = 17441;
 const PLUGIN_PORT = 17442;
-
-const reading = (texts: ReadonlyArray<string>): FactoryView => ({
-  observedAt: null,
-  dispatcher: null,
-  mode: "running",
-  slots: 1,
-  slotStalls: [],
-  running: 0,
-  availableMemory: null,
-  power: null,
-  lanes: [],
-  boxes: [],
-  links: [],
-  alerts: texts.map((text, i) => ({
-    scope: "task",
-    key: `t${i}`,
-    project: i === 0 ? "foreman" : null,
-    text,
-    detail: null,
-    actions: [],
-  })),
-  meters: [],
-  heavy: { slots: 1, running: [], waiting: [], commands: [] },
-});
-
-/** A stand-in for foreman serve: only the Factory stream of its UI contract, one reading. */
-const fakeServe = (view: FactoryView) => {
-  const group = RpcGroup.make(Factory);
-  return HttpRouter.serve(
-    RpcServer.layerHttp({ group, path: "/rpc", protocol: "websocket" }).pipe(
-      Layer.provide(layerUiSerialization),
-      Layer.provide(
-        group.toLayer({ Factory: () => Stream.concat(Stream.make(view), Stream.never) }),
-      ),
-    ),
-    { disableLogger: true },
-  ).pipe(
-    Layer.provide(BunHttpServer.layer({ hostname: "127.0.0.1", port: SERVE_PORT })),
-    Layer.provide(BunServices.layer),
-  );
-};
 
 const canvasClient = RpcClient.layerProtocolSocket().pipe(
   Layer.provide(BunSocket.layerWebSocket(`ws://127.0.0.1:${PLUGIN_PORT}/rpc`)),
@@ -125,7 +81,7 @@ describe("the plugin host against a serve that goes away and comes back", () => 
 
           // Serve comes up: the view opens and fills with foreman's list.
           const firstServe = yield* Effect.forkChild(
-            Layer.launch(fakeServe(reading(["decide this", "unowned"]))),
+            Layer.launch(fakeServe(SERVE_PORT, reading(["decide this", "unowned"]))),
           );
           const opened = yield* until((f) => (f._tag === "Opened" ? f : undefined));
           expect(opened.slot).toBe("hud.left");
@@ -171,7 +127,9 @@ describe("the plugin host against a serve that goes away and comes back", () => 
           ).toBe(false);
 
           // Serve comes back: the plugin activates again, under a new view id.
-          const secondServe = yield* Effect.forkChild(Layer.launch(fakeServe(reading(["again"]))));
+          const secondServe = yield* Effect.forkChild(
+            Layer.launch(fakeServe(SERVE_PORT, reading(["again"]))),
+          );
           const reopened = yield* until((f) => (f._tag === "Opened" ? f : undefined));
           expect(reopened.view).not.toBe(opened.view);
           yield* until((f) =>

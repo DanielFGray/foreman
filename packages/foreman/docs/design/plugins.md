@@ -9,6 +9,14 @@ every vocabulary tag in its `.hud` column (`packages/foreman-ui/src/plugin/hud.t
 placement beyond the HUD column are not built. The work is filed under the
 web-floor epic.
 
+The vocabulary, the WireHost and the web renderer come from trellis, a plugin
+kernel that knows nothing of foreman (`vendor/`). A program that runs plugins on
+trellis can also run foreman's: `packages/foreman-plugins/trellis` holds the
+connection to `foreman serve` and the top bar as such plugins. They share
+their code with the plugins of this host, which are not moved yet. A program
+that draws no floor has no use for the floor's Commands, so a trellis panel
+issues none.
+
 ## Goal
 
 foreman has two front ends: a herdr-app layout (`packages/foreman-herdr`,
@@ -19,7 +27,7 @@ front end's own terminals, writes a plugin, and it appears while they work.
 
 - **One vocabulary, two renderers.** A tag lands in every renderer or in
   none, and a test compares each renderer's tags with the vocabulary. The web
-  renderer (`packages/foreman-ui/src/plugin/web-renderer.ts`) turns each tag
+  renderer (`trellis/panels/dom`) turns each tag
   into DOM. Its `terminal` is an xterm.js card fed by the UI server's `/term`
   stream, and its `badge` is an element the card does not yet place.
 - **Known limits of the web renderer and HUD client.** Each one is a limit of
@@ -339,7 +347,7 @@ sends `Floor` or `Camera` yet; until one does, `canvas.floor` stays empty and
 The `key` element binds a chord (`ctrl+k`, `escape`; modifiers in the order
 `ctrl`, `alt`, `shift`, `meta`, then one key, matched exactly) and sends
 `press`. It draws nothing, and the binding lives as long as the element does.
-In `packages/foreman-ui/src/plugin/web-renderer.ts`, each `key` listens on
+In `trellis/panels/dom`, each `key` listens on
 `document` `keydown` and skips events whose target is inside `[data-terminal]`.
 
 ### Drawing

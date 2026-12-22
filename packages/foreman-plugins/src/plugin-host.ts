@@ -33,16 +33,16 @@ import {
   SubscriptionRef,
 } from "effect";
 import type { PluginPhase, PluginStatus } from "foreman/plugin-status";
+import { service, type Service } from "trellis";
 import type { CanvasCommand } from "./contract.ts";
 import type { Slot, ViewSpec } from "./views.ts";
 
-/** A service a plugin may provide and another may inject. `S` is its value. */
-export interface PluginService<S> {
-  readonly key: string;
-  readonly _service?: (_: never) => S;
-}
-
-export const pluginService = <S>(key: string): PluginService<S> => ({ key });
+/**
+ * A service a plugin may provide and another may inject. It is trellis's, so
+ * the plugins of this host and those of a trellis program name one key.
+ */
+export type PluginService<S> = Service<S>;
+export const pluginService = service;
 
 type Injects = Readonly<Record<string, PluginService<any>>>;
 type Injected<I extends Injects> = { readonly [K in keyof I]: ServiceOf<I[K]> };
