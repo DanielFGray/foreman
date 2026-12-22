@@ -32,9 +32,13 @@ in that checkout's space. It carries `fm.fleet` and `fm.checkup` and no
 nothing else the operator writes (`docs/design/policy-scopes.md`, "Writes"). It
 is no task's worker, so it holds no slot and settle never ends it.
 
-The `fm.checkup` label is the grant's marker, not a second one: the day is its
-value, and the role follows from the label. `fm.role` is for a task's agents
-and is not set on this terminal.
+Foreman reads the terminal as the checkup by this shape, and by nothing else:
+a fleet terminal (`fm.fleet`) that carries the checkup label (`fm.checkup`,
+whose value is the day) and no task label (`fm.task`) and no role label
+(`fm.role`). Any other fleet terminal on the caller's chain of parents is a
+worker, and a worker anywhere on the chain wins. The walk is `callerRole` in
+`src/hc.ts`. A task's terminal therefore stays a worker even when someone adds
+the checkup label to it.
 
 The checkup agent runs the `foreman` on the operator's PATH, which is the same
 binary as the operator's own shell. Its policy writes therefore carry no schema

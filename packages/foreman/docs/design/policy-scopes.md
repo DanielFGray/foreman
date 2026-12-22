@@ -59,11 +59,12 @@ before the file is read, so a refused write leaves the file as it was. The
 caller is `Fleet.callerRole`:
 
 - `operator`: any process outside a fleet terminal, including `serve` and the UI server.
-- `checkup`: the morning checkup's terminal, which carries the fleet label and
-  the `fm.checkup` label.
-- `worker`: a task's agent, or a helper it started. A worker's terminal anywhere
-  on the chain of parents wins over a checkup label, so a helper cannot claim
-  the checkup's grant.
+- `checkup`: a fleet terminal with the `fm.checkup` label and no `fm.task` or
+  `fm.role` label. Nothing else reads as the checkup.
+- `worker`: any other fleet terminal on the chain of parents, including a task's
+  agent or a helper it started. A worker anywhere on the chain wins, and a task
+  or role label makes a terminal a worker whatever else it carries, so labels
+  cannot buy the checkup's grant.
 
 | Write | Admits |
 | --- | --- |

@@ -631,15 +631,22 @@ export function hcFleetOver() {
           // its own, so the terminals that started the caller are asked too.
           // The walk stops at a terminal hc reports no parent for, and at one
           // already asked, so a cycle hc might report cannot loop it.
-          // It reads the whole chain: a worker's terminal anywhere on it wins,
-          // so a helper that carries the checkup label cannot pass as the checkup.
+          // The walk reads the whole chain. Labels are free to set, so the
+          // checkup is recognised only by its own shape: a fleet terminal with
+          // the checkup label and no task or role label. Any other fleet
+          // terminal on the chain, a task's terminal included, is a worker, and
+          // a worker anywhere on the chain wins.
           const asked = new Set<string>();
           let checkup = false;
           for (let next = Option.getOrNull(address); next !== null && !asked.has(next);) {
             asked.add(next);
             const terminal = yield* call(Terminal, "caller", "terminal.get", { terminal: next });
             if (terminal.labels[FLEET] !== undefined) {
-              if (terminal.labels[CHECKUP_LABEL] === undefined) return "worker" as const;
+              const isCheckup =
+                terminal.labels[CHECKUP_LABEL] !== undefined &&
+                terminal.labels[TASK] === undefined &&
+                terminal.labels[ROLE] === undefined;
+              if (!isCheckup) return "worker" as const;
               checkup = true;
             }
             next = terminal.parent ?? null;

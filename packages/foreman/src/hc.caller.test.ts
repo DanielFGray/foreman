@@ -129,6 +129,28 @@ describe("HcFleet.callerRole", () => {
     }),
   );
 
+  it.live("a task's terminal is a worker even when it also carries the checkup label", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<Record<string, string>> = [
+        { "fm.fleet": "foreman", "fm.task": "ts-1", "fm.checkup": "2026-12-21" },
+        {
+          "fm.fleet": "foreman",
+          "fm.task": "ts-1",
+          "fm.role": "author",
+          "fm.checkup": "2026-12-21",
+        },
+        { "fm.fleet": "foreman", "fm.role": "review", "fm.checkup": "2026-12-21" },
+      ];
+      for (const labels of cases) {
+        const { exit } = yield* ask(
+          { HC_TERMINAL_ID: "t9" },
+          JSON.stringify({ result: terminal(labels) }),
+        );
+        expect(exit).toEqual(Exit.succeed("worker"));
+      }
+    }),
+  );
+
   it.live("a terminal whose parents carry no fleet label is the operator's", () =>
     Effect.gen(function* () {
       const { exit, ran } = yield* ask(

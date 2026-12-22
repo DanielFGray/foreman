@@ -140,8 +140,9 @@ export class Fleet extends Context.Service<
      * Starts the day's checkup: a Claude agent in the checkout, unless a
      * terminal of that day's checkup is on record.
      *
-     * The terminal carries the fleet label and the checkup label, so its
-     * `callerRole` is `checkup`. It has no task label, so it is nobody's worker
+     * The terminal carries the fleet label and the checkup label and no task or
+     * role label, so its `callerRole` is `checkup`. Having no task label, it is
+     * nobody's worker and holds no slot. It has no task label, so it is nobody's worker
      * and holds no slot.
      */
     readonly checkup: (options: CheckupOptions) => Effect.Effect<IntakeResult, FleetError>;
@@ -188,9 +189,10 @@ export class Fleet extends Context.Service<
      * A worker may file tasks but never start an agent. A process outside the
      * multiplexer is the operator's. A terminal the multiplexer cannot describe
      * is an error, never the operator, so a caller is not let through by a
-     * question nobody answered. A worker's terminal wins over a checkup label on
-     * the same chain, so a worker cannot claim the checkup's grant by labelling
-     * its helper.
+     * question nobody answered. A terminal that also carries a task or role
+     * label is a worker whatever else it is labelled, so a worker cannot claim
+     * the checkup's grant by adding the checkup label to its own terminal or to
+     * a helper it starts.
      */
     readonly callerRole: Effect.Effect<CallerRole, FleetError>;
 
