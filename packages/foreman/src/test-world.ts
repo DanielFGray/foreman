@@ -38,7 +38,7 @@ export const openWorld = (): World => {
   const volumesBefore = dockerVolumeNames();
   const id = randomBytes(5).toString("hex");
   const scratch = mkdtempSync(join(tmpdir(), `foreman-test-${id}-`));
-  for (const dir of ["tmp", "config", "data", "state"]) mkdirSync(join(scratch, dir));
+  for (const dir of ["home", "tmp", "config", "data", "state"]) mkdirSync(join(scratch, dir));
   writeFileSync(gitConfigOf(scratch), WORLD_GIT_CONFIG);
   return { id, session: `test-${id}`, scratch, volumesBefore };
 };
@@ -60,6 +60,8 @@ export const worldEnvironment = (world: World): Environment => ({
   ...Object.fromEntries(STORE_VARIABLES.map((key) => [key, undefined])),
   HC_SESSION: world.session,
   FOREMAN_TEST_RUN: world.id,
+  // In the scratch, so no path foreman reads is under the operator's home, whatever TMPDIR the run inherits.
+  HOME: join(world.scratch, "home"),
   TMPDIR: join(world.scratch, "tmp"),
   TASKS_DB: join(world.scratch, "tasks.db"),
   XDG_CONFIG_HOME: join(world.scratch, "config"),

@@ -25,6 +25,7 @@ describe("worldEnvironment", () => {
     expect(env.HC_SESSION).toBe("test-abc");
     expect(env.FOREMAN_TEST_RUN).toBe("abc");
     expect(env.TMPDIR).toBe("/s/tmp");
+    expect(env.HOME).toBe("/s/home");
     expect(env.XDG_CONFIG_HOME).toBe("/s/config");
     expect(env.XDG_DATA_HOME).toBe("/s/data");
     expect(env.FOREMAN_WORKTREES).toBe("/s/worktrees");
