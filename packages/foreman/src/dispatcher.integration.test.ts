@@ -1456,7 +1456,7 @@ describe("a question a recorded decision covers", () => {
       world.logs.push([decided.id, "Operator decision: Use sqlite."]);
       let asked = 0;
       const judge = Layer.succeed(DecisionJudge, {
-        judge: () => Effect.sync(() => (asked++, { match: decided.id, quote: "Use sqlite." })),
+        judge: () => Effect.sync(() => (asked++, { match: decided.id })),
       });
 
       const layers = () =>
@@ -1529,7 +1529,7 @@ describe("a question a recorded decision covers", () => {
       world.logs.push([decided.id, "Operator decision: Use sqlite."]);
       let asked = 0;
       const judge = Layer.succeed(DecisionJudge, {
-        judge: () => Effect.sync(() => (asked++, { match: null, quote: "" })),
+        judge: () => Effect.sync(() => (asked++, { match: null })),
       });
       const layers = layerFor(world, undefined, undefined, undefined, undefined, undefined, judge);
       const ticked = Dispatcher.use((dispatcher) => dispatcher.tick);

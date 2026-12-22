@@ -74,8 +74,9 @@ export const choicesOf = (names: ReadonlyArray<string>, hold?: string): Readonly
   });
 
 /**
- * The command-card offers of every token on the floor: one per row action,
- * run as a `TaskAction` call through `runner`.
+ * The command-card offers of every token on the floor, and of the alerts whose
+ * actions no token carries: a protected hold, and an overrule of a closed
+ * question. One per row action, run as a `TaskAction` call through `runner`.
  */
 export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyArray<Offer> => {
   const offers = (id: string, project: string, names: ReadonlyArray<string>, hold?: string) =>
@@ -100,8 +101,10 @@ export const offersOf = (view: FactoryView, runner: TaskActionRunner): ReadonlyA
     ...view.boxes.flatMap((box) =>
       box.tokens.flatMap((token) => offers(token.key, token.project, token.actions)),
     ),
-    ...view.alerts.flatMap(({ key, project, actions, protectedHold }) =>
-      key !== null && project !== null && protectedHold !== undefined
+    ...view.alerts.flatMap(({ scope, key, project, actions, protectedHold }) =>
+      key !== null &&
+      project !== null &&
+      (protectedHold !== undefined || (scope !== "task" && actions.includes("overrule")))
         ? offers(key, project, actions, protectedHold)
         : [],
     ),

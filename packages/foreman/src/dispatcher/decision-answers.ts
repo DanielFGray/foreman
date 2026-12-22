@@ -3,7 +3,8 @@
  * check each tick starts, the rows that show an answer, and taking one back
  * (`docs/design/chief-of-staff.md`). Only the tasks tracker takes part.
  */
-import { Cache, Effect, FiberHandle, Option } from "effect";
+import { Effect, FiberHandle, Option } from "effect";
+import type { Item } from "tasks";
 import { SqlClient } from "effect/sql";
 import {
   answeredFrom,
@@ -28,6 +29,7 @@ export const makeDecisionAnswers = Effect.gen(function* () {
   const judge = yield* DecisionJudge;
   const { checking } = yield* DispatcherState;
 
+  /** The questions of each project that takes part, one list a project. */
   const questionsIn = (projects: Projects, policy: Policy) =>
     Effect.forEach(
       projects.filter((project) => trackerOf(policy, project.name) === "tasks"),
@@ -38,27 +40,29 @@ export const makeDecisionAnswers = Effect.gen(function* () {
             Effect.catch((error) =>
               Effect.logWarning(
                 `reading ${project.name}'s questions failed: ${error.message}`,
-              ).pipe(Effect.as([])),
+              ).pipe(Effect.as<ReadonlyArray<Item>>([])),
             ),
           ),
-    ).pipe(Effect.map((perProject) => perProject.flat()));
+    );
 
   const checkOpen = (projects: Projects, policy: Policy) =>
     Effect.gen(function* () {
       // A paused project takes no step, though its rows are still read.
       const running = projects.filter((project) => !policy.projects[project.name]?.paused);
-      const open = (yield* questionsIn(running, policy)).filter(isOpenQuestion);
-      // Read once a project for the whole check, and only when a question needs it.
-      const read = yield* Cache.make({
-        capacity: Number.POSITIVE_INFINITY,
-        lookup: (project: string) => decisionsIn(tracker, project),
-      });
-      yield* Effect.forEach(open, (question) =>
-        answerFromDecision(tracker, question.id, (project) => Cache.get(read, project)).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning(`checking ${question.id} against decisions failed: ${error.message}`),
-          ),
-        ),
+      yield* Effect.forEach(yield* questionsIn(running, policy), (questions) =>
+        Effect.gen(function* () {
+          // Read once a project for the whole check, and only when a question needs it.
+          const decisions = yield* Effect.cached(decisionsIn(tracker, questions));
+          yield* Effect.forEach(questions.filter(isOpenQuestion), (question) =>
+            answerFromDecision(tracker, question.id, decisions).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  `checking ${question.id} against decisions failed: ${error.message}`,
+                ),
+              ),
+            ),
+          );
+        }),
       );
     }).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
@@ -72,9 +76,9 @@ export const makeDecisionAnswers = Effect.gen(function* () {
    * spent and the row goes.
    */
   const rows = Effect.fnUntraced(function* (projects: Projects, policy: Policy) {
-    const answered = (yield* questionsIn(projects, policy)).filter(
-      (question) => question.status === "done" && answeredFrom(question) !== undefined,
-    );
+    const answered = (yield* questionsIn(projects, policy))
+      .flat()
+      .filter((question) => question.status === "done" && answeredFrom(question) !== undefined);
     const found = yield* Effect.forEach(answered, (question) =>
       Effect.gen(function* () {
         const waiting = yield* tracker.dependents(question.id);
@@ -83,6 +87,7 @@ export const makeDecisionAnswers = Effect.gen(function* () {
           (task) =>
             Option.isSome(task) && task.value.status !== "done" && task.value.status !== "canceled",
         );
+        if (!unfinished) return [];
         const item = yield* records.show(question.id);
         const row: Active = {
           task: item,
@@ -93,7 +98,7 @@ export const makeDecisionAnswers = Effect.gen(function* () {
             detail: `answered from decision ${answeredFrom(question)}`,
           },
         };
-        return unfinished ? [row] : [];
+        return [row];
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning(`reading who waits for ${question.id} failed: ${error.message}`).pipe(

@@ -6,6 +6,7 @@ import {
   answeredFrom,
   answerFromDecision,
   candidatesFor,
+  decisionsIn,
   overruleAnswer,
   provenBy,
   recordDecision,
@@ -45,7 +46,7 @@ const agreeing = () => {
     judge: (_question, decisions) =>
       Effect.sync(() => {
         seen.push(decisions);
-        return { match: decisions[0]?.task ?? null, quote: decisions[0]?.answer ?? "" };
+        return { match: decisions[0]?.task ?? null };
       }),
   };
   return { judge, seen };
@@ -114,7 +115,7 @@ layer(ScratchStore.with(connected), { excludeTestServices: true })("answer from 
       yield* recordDecision(tracker, earlier, "The parser license is MIT.");
       let calls = 0;
       const answers: ReadonlyArray<Judge["judge"]> = [
-        () => Effect.sync(() => ({ match: null, quote: "" })),
+        () => Effect.sync(() => ({ match: null })),
         () => Effect.fail(new JudgeError({ detail: "claude exited 1" })),
       ];
       for (const answer of answers) {
@@ -151,10 +152,109 @@ layer(ScratchStore.with(connected), { excludeTestServices: true })("answer from 
       expect(yield* stateOf(question)).toEqual({ status: "open", from: undefined, logs: [] });
     }),
   );
+
+  const deploy = (project: string, description: string) =>
+    Effect.gen(function* () {
+      const { tracker } = yield* setup;
+      return yield* tracker.add({
+        project,
+        title: "Deploy the service?",
+        description,
+        labels: ["question"],
+      });
+    });
+
+  it.effect("sends the earlier question's scope and logs the whole answer", () =>
+    Effect.gen(function* () {
+      const { tracker, stateOf } = yield* setup;
+      const earlier = yield* deploy("scope", "For staging only");
+      const answer = "Never deploy the service without approval.";
+      yield* recordDecision(tracker, earlier, answer);
+      const question = yield* deploy("scope", "For production only");
+      const { judge, seen } = agreeing();
+      yield* answerFromDecision(tracker, question).pipe(
+        Effect.provideService(DecisionJudge, judge),
+      );
+
+      expect(seen[0]).toEqual([
+        {
+          task: earlier,
+          question: "Deploy the service?",
+          description: "For staging only",
+          answer,
+        },
+      ]);
+      expect((yield* stateOf(question)).logs).toEqual([
+        `Answered from the operator's decision on ${earlier}: ${answer}`,
+      ]);
+    }),
+  );
+
+  it.effect("writes nothing when the question or the decision changes under the judge", () =>
+    Effect.gen(function* () {
+      const { tracker, stateOf } = yield* setup;
+      const changes: ReadonlyArray<
+        (question: string, source: string) => Effect.Effect<void, TrackerError>
+      > = [
+        (question) => tracker.edit(question, { title: "Delete all service data?" }),
+        (question) => tracker.edit(question, { description: "For production only" }),
+        (_, source) => tracker.reopen(source),
+        (_, source) => tracker.edit(source, { description: "For another machine" }),
+        (_, source) => tracker.log(source, "Operator decision: Do not deploy."),
+      ];
+      const cases = changes.flatMap((change) => [false, true].map((cache) => ({ change, cache })));
+      for (const [index, { change, cache }] of cases.entries()) {
+        const project = `stale-${index}`;
+        const source = yield* deploy(project, "");
+        yield* recordDecision(tracker, source, "Deploy the service.");
+        const question = yield* deploy(project, "");
+        // Read before the change, as the dispatcher's cached decisions are.
+        const read = yield* decisionsIn(tracker, yield* tracker.labeled(project, "question"));
+        const outcome = yield* answerFromDecision(
+          tracker,
+          question,
+          cache ? Effect.succeed(read) : undefined,
+        ).pipe(
+          Effect.provideService(DecisionJudge, {
+            judge: () => change(question, source).pipe(Effect.orDie, Effect.as({ match: source })),
+          }),
+        );
+        expect(Option.isNone(outcome)).toBe(true);
+        expect(yield* stateOf(question)).toEqual({ status: "open", from: undefined, logs: [] });
+      }
+    }),
+  );
+
+  it.effect("spends no model call on a proposed or draft question", () =>
+    Effect.gen(function* () {
+      const { tracker, stateOf } = yield* setup;
+      const earlier = yield* deploy("held", "");
+      yield* recordDecision(tracker, earlier, "Deploy the service.");
+      const { judge, seen } = agreeing();
+      for (const hold of [tracker.propose, tracker.draft]) {
+        const question = yield* deploy("held", "");
+        yield* hold(question);
+        for (const _ of [1, 2]) {
+          const refused = yield* answerFromDecision(tracker, question).pipe(
+            Effect.provideService(DecisionJudge, judge),
+            Effect.flip,
+          );
+          expect(refused._tag).toBe("Refused");
+        }
+        expect((yield* stateOf(question)).logs).toEqual([]);
+      }
+      expect(seen).toEqual([]);
+    }),
+  );
 });
 
 layer(Layer.empty)("decision rules", (it) => {
-  const decision = (task: string, answer: string) => ({ task, question: "q", answer });
+  const decision = (task: string, answer: string) => ({
+    task,
+    question: "q",
+    description: "",
+    answer,
+  });
 
   it.effect("checks only decisions that share words, at most five", () =>
     Effect.sync(() => {
@@ -164,13 +264,12 @@ layer(Layer.empty)("decision rules", (it) => {
     }),
   );
 
-  it.effect("accepts only a candidate quoted in its own words", () =>
+  it.effect("accepts only a candidate", () =>
     Effect.sync(() => {
       const candidates = [decision("ts-1", "Use sqlite.")];
-      expect(provenBy({ match: "ts-1", quote: "Use sqlite." }, candidates)?.task).toBe("ts-1");
-      expect(provenBy({ match: "ts-1", quote: "Use postgres." }, candidates)).toBeUndefined();
-      expect(provenBy({ match: "ts-1", quote: " " }, candidates)).toBeUndefined();
-      expect(provenBy({ match: "ts-2", quote: "Use sqlite." }, candidates)).toBeUndefined();
+      expect(provenBy({ match: "ts-1" }, candidates)?.task).toBe("ts-1");
+      expect(provenBy({ match: "ts-2" }, candidates)).toBeUndefined();
+      expect(provenBy({ match: null }, candidates)).toBeUndefined();
     }),
   );
 });

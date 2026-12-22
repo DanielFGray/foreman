@@ -8,6 +8,7 @@ import { SqlClient } from "effect/sql";
 import { Refused, TrackerError } from "./errors.ts";
 import { DecisionJudge, type Decision, type Verdict } from "./decision-judge.ts";
 import { valueOf } from "./records.ts";
+import type { Item } from "tasks";
 import type { Tracker } from "./tracker.ts";
 
 /** Starts the log line that records the operator's own answer to a question. */
@@ -28,7 +29,9 @@ export const isOpenQuestion = (item: {
   readonly labels: ReadonlyArray<string>;
   readonly status: string;
 }): boolean =>
-  item.labels.includes("question") && item.status !== "done" && item.status !== "canceled";
+  // The store closes a task only from these: a proposed or draft question cannot
+  // be answered yet, so a model call on it would be spent and repeated.
+  item.labels.includes("question") && (item.status === "open" || item.status === "in_progress");
 
 /**
  * The decisions worth a model check: those that share the most words with the
@@ -65,43 +68,44 @@ const wordsOf = (text: string): ReadonlySet<string> =>
     ),
   );
 
-/** The decision a verdict proves: it names a candidate and quotes its answer. */
+/** The candidate a verdict names. */
 export const provenBy = (
   verdict: Verdict,
   candidates: ReadonlyArray<Decision>,
-): Decision | undefined => {
-  const quote = verdict.quote.trim();
-  if (quote === "") return undefined;
-  return candidates.find(
-    (candidate) => candidate.task === verdict.match && candidate.answer.includes(quote),
-  );
-};
+): Decision | undefined => candidates.find((candidate) => candidate.task === verdict.match);
 
-/** The decisions the operator recorded on closed questions of one project. */
-export const decisionsIn = Effect.fnUntraced(function* (
-  tracker: Pick<Tracker["Service"], "labeled" | "logs">,
-  project: string,
-) {
-  const closed = (yield* tracker.labeled(project, "question")).filter(
-    (item) => item.status === "done",
+/** The decision the operator recorded on a question, while the question stays closed. */
+const decisionOn = Effect.fnUntraced(function* (tracker: Pick<Writes, "logs">, item: Item) {
+  if (!item.labels.includes("question") || item.status !== "done") return undefined;
+  const logs = yield* tracker.logs(item.id);
+  const line = logs.findLast((log) => log.message.startsWith(DECISION_LINE));
+  if (line === undefined) return undefined;
+  const decision: Decision = {
+    task: item.id,
+    question: item.title,
+    description: item.description,
+    answer: line.message.slice(DECISION_LINE.length),
+  };
+  return decision;
+});
+
+/** The decisions recorded among one project's questions. */
+export const decisionsIn = (tracker: Pick<Writes, "logs">, questions: ReadonlyArray<Item>) =>
+  Effect.forEach(questions, (item) => decisionOn(tracker, item)).pipe(
+    Effect.map((found) => found.filter((decision) => decision !== undefined)),
   );
-  const found = yield* Effect.forEach(closed, (item) =>
-    tracker.logs(item.id).pipe(
-      Effect.map((logs): ReadonlyArray<Decision> => {
-        const line = logs.findLast((log) => log.message.startsWith(DECISION_LINE));
-        return line === undefined
-          ? []
-          : [
-              {
-                task: item.id,
-                question: item.title,
-                answer: line.message.slice(DECISION_LINE.length),
-              },
-            ];
-      }),
-    ),
+
+/** Whether a decision read earlier is still recorded, word for word. */
+const stillRecorded = Effect.fnUntraced(function* (tracker: Writes, decision: Decision) {
+  const source = yield* tracker.lookup(decision.task);
+  if (Option.isNone(source)) return false;
+  const now = yield* decisionOn(tracker, source.value);
+  return (
+    now !== undefined &&
+    now.question === decision.question &&
+    now.description === decision.description &&
+    now.answer === decision.answer
   );
-  return found.flat();
 });
 
 type Writes = Pick<
@@ -176,7 +180,8 @@ export const recordDecision = (tracker: Writes, id: string, answer: string) =>
 export const answerFromDecision = <E = never, R = never>(
   tracker: Writes,
   id: string,
-  decisions?: (project: string) => Effect.Effect<ReadonlyArray<Decision>, E, R>,
+  /** The decisions of the question's project, when the caller already has its questions. */
+  decisions?: Effect.Effect<ReadonlyArray<Decision>, E, R>,
 ) =>
   Effect.gen(function* () {
     const question = yield* openQuestionNamed(tracker, id);
@@ -187,18 +192,20 @@ export const answerFromDecision = <E = never, R = never>(
     if (checked) return Option.none<string>();
     const candidates = candidatesFor(
       `${question.title} ${question.description}`,
-      yield* decisions === undefined
-        ? decisionsIn(tracker, question.project)
-        : decisions(question.project),
+      yield* (
+        decisions ??
+          tracker
+            .labeled(question.project, "question")
+            .pipe(Effect.flatMap((questions) => decisionsIn(tracker, questions)))
+      ),
     );
     // Nothing to check is not recorded, so a later decision is still tried.
     if (candidates.length === 0) return Option.none<string>();
     const { judge } = yield* DecisionJudge;
-    const outcome = yield* judge(
+    const verdict = yield* judge(
       { title: question.title, description: question.description },
       candidates,
     ).pipe(
-      Effect.map((verdict) => ({ decision: provenBy(verdict, candidates), quote: verdict.quote })),
       // A failed check is recorded too, so a broken CLI is not called every tick.
       Effect.catch((error) =>
         tracker
@@ -206,8 +213,8 @@ export const answerFromDecision = <E = never, R = never>(
           .pipe(Effect.as(undefined)),
       ),
     );
-    if (outcome === undefined) return Option.none<string>();
-    const { decision, quote } = outcome;
+    if (verdict === undefined) return Option.none<string>();
+    const decision = provenBy(verdict, candidates);
     if (decision === undefined) {
       yield* tracker.log(id, `${CHECKED_LINE}none names this choice.`);
       return Option.none<string>();
@@ -215,14 +222,19 @@ export const answerFromDecision = <E = never, R = never>(
     return yield* atomically(
       "answer-from-decision",
       Effect.gen(function* () {
-        // The operator may have answered while the model ran.
-        yield* openQuestionNamed(tracker, id);
+        // Either side may have changed while the model ran: a verdict on other
+        // words answers nothing, and the next check reads them as they are.
+        const now = yield* openQuestionNamed(tracker, id);
+        if (now.title !== question.title || now.description !== question.description) {
+          return Option.none<string>();
+        }
+        if (!(yield* stillRecorded(tracker, decision))) return Option.none<string>();
         yield* tracker.label(id, `${ANSWERED_FROM}:${decision.task}`);
-        yield* tracker.log(id, `${ANSWERED_LINE}${decision.task}: ${quote.trim()}`);
+        yield* tracker.log(id, `${ANSWERED_LINE}${decision.task}: ${decision.answer}`);
         yield* tellWaiting(
           tracker,
           id,
-          `${id} (${question.title}) was answered from the operator's decision on ${decision.task}: ${quote.trim()}`,
+          `${id} (${question.title}) was answered from the operator's decision on ${decision.task}: ${decision.answer}`,
         );
         yield* tracker.complete(id);
         return Option.some(decision.task);

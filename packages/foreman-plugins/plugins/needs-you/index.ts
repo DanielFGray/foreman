@@ -8,7 +8,8 @@
  * project when known and, for a waiting terminal, how long it has waited and
  * what its program reports it waits on (a question with its options, a
  * permission, an error). It flies to what it names: a task alert to the
- * task's dot, a line alert to its project, a waiting terminal to its card.
+ * task's dot, a line alert to its project, a waiting terminal to its card. An
+ * alert on a closed question selects the question in its project.
  * An alert that names no project (the dispatcher stopped, the
  * policy file is unreadable) has no click. The panel's title carries the
  * count. Answers live on the command card, not here.
@@ -24,7 +25,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import type { FactoryView } from "foreman/factory-view";
 import { Factory } from "../../src/foreman-client.ts";
 import { definePlugin } from "../../src/plugin-host.ts";
-import { FocusTerminal, PanTo, PanToTask, viewOf } from "../../src/views.ts";
+import { FocusTerminal, PanTo, PanToTask, Select, viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { Waiting, type Item as WaitingTerminal } from "../agent-attention/attention.ts";
 import { durationText } from "../../src/duration.ts";
@@ -34,6 +35,9 @@ export const Fly = Schema.Union([
   Schema.TaggedStruct("Task", { project: Schema.String, id: Schema.String }),
   Schema.TaggedStruct("Project", { project: Schema.String }),
   Schema.TaggedStruct("Terminal", { address: Schema.String }),
+  // A task the floor draws no dot for: fly to its project and select it, so the
+  // command card offers its actions.
+  Schema.TaggedStruct("Unplaced", { project: Schema.String, id: Schema.String }),
 ]);
 export type Fly = typeof Fly.Type;
 
@@ -73,7 +77,9 @@ export const needsYou = (
         ? null
         : alert.scope === "task" && alert.key !== null
           ? { _tag: "Task", project: alert.project, id: alert.key }
-          : { _tag: "Project", project: alert.project };
+          : alert.key !== null && alert.actions.includes("overrule")
+            ? { _tag: "Unplaced", project: alert.project, id: alert.key }
+            : { _tag: "Project", project: alert.project };
     return [
       {
         // A task's dot wears its token's colour on the floor; anything else
@@ -138,7 +144,11 @@ export const NeedsYouList = (
             ? $.run(PanToTask.make({ project: fly.project, id: fly.id }))
             : fly._tag === "Project"
               ? $.run(PanTo.make({ project: fly.project }))
-              : $.run(FocusTerminal.make({ address: fly.address })),
+              : fly._tag === "Terminal"
+                ? $.run(FocusTerminal.make({ address: fly.address }))
+                : $.run(PanTo.make({ project: fly.project })).run(
+                    Select.make({ selection: { _tag: "Task", id: fly.id, project: fly.project } }),
+                  ),
       }),
     subscriptions: () => [
       Subscription.make(

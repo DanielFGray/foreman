@@ -3,7 +3,9 @@ import { Effect, Layer, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DecisionJudge } from "./decision-judge.ts";
 
-const DECISIONS = [{ task: "ts-1", question: "Which database?", answer: "Use sqlite." }];
+const DECISIONS = [
+  { task: "ts-1", question: "Which database?", description: "", answer: "Use sqlite." },
+];
 const QUESTION = { title: "What holds the data?", description: "" };
 
 /** Runs one judge call over a `claude` that replies as given, and records what it was run with. */
@@ -49,7 +51,7 @@ const judged = (reply: { readonly code: number; readonly out: string; readonly e
 describe("DecisionJudge.layer", () => {
   it.effect("sends the question on stdin and decodes the structured output", () =>
     Effect.gen(function* () {
-      const verdict = { match: "ts-1", quote: "Use sqlite." };
+      const verdict = { match: "ts-1" };
       const { call, runs } = judged({
         code: 0,
         out: JSON.stringify({ type: "result", structured_output: verdict }),
@@ -73,8 +75,14 @@ describe("DecisionJudge.layer", () => {
         "--output-format",
         "json",
         "--json-schema",
-        expect.stringContaining('"required":["match","quote"]'),
+        expect.any(String),
       ]);
+      expect(JSON.parse(run!.args.at(-1) as string)).toEqual({
+        type: "object",
+        properties: { match: { anyOf: [{ type: "string" }, { type: "null" }] } },
+        required: ["match"],
+        additionalProperties: false,
+      });
     }),
   );
 

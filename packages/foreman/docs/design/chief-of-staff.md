@@ -19,7 +19,8 @@ the store through `tasks` can forge a decision. That is a gap, not a grant.
 ## When a question is checked
 
 A tick that is not paused checks every open question of the registered projects
-that use the tasks tracker and are not paused. The tick is the trigger because questions are filed
+that use the tasks tracker and are not paused. A proposed or draft question is
+not checked: the store cannot close it yet. The tick is the trigger because questions are filed
 by more than one path (a parked agent, `foreman add`, `tasks add`), and the
 tick sees them all. The check runs beside the tick, one at a time, so a model
 call never holds up dispatch. GitHub and Linear questions are not checked.
@@ -32,8 +33,11 @@ A question is answered only when all of these hold:
 2. It settles the same choice: the same options are in play, and the decision's
    own words give the answer. A similar or related topic is not a match, nor is
    the same choice about another release, component or machine.
-3. The model names one candidate and quotes its answer exactly. Foreman checks
-   that the quote is in the answer.
+3. The model names one candidate. It reads that question's title and
+   description, which scope the answer, and the whole answer.
+4. Neither side changed while the model ran: the question keeps its title and
+   description, and the source stays closed with the same words. Otherwise
+   nothing is written, and the next tick checks the words as they are.
 
 When in doubt the question stays open. A wrong answer costs the operator a
 decision they did not make; an unanswered question costs one round of attention.
@@ -57,7 +61,8 @@ A decision recorded after a no-match is not applied to that question.
 In one transaction, foreman:
 
 1. Labels the question `answered-from:<task>`.
-2. Logs `Answered from the operator's decision on <task>: <quote>`.
+2. Logs `Answered from the operator's decision on <task>: <answer>`, the whole
+   answer, so that no excerpt can turn its meaning.
 3. Closes it, which resumes the tasks that wait for it.
 
 While a task that waits for the question is unfinished, the question is a
