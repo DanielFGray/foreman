@@ -142,9 +142,9 @@ export const foremanClient = (options: ForemanClientOptions = {}) =>
  * and connect again when it drops. The backoff resets after a connection that
  * delivered a reading.
  */
-const keepConnected = (
+export const keepConnected = <R>(
   options: ForemanClientOptions,
-  use: (connection: Connection) => Effect.Effect<void, never, Scope.Scope>,
+  use: (connection: Connection) => Effect.Effect<void, never, R | Scope.Scope>,
 ) =>
   Effect.gen(function* () {
     const first = Duration.fromInputUnsafe(options.backoff ?? "500 millis");
@@ -166,9 +166,9 @@ const keepConnected = (
  * first. The reading is a `SubscriptionRef` fed by the one upstream stream, so
  * every consumer shares it and the upstream failing is the drop signal.
  */
-const connectOnce = (
+const connectOnce = <R>(
   url: string,
-  use: (connection: Connection) => Effect.Effect<void, never, Scope.Scope>,
+  use: (connection: Connection) => Effect.Effect<void, never, R | Scope.Scope>,
 ) =>
   Effect.gen(function* () {
     const client = yield* RpcClient.make(UiContract);

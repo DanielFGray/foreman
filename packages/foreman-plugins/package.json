@@ -17,16 +17,17 @@
     "test": "run-s format:check lint typecheck test:unit",
     "test:unit": "foreman test-run -- bunx --bun vitest run",
     "typecheck": "bunx tsc --noEmit",
-    "lint": "oxlint --type-aware src plugins",
-    "format": "oxfmt --write src plugins",
-    "format:check": "oxfmt --check src plugins"
+    "lint": "oxlint --type-aware src plugins trellis",
+    "format": "oxfmt --write src plugins trellis",
+    "format:check": "oxfmt --check src plugins trellis"
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.0",
     "effect": "4.2.0",
     "foreman": "workspace:*",
     "foreman-herdr": "workspace:*",
-    "tasks": "workspace:*"
+    "tasks": "workspace:*",
+    "trellis": "file:../../vendor/trellis-0.0.1.tgz"
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",

@@ -23,7 +23,8 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "scheduler": "0.27.0",
-    "tasks": "workspace:*"
+    "tasks": "workspace:*",
+    "trellis": "file:../../vendor/trellis-0.0.1.tgz"
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",

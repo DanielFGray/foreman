@@ -67,6 +67,7 @@
         "foreman": "workspace:*",
         "foreman-herdr": "workspace:*",
         "tasks": "workspace:*",
+        "trellis": "file:../../vendor/trellis-0.0.1.tgz",
       },
       "devDependencies": {
         "@effect/tsgo": "0.63.0",
@@ -95,6 +96,7 @@
         "react-dom": "19.2.0",
         "scheduler": "0.27.0",
         "tasks": "workspace:*",
+        "trellis": "file:../../vendor/trellis-0.0.1.tgz",
       },
       "devDependencies": {
         "@effect/tsgo": "0.63.0",
@@ -772,6 +774,8 @@
     "tinyrainbow": ["tinyrainbow@3.2.0", "", {}, "sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A=="],
 
     "totalist": ["totalist@3.0.1", "", {}, "sha512-sf4i37nQ2LBx4m3wB74y+ubopq6W/dIzXg0FDGjsYnZHVa1Da8FH853wlL2gtUhg+xJXjfk3kUZS3BRoQeoQBQ=="],
+
+    "trellis": ["trellis@../../vendor/trellis-0.0.1.tgz", { "peerDependencies": { "effect": "4.2.0" }, "hasInstallScript": true }, "sha512-fGC47eAM2DGp4QE/TngUAnoZRDDlCcRMHTSpqXx/ST7+xftZKS7sbBnD7thBFZIvaFacnay+uUde7M3lwrkVVQ=="],
 
     "typed-array-buffer": ["typed-array-buffer@1.0.3", "", { "dependencies": { "call-bound": "^1.0.3", "es-errors": "^1.3.0", "is-typed-array": "^1.1.14" } }, "sha512-nAYYwfY3qnzX30IkA6AQZjVbtK6duGontcQm1WSG1MD94YLqK0515GNApXkoxKOWMusVssAHWLh9SeaoefYFGw=="],
 

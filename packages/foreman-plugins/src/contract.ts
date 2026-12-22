@@ -11,6 +11,9 @@
 import { Schema as S } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Status } from "foreman/plugin-status-contract";
+import { NodeId, Op } from "trellis/panels/contract";
+
+export { NodeId, Op };
 
 /**
  * One mounted view. The host mints it, and it changes when the view mounts
@@ -18,12 +21,6 @@ import { Status } from "foreman/plugin-status-contract";
  * is gone names an id nothing answers. A client treats it as opaque.
  */
 export const ViewId = S.String;
-
-/**
- * A node of one view. Unique within its view; 0 is the view's container,
- * which the client makes when the view opens.
- */
-export const NodeId = S.Int;
 
 /** The prefix of a world slot that names a project. */
 export const WORLD_PROJECT = "world.project:";
@@ -52,28 +49,6 @@ export type Slot = typeof Slot.Type;
 /** The project a world slot is pinned to, or null for a HUD slot. */
 export const projectOfSlot = (slot: string): string | null =>
   slot.startsWith(WORLD_PROJECT) ? slot.slice(WORLD_PROJECT.length) : null;
-
-/** One Host call of the effect/ui renderer, as the client applies it. */
-export const Op = S.Union([
-  /** Make an element of the foreman vocabulary (`stack`, `row`, `text`, `button`, ...). */
-  S.TaggedStruct("Create", { id: NodeId, tag: S.String }),
-  /** Make a text node. */
-  S.TaggedStruct("Text", { id: NodeId, text: S.String }),
-  /** Replace a text node's text. */
-  S.TaggedStruct("SetText", { id: NodeId, text: S.String }),
-  /** Set one prop of an element; `null` removes it. */
-  S.TaggedStruct("Prop", { id: NodeId, name: S.String, value: S.Json }),
-  /**
-   * Move `id` under `parent`, before `before`, or last when `before` is null.
-   * A node that already has a parent leaves it first.
-   */
-  S.TaggedStruct("Insert", { parent: NodeId, id: NodeId, before: S.NullOr(NodeId) }),
-  /** Detach a node and drop it with its subtree. */
-  S.TaggedStruct("Remove", { id: NodeId }),
-  /** The events an element answers, replacing the last list sent for it. */
-  S.TaggedStruct("Listen", { id: NodeId, events: S.Array(S.String) }),
-]);
-export type Op = typeof Op.Type;
 
 /** A rectangle in canvas world units: its top-left corner and its size. */
 export const Rect = S.Struct({ x: S.Finite, y: S.Finite, w: S.Finite, h: S.Finite });
