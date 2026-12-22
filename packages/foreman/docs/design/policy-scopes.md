@@ -77,9 +77,9 @@ parent has no record of the caller that started it.
 Writes outside the policy file are gated where they start: `dispatch`,
 `add --dispatch`, `submit` and a protected-landing decision admit the operator
 only. The checkup's other grants (close a question, open or cancel a proposal,
-descend a park, prune a batch) have no caller gate in foreman: they are task
-store writes through `tasks` and `foreman prune-cancel`, and `foreman descend`
-runs through the dispatcher's action without one. A worker can reach those
+descend a park, merge a question, prune a batch) have no caller gate in foreman:
+they are task store writes through `tasks`, `foreman merge-question` and
+`foreman prune-cancel`, and `foreman descend` runs through the dispatcher's action without one. A worker can reach those
 too. That is a gap, not a grant.
 
 The published contract carries no per-task mode, ask or approve field. The

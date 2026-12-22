@@ -175,6 +175,14 @@ export interface Writes {
   readonly propose: (task: string) => Effect.Effect<void, TrackerError>;
   /** Takes the task back to being scoped; it is not ready work. */
   readonly draft: (task: string) => Effect.Effect<void, TrackerError>;
+  /**
+   * The tasks that wait for `task`, in every project. An adapter that cannot
+   * see them all leaves it out, because a caller that moves the edges would
+   * release the ones it missed.
+   */
+  readonly dependents: (task: string) => Effect.Effect<ReadonlyArray<string>, TrackerError>;
+  /** Ends the wait of `second` for `first`. */
+  readonly unblock: (first: string, second: string) => Effect.Effect<void, TrackerError>;
 }
 
 export interface TaskEdit {
@@ -295,6 +303,9 @@ export const TasksTracker: Effect.Effect<Adapter, never, Tasks> = Effect.gen(fun
     setPriority: (task, priority) => tasks.setPriority(task, priority).pipe(as(`priority ${task}`)),
     propose: move("propose", "proposed"),
     draft: move("draft", "draft"),
+    dependents: (task) => tasks.dependents(task).pipe(as(`dependents of ${task}`)),
+    unblock: (first, second) =>
+      tasks.unblock(first, second).pipe(Effect.asVoid, as(`unblocks ${first} ${second}`)),
   };
   return adapter;
 });
@@ -466,6 +477,18 @@ export const routeByProject = (
       forId(task).pipe(
         Effect.flatMap((tracker) =>
           tracker.draft ? tracker.draft(task) : unsupported("draft", task),
+        ),
+      ),
+    dependents: (task) =>
+      forId(task).pipe(
+        Effect.flatMap((tracker) =>
+          tracker.dependents ? tracker.dependents(task) : unsupported("dependents", task),
+        ),
+      ),
+    unblock: (first, second) =>
+      forId(second).pipe(
+        Effect.flatMap((tracker) =>
+          tracker.unblock ? tracker.unblock(first, second) : unsupported("unblock", second),
         ),
       ),
     claim: byId((tracker, task) => tracker.claim(task)),

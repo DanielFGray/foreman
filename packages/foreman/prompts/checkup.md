@@ -26,7 +26,16 @@ task by what it does.
 
 1. Burn-down: yesterday's filed, closed and landed counts, the open count, and
    the days to empty at that rate.
-2. Every parked task and open question.
+2. Every parked task and open question. Before you ask, merge the duplicates. Two
+   open questions are duplicates when one answer settles both, because they ask
+   the operator to make the same choice. A similar choice is a different one, as
+   is the same choice about another release, project or machine. When you are not
+   sure, ask both. For each duplicate, run
+   `foreman merge-question <duplicate> <kept>`. It moves the tasks that wait for
+   the duplicate onto the kept question and cancels the duplicate, with a pointer
+   on each. Keep the question that says most about the choice. When the command
+   fails, run it once more; report a second failure to the operator. Then ask
+   only the questions that are left, and say in each how many tasks wait for it.
 3. Overnight failures: usage walls, stalls, tasks a review returned twice,
    stale or unreviewed branches, accounts on break.
 4. One prune batch. Its tasks come from `foreman prune-candidates --json`: the

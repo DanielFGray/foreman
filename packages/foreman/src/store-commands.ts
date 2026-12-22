@@ -12,6 +12,7 @@ import {
 } from "./runs-commits.ts";
 import { Tracker, logText } from "./tracker.ts";
 import { projectList } from "./project-command.ts";
+import { mergeQuestion } from "./merge-question.ts";
 import { cancelPruneCandidate, idleDaysOf, readPruneBatch } from "./prune-candidates.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
@@ -356,6 +357,26 @@ export const blocksCommand = Command.make("blocks", { first, second }, (args) =>
 ).pipe(
   Command.withDescription(
     "Record that the second task waits for the first; both tasks must be in one tracker",
+  ),
+);
+
+const duplicate = Argument.String("duplicate").pipe(
+  Argument.withDescription("The question to cancel"),
+);
+const into = Argument.String("into").pipe(
+  Argument.withDescription("The open question that asks the same thing and stays"),
+);
+
+/** Merges one question into another that asks the same thing (`mergeQuestion`). */
+export const mergeQuestionCommand = Command.make("merge-question", { duplicate, into }, (args) =>
+  Effect.gen(function* () {
+    const moved = yield* mergeQuestion(yield* Tracker, args.duplicate, args.into);
+    yield* Console.log(`merged ${args.duplicate} into ${args.into}`);
+    for (const task of moved) yield* Console.log(`${task} waits for ${args.into}`);
+  }),
+).pipe(
+  Command.withDescription(
+    "Move a duplicate question's blocks edges to an open question and cancel it; after a failure, run it again",
   ),
 );
 
