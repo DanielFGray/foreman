@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, PlatformError, Sink, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { routeOf, spendsName, spendsOf } from "./account.ts";
-import { Logins } from "./logins.ts";
+import { LOGIN_FOLDER, Logins } from "./logins.ts";
 
 /**
  * A machine whose `codex` answers "Logged in using ChatGPT" until the test
@@ -10,8 +10,10 @@ import { Logins } from "./logins.ts";
  */
 const codexMachine = () => {
   let installed = true;
+  const folders: Array<string | undefined> = [];
   const encode = (text: string) => Stream.make(new TextEncoder().encode(text));
-  const spawner = ChildProcessSpawner.make(() => {
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (command._tag === "StandardCommand") folders.push(command.options.cwd);
     if (!installed) {
       return Effect.fail(
         PlatformError.systemError({
@@ -40,7 +42,7 @@ const codexMachine = () => {
       }),
     );
   });
-  return { spawner, remove: () => (installed = false) };
+  return { spawner, folders, remove: () => (installed = false) };
 };
 
 const codexRoute = routeOf({ harness: "codex", model: "gpt-placeholder" });
@@ -72,6 +74,18 @@ describe("Logins", () => {
         return spendsOf(codexRoute, yield* logins.of([codexRoute]));
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, machine.spawner));
       expect(spends).toMatchObject({ _tag: "Unread", holder: "codex login", permanent: false });
+    }),
+  );
+
+  // opencode keeps MCP servers running for each folder it is called from.
+  it.live("a status command runs in foreman's own folder, not the caller's", () =>
+    Effect.gen(function* () {
+      const machine = codexMachine();
+      yield* Effect.gen(function* () {
+        const logins = yield* Logins.make;
+        yield* logins.of([codexRoute]);
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, machine.spawner));
+      expect(machine.folders).toEqual([LOGIN_FOLDER]);
     }),
   );
 });

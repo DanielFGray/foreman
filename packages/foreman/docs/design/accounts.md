@@ -21,7 +21,8 @@ subscription from an API key, and it goes stale when the operator signs in to
 another login.
 
 The harness is the one thing that knows which login it will use. So foreman
-asks it.
+asks it. It asks from its own package folder, whatever folder the caller is
+in, because opencode keeps the MCP servers of each folder it is called from.
 
 ## The account
 

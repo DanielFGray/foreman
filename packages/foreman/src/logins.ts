@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { BunServices } from "@effect/platform-bun";
 import { Context, Duration, Effect, Layer, Option, Ref, Result, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -25,6 +26,14 @@ import {
 const LOGIN_TIMEOUT = Duration.seconds(30);
 
 /**
+ * Where every status command runs: foreman's own package, which always exists.
+ * opencode's background service starts the MCP servers and file watchers of
+ * each folder a client calls from and keeps them, so a check run in the
+ * caller's folder would leave a set behind in every worktree.
+ */
+export const LOGIN_FOLDER = fileURLToPath(new URL("..", import.meta.url));
+
+/**
  * The logins the harnesses hold, read from each program's own status command.
  *
  * Never from a credential file: the status command is the program's own answer
@@ -46,7 +55,11 @@ export class Logins extends Context.Service<Logins>()("Logins", {
     const output = (program: string, args: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         const process = yield* spawner.spawn(
-          ChildProcess.make(program, args, { stdout: "pipe", stderr: "pipe" }),
+          ChildProcess.make(program, args, {
+            cwd: LOGIN_FOLDER,
+            stdout: "pipe",
+            stderr: "pipe",
+          }),
         );
         const [exitCode, stdout, stderr] = yield* Effect.all(
           [
