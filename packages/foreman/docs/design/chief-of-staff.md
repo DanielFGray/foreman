@@ -1,6 +1,6 @@
 # Answering a question from a recorded decision
 
-Status: proposal. The matching method is not chosen. Nothing here is built.
+Status: decided, not built. Matching method B; decision source: checkup-logged answers only.
 
 When an agent files a question task (label `question`), foreman may answer it
 from an earlier operator decision that names the same choice. A question with
@@ -43,7 +43,7 @@ On a match, foreman:
 The overrule action reopens the question. The operator then answers it by hand.
 Neither the overrule nor the answer leaves the match in place.
 
-## Matching method (open)
+## Matching method (chosen: B)
 
 Two methods were weighed. Neither is built.
 
@@ -77,7 +77,7 @@ move to A for the questions it misses.
   the task log for each candidate, through `foreman show` or a log query.
 - **Scope.** Whether a match may cross projects is open.
 
-## Open points
+## Open points (resolved)
 
 1. Source of an operator decision: only the checkup's logged answers, or any
    task log line that the operator has approved.
