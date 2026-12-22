@@ -65,10 +65,11 @@ holds it.
   (`docs/design/review-gate.md`).
 - **Landing belongs to foreman, not the reviewer.** The reviewer names its
   exit with `foreman exit`. Foreman owns the clean-checkout gate, merge,
-  verification and completing the task. A task foreman started runs its whole
-  pipeline with no asks, except a landing that touches the target's protected
-  paths, which waits for the operator's approval (`docs/design/landing.md`,
-  "Protected paths"). No prompt gives an agent merge rights.
+  verification and completing the task. Foreman asks no
+  permission to move a started task through its pipeline, except for a landing
+  that touches the target's protected paths, which waits for the operator's
+  approval (`docs/design/landing.md`, "Protected paths"). An agent may still
+  ask an operator decision live. No prompt gives an agent merge rights.
 - **Settle, land and tick have no command.** The dispatcher owns one proving
   fiber per project; that fiber and the project's check blocks take turns in
   one proving ground. A second process landing races them.
