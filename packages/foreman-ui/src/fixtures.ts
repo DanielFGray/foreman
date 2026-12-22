@@ -148,7 +148,7 @@ const fakeFleet = Layer.succeed(
     stop: () => Effect.void,
     close: () => Effect.void,
     notify: () => Effect.void,
-    inWorker: Effect.succeed(false),
+    callerRole: Effect.succeed("operator"),
   }),
 );
 

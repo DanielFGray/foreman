@@ -14,6 +14,8 @@ import { Prompts, STALE_BRIEF_COMMITS } from "./prompt.ts";
 import type { Item } from "./records.ts";
 import type { CatchUp } from "./repository.ts";
 import { authorRun } from "./task-fixture.ts";
+import { checkupValues } from "./checkup.ts";
+import { PRUNE_BATCH, PRUNE_IDLE_DAYS } from "./prune-candidates.ts";
 
 // Each test makes its own config folder under this one, so one afterAll removes them all.
 const scratch = mkdtempSync(join(tmpdir(), "foreman-prompts-"));
@@ -960,7 +962,9 @@ describe("an author on old work", () => {
 describe("checkup prompt", () => {
   it.live("holds the order, the timebox and the rounds", () =>
     Effect.gen(function* () {
-      const prompt = yield* run((prompts) => prompts.template("checkup", { day: "2026-01-02" }));
+      const prompt = yield* run((prompts) =>
+        prompts.template("checkup", checkupValues("2026-01-02")),
+      );
       const order = [
         "Burn-down",
         "parked task",
@@ -974,6 +978,13 @@ describe("checkup prompt", () => {
       expect(at).not.toContain(-1);
       expect(prompt).toContain("30 minutes");
       expect(prompt).toContain("4 questions");
+      expect(prompt).toContain("foreman merge-question <duplicate> <kept>");
+      expect(prompt).toContain("foreman prune-candidates --json");
+      expect(prompt).toContain('foreman prune-cancel <id> --reason "<reason>"');
+      expect(prompt).toContain('foreman log <id> "kept: <reason>"');
+      expect(prompt).toContain(`${PRUNE_IDLE_DAYS} days`);
+      expect(prompt).toContain(`at most ${PRUNE_BATCH}`);
+      expect(prompt).not.toContain("{{");
     }),
   );
 });

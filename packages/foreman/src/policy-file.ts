@@ -7,7 +7,7 @@
  */
 import { Effect, FileSystem, Option, Schema as S } from "effect";
 import { PolicyError } from "./errors.ts";
-import { Fleet } from "./fleet.ts";
+import { Fleet, type CallerRole } from "./fleet.ts";
 import { policyPath } from "./paths.ts";
 import { DEFAULT_POLICY, Policy, type Policy as PolicyType } from "./policy.ts";
 import { rewrite } from "./shared-file.ts";
@@ -42,27 +42,43 @@ export const readPolicy = (path: string) =>
   });
 
 /**
- * Rewrites the policy through `change`, the one way anything writes it.
+ * Rewrites the policy through `change` for the operator.
  *
  * Losing the race `rewrite` describes loses one write: a dropped scope the
  * dispatcher drops again next tick, or an operator's change that the next
  * reading shows did not happen.
  *
- * The file is the operator's intent, so a caller inside a fleet worker's
- * terminal is refused, as `foreman dispatch` is. The check is part of the
- * requirements (`Fleet`), so no writer can skip it. A worker's checkout runs
- * code that may encode the policy in a schema the live file does not yet use,
- * and any write, even a no-op change, would migrate the live file with it.
+ * Every write to the file goes through one of the two writers below, and each
+ * names the roles it admits, so the check cannot be skipped. Which party may
+ * write what is the table in `docs/design/policy-scopes.md`, "Writes".
+ *
+ * A worker's checkout runs code that may encode the policy in a schema the live
+ * file does not yet use, and any write, even a no-op change, would migrate the
+ * live file with it.
  */
 export const updatePolicy = (path: string, change: (policy: PolicyType) => PolicyType) =>
+  guardedWrite(path, change, ["operator"]);
+
+/** A write to the work queue: the operator's, or the checkup's. */
+export const updateQueue = (path: string, change: (policy: PolicyType) => PolicyType) =>
+  guardedWrite(path, change, ["operator", "checkup"]);
+
+const guardedWrite = (
+  path: string,
+  change: (policy: PolicyType) => PolicyType,
+  admitted: ReadonlyArray<CallerRole>,
+) =>
   Effect.gen(function* () {
     const fleet = yield* Fleet;
-    const worker = yield* fleet.inWorker.pipe(
+    const role = yield* fleet.callerRole.pipe(
       Effect.mapError((error) => new PolicyError({ detail: error.detail })),
     );
-    if (worker) {
+    if (!admitted.includes(role)) {
       return yield* new PolicyError({
-        detail: `a fleet worker never writes ${path}: the policy is the operator's. Point FOREMAN_POLICY at a scratch file for a test, or ask the operator.`,
+        detail:
+          role === "worker"
+            ? `a fleet worker never writes ${path}: the policy is the operator's. Point FOREMAN_POLICY at a scratch file for a test, or ask the operator.`
+            : `the checkup writes only the work queue: ${path} is the operator's for this write`,
       });
     }
     return yield* rewritePolicy(path, change);

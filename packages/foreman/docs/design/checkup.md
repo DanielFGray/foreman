@@ -27,10 +27,53 @@ memory: removing the day's terminal lets the next resume start another.
 ## The terminal
 
 It runs Claude, because the backlog holds private data, in foreman's checkout,
-in that checkout's space. It carries `fm.fleet` and no `fm.task`: it is
-foreman's agent, so `Fleet.inWorker` refuses it what only the operator writes,
-and it is no task's worker, so it holds no slot and settle never ends it.
+in that checkout's space. It has no task, so it holds no slot and settle
+never ends it. It may set the work queue under the caller rules in
+[Policy scopes](policy-scopes.md#writes-and-the-published-shape).
+
+The checkup relies on PATH to select the operator's version of `foreman`.
+A different version could rewrite the policy file with a different schema.
 
 ## Needs you
 
 While it is blocked on a question, the `needs-you` plugin lists it first.
+
+## Duplicate questions
+
+Several tasks can each file a question about one choice. The checkup merges them
+before it asks, so the operator decides once. The agent judges sameness, because
+the questions are worded by different authors and share few words, and a wrong
+merge gives a task an answer to another question. The rule is strict for that
+reason (`prompts/checkup.md`).
+
+`foreman merge-question <duplicate> <kept>` makes the writes
+(`src/merge-question.ts`). Each waiting task moves to the kept question and gets
+a log entry that names it, so its next agent finds the answer. The duplicate is
+canceled with a pointer. The writes are one transaction, and the store refuses a
+later block on a canceled question, so an agent cannot attach to the duplicate
+and go on unheld. The duplicate and the waiting tasks may be in other projects
+than the kept question. The command works for the tasks tracker only: the GitHub
+and Linear reads list one project's edges, so a move would release the tasks
+they miss.
+
+The merge happens at the checkup. A question that reaches the operator before
+then, from an agent's question tool, is not merged.
+
+## The prune batch
+
+The batch is read, not remembered. `foreman prune-candidates` lists the
+unclaimed tasks of the registered projects whose last activity is at least
+`PRUNE_IDLE_DAYS` old, at most `PRUNE_BATCH` of them
+(`src/prune-candidates.ts`). Activity is the later of a task's last update and
+its newest log entry. `foreman prune-cancel` holds a write to the same registry
+and the same idle rule, and refuses a task claimed or touched since the read.
+
+So the checkup records each answer as a log entry on the task. A kept task gets
+a `kept:` entry with the reason, which moves its last activity to the day of the
+answer and keeps it out of the batch for another idle period. Without that entry
+the next day's batch would offer the same task again.
+
+`prune-cancel` cancels first and logs the reason second. A log is activity, so a
+reason logged before a cancel that fails would leave the task too fresh to
+cancel. `Tracker` offers the two writes as separate calls, so the command is
+safe to repeat: on a canceled task that lacks the reason, it adds the reason.

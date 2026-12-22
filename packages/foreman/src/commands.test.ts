@@ -12,7 +12,7 @@ import {
   type Filing,
 } from "./commands.ts";
 import { type Authored, EMPTY_FLEET, type FleetState } from "./dispatcher/index.ts";
-import type { Worker } from "./fleet.ts";
+import type { CallerRole, Worker } from "./fleet.ts";
 import type { Item } from "./records.ts";
 import { Tracker } from "./tracker.ts";
 import { Records } from "./records.ts";
@@ -57,8 +57,8 @@ interface Setup {
   /** The policy's slot limit, and how many of the fleet's agents are working. */
   readonly slots?: number;
   readonly busy?: number;
-  /** Whether the caller runs in a fleet worker's terminal. */
-  readonly worker?: boolean;
+  /** The party the caller acts for; the operator when absent. */
+  readonly role?: CallerRole;
   /** What the dispatcher's author answers; it starts the rung asked for, else `cheap`. */
   readonly answer?: Authored;
   /** Draws the worktree example for `fibrae` and changes the policy it runs under. */
@@ -113,7 +113,7 @@ const doubles = (setup: Setup) =>
           return setup.answer ?? { _tag: "Started", rung: Option.getOrElse(rung, () => "cheap") };
         }),
     };
-    const caller: Caller = { inWorker: Effect.succeed(setup.worker ?? false) };
+    const caller: Caller = { callerRole: Effect.succeed(setup.role ?? "operator") };
     return { tracker, dispatcher, caller, added, authored };
   });
 
@@ -290,7 +290,7 @@ describe("foreman add", () => {
 
   it.live("a fleet worker files a task", () =>
     Effect.gen(function* () {
-      const { refused, added } = yield* file({}, { worker: true });
+      const { refused, added } = yield* file({}, { role: "worker" });
       expect(refused).toEqual(Option.none());
       expect(added).toHaveLength(1);
     }),
@@ -300,7 +300,7 @@ describe("foreman add", () => {
     Effect.gen(function* () {
       const { refused, added, authored } = yield* file(
         { dispatch: true },
-        { worker: true, queued: [task(FILED)] },
+        { role: "worker", queued: [task(FILED)] },
       );
       expect(refused).toEqual(Option.some(WORKER_REFUSAL));
       expect(added).toEqual([]);
@@ -341,10 +341,23 @@ describe("foreman dispatch", () => {
     }),
   );
 
+  it.live("the checkup is refused dispatch, and no author is asked", () =>
+    Effect.gen(function* () {
+      const { refused, authored } = yield* dispatch("ts-1", {
+        role: "checkup",
+        queued: [task("ts-1")],
+      });
+      expect(refused).toEqual(
+        Option.some("the checkup never dispatches: the operator starts agents"),
+      );
+      expect(authored).toEqual([]);
+    }),
+  );
+
   it.live("a fleet worker is refused, and no author is asked", () =>
     Effect.gen(function* () {
       const { refused, authored } = yield* dispatch("ts-1", {
-        worker: true,
+        role: "worker",
         queued: [task("ts-1")],
       });
       expect(refused).toEqual(Option.some(WORKER_REFUSAL));

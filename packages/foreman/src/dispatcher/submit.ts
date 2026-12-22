@@ -28,7 +28,7 @@ export const makeSubmit = Effect.gen(function* () {
     id: string | undefined,
     mode: "land" | "review",
   ) {
-    if (yield* fleet.inWorker) {
+    if ((yield* fleet.callerRole) !== "operator") {
       return yield* new Refused({ detail: "only the operator can submit a branch" });
     }
     const checkout = yield* repository.checkoutOf(directory);

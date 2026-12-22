@@ -407,7 +407,7 @@ export const makeCommands = Effect.gen(function* () {
     decideProtection: (id: string, decision: ProtectionDecision, holdId: string) =>
       commanded(
         Effect.gen(function* () {
-          if (yield* fleet.inWorker) {
+          if ((yield* fleet.callerRole) !== "operator") {
             return yield* new Refused({
               detail: "only the operator can decide a protected landing",
             });

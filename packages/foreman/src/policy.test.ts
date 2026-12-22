@@ -34,7 +34,7 @@ import {
 } from "./policy.ts";
 import type { Item } from "./records.ts";
 import { TrackerError } from "./errors.ts";
-import { readPolicy, updatePolicy } from "./policy-file.ts";
+import { readPolicy, updatePolicy, updateQueue } from "./policy-file.ts";
 
 /** A clock schedule's start, as the policy file writes it. */
 const START = "2026-07-01T14:00:00.000Z";
@@ -107,7 +107,7 @@ describe("the policy file", () => {
   const folder = mkdtempSync(join(tmpdir(), "foreman-policy-test-"));
   afterAll(() => rmSync(folder, { recursive: true, force: true }));
   const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices | Fleet>) =>
-    effect.pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))));
+    effect.pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet("operator"))));
 
   it.live("a missing file is the default policy", () =>
     Effect.gen(function* () {
@@ -178,7 +178,7 @@ describe("the policy file", () => {
       const before = JSON.stringify({ slots: 2, grants: { "ts-live": { land: "on" } } });
       writeFileSync(path, before);
       const result = yield* Effect.flip(updatePolicy(path, (policy) => policy)).pipe(
-        Effect.provide(Layer.merge(BunServices.layer, callerFleet(true))),
+        Effect.provide(Layer.merge(BunServices.layer, callerFleet("worker"))),
       );
       expect(result._tag).toBe("PolicyError");
       expect(readFileSync(path, "utf8")).toBe(before);
@@ -191,8 +191,32 @@ describe("the policy file", () => {
       writeFileSync(path, JSON.stringify({ slots: 2, queue: ["ts-open"] }));
       const before = readFileSync(path, "utf8");
       const result = yield* Effect.flip(
-        updatePolicy(path, (policy) => addToQueue(policy, "ts-new")),
-      ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(true))));
+        updateQueue(path, (policy) => addToQueue(policy, "ts-new")),
+      ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet("worker"))));
+      expect(result._tag).toBe("PolicyError");
+      expect(readFileSync(path, "utf8")).toBe(before);
+    }),
+  );
+
+  it.live("the checkup writes the work queue", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "checkup-queue.json");
+      writeFileSync(path, JSON.stringify({ slots: 2, queue: ["ts-open"] }));
+      yield* updateQueue(path, (policy) => addToQueue(policy, "ts-new")).pipe(
+        Effect.provide(Layer.merge(BunServices.layer, callerFleet("checkup"))),
+      );
+      expect(JSON.parse(readFileSync(path, "utf8")).queue).toEqual(["ts-open", "ts-new"]);
+    }),
+  );
+
+  it.live("the checkup is refused every write but the queue, and the file stays as it was", () =>
+    Effect.gen(function* () {
+      const path = join(folder, "checkup-slots.json");
+      const before = JSON.stringify({ slots: 2, queue: [] });
+      writeFileSync(path, before);
+      const result = yield* Effect.flip(
+        updatePolicy(path, (policy) => ({ ...policy, slots: 9 })),
+      ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet("checkup"))));
       expect(result._tag).toBe("PolicyError");
       expect(readFileSync(path, "utf8")).toBe(before);
     }),
@@ -429,7 +453,7 @@ describe("schedules", () => {
         expect(schedulesOf(read.policy, "alpha")).toEqual([retro]);
         yield* updatePolicy(path, (policy) =>
           addSchedule(policy, "alpha", { ...retro, every: { landed: 7 } }),
-        ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet(false))));
+        ).pipe(Effect.provide(Layer.merge(BunServices.layer, callerFleet("operator"))));
         const again = yield* readPolicy(path).pipe(Effect.provide(BunServices.layer));
         expect(schedulesOf(again.policy, "alpha")).toEqual([{ ...retro, every: { landed: 7 } }]);
       } finally {

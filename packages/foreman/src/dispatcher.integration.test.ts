@@ -44,7 +44,7 @@ import {
 import { actionsFor, rowsForView, type ColumnRow } from "./view.ts";
 import { EMPTY_FLEET, type FleetState } from "./dispatcher/model.ts";
 import type { Action } from "./view-names.ts";
-import { Fleet, type AgentRole, type Worker, type WorkerState } from "./fleet.ts";
+import { Fleet, type AgentRole, type CallerRole, type Worker, type WorkerState } from "./fleet.ts";
 import { FleetError, PathsError, RepositoryError } from "./errors.ts";
 import {
   directoryFor,
@@ -554,7 +554,7 @@ class World {
       }),
     notify: (title: string) =>
       this.write("fleet.notify", () => void this.notifications.push(title)),
-    inWorker: Effect.sync(() => this.callerIsWorker),
+    callerRole: Effect.sync(() => this.callerRole),
     terminals: Effect.succeed([]),
   };
 
@@ -599,6 +599,8 @@ class World {
         );
       }),
     blocked: (id) => Effect.sync(() => this.blockedNow(id)),
+    dependents: () => Effect.die("unused"),
+    unblock: () => Effect.die("unused"),
     ready: () => Effect.die("unused"),
     url: () => Effect.succeedNone,
     logs: (id) =>
@@ -904,7 +906,8 @@ class World {
   protectedPatch: string | ((tip: string) => string) = "";
   /** Branches whose landing target git cannot read. */
   readonly targetless = new Set<string>();
-  callerIsWorker = false;
+  /** The party the caller acts for; the operator unless a test says otherwise. */
+  callerRole: CallerRole = "operator";
   /** The merge base git answers for any branch and its target; none by default. */
   forkedFrom: string | undefined = undefined;
 
@@ -2607,11 +2610,13 @@ describe("Dispatcher tick", () => {
       expect(world.logs.some(([, line]) => line.includes("+first"))).toBe(true);
       expect(world.merged).toEqual([]);
 
-      world.callerIsWorker = true;
-      expect((yield* Effect.flip(decide("approve", first.id))).message).toMatch(
-        "only the operator",
-      );
-      world.callerIsWorker = false;
+      for (const role of ["worker", "checkup"] as const) {
+        world.callerRole = role;
+        expect((yield* Effect.flip(decide("approve", first.id))).message).toMatch(
+          "only the operator",
+        );
+      }
+      world.callerRole = "operator";
       yield* decide("approve", first.id);
       expect(world.tasks.get(id)?.status).toBe("in_progress");
       expect(world.tasks.get(id)?.parked).toBeUndefined();
@@ -7499,15 +7504,17 @@ describe("a route's workspace blocks", () => {
     }),
   );
 
-  it.live("a worker may not submit a branch", () =>
+  it.live("a worker or the checkup may not submit a branch", () =>
     Effect.gen(function* () {
-      const world = withPatch("p1");
-      world.callerIsWorker = true;
+      for (const role of ["worker", "checkup"] as const) {
+        const world = withPatch("p1");
+        world.callerRole = role;
 
-      const refused = yield* Effect.flip(submit(world, "patch", "land"));
+        const refused = yield* Effect.flip(submit(world, "patch", "land"));
 
-      expect(refused).toMatchObject({ detail: "only the operator can submit a branch" });
-      expect(world.tasks.size).toBe(0);
+        expect(refused).toMatchObject({ detail: "only the operator can submit a branch" });
+        expect(world.tasks.size).toBe(0);
+      }
     }),
   );
 
@@ -11287,7 +11294,7 @@ describe("Dispatcher clock schedules", () => {
       ]);
     }).pipe(
       Effect.provideService(Console.Console, { ...console, log: () => {} }),
-      Effect.provide(Layer.mergeAll(BunServices.layer, callerFleet(false), TestClock.layer())),
+      Effect.provide(Layer.mergeAll(BunServices.layer, callerFleet("operator"), TestClock.layer())),
     );
 
   /**

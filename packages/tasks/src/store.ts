@@ -426,7 +426,9 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
 
     /**
      * Makes `second` wait for `first`. An edge that would close a cycle is
-     * refused, because no task on the cycle could ever start.
+     * refused, because no task on the cycle could ever start. So is one on a
+     * canceled question: a canceled task holds nothing, and the asker would go
+     * on without an answer.
      */
     const block = (first: string, second: string) =>
       sql
@@ -434,6 +436,15 @@ export class Tasks extends Context.Service<Tasks>()("Tasks", {
           Effect.gen(function* () {
             yield* require(first);
             yield* require(second);
+            const canceled = yield* sql`SELECT 1 FROM items i
+              JOIN item_labels il ON il.item_id = i.id JOIN labels l ON il.label_id = l.id
+              WHERE i.id = ${first} AND i.status = 'canceled' AND l.name = 'question'`;
+            if (canceled.length > 0) {
+              return yield* new TaskError({
+                id: first,
+                detail: `cannot block ${second}: ${first} is a canceled question, so it would hold nothing`,
+              });
+            }
             const edges = [...(yield* allDependencies()), { item: second, dependsOn: first }];
             yield* Option.match(cycleIn(edges), {
               onNone: () => Effect.void,

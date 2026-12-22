@@ -1,13 +1,13 @@
 import { Effect, Layer } from "effect";
 import { FleetError } from "./errors.ts";
-import { Fleet, type Worker } from "./fleet.ts";
+import { Fleet, type CallerRole, type Worker } from "./fleet.ts";
 
 /**
  * A Fleet for tests of verbs that never start an agent: it answers who the
- * caller is, and refuses every call that would reach hc. `worker` says whether
- * the caller is inside a fleet worker's terminal.
+ * caller is, and refuses every call that would reach hc. `role` is the party the
+ * caller acts for.
  */
-export const callerFleet = (worker: boolean, overrides: Partial<Fleet["Service"]> = {}) =>
+export const callerFleet = (role: CallerRole, overrides: Partial<Fleet["Service"]> = {}) =>
   Layer.succeed(
     Fleet,
     Fleet.of({
@@ -25,7 +25,7 @@ export const callerFleet = (worker: boolean, overrides: Partial<Fleet["Service"]
       stop: () => Effect.void,
       close: () => Effect.void,
       notify: () => Effect.void,
-      inWorker: Effect.succeed(worker),
+      callerRole: Effect.succeed(role),
       terminals: Effect.succeed([]),
       checkup: () => Effect.fail(new FleetError({ operation: "checkup", detail: "unused" })),
       ...overrides,

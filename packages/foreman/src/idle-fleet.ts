@@ -27,7 +27,7 @@ export const idleFleet = Layer.succeed(Fleet, {
   stop: () => idle("stop"),
   close: () => idle("close"),
   notify: () => Effect.void,
-  inWorker: Effect.succeed(false),
+  callerRole: Effect.succeed("operator" as const),
   terminals: Effect.succeed([]),
 });
 

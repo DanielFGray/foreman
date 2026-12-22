@@ -65,18 +65,20 @@ holds it.
   (`docs/design/review-gate.md`).
 - **Landing belongs to foreman, not the reviewer.** The reviewer names its
   exit with `foreman exit`. Foreman owns the clean-checkout gate, merge,
-  verification and completing the task. A task foreman started runs its whole
-  pipeline with no asks, except a landing that touches the target's protected
-  paths, which waits for the operator's approval (`docs/design/landing.md`,
-  "Protected paths"). No prompt gives an agent merge rights.
+  verification and completing the task. Foreman asks no
+  permission to move a started task through its pipeline, except for a landing
+  that touches the target's protected paths, which waits for the operator's
+  approval (`docs/design/landing.md`, "Protected paths"). An agent may still
+  ask an operator decision live. No prompt gives an agent merge rights.
 - **Settle, land and tick have no command.** The dispatcher owns one proving
   fiber per project; that fiber and the project's check blocks take turns in
   one proving ground. A second process landing races them.
-- **A worker files but never dispatches.** `foreman show`, `log`, `list` and
-  `add` work for an agent. `foreman dispatch`, `add --dispatch`, and `policy`,
-  `queue add|rm|move`, `schedule` and `project` writes refuse a caller whose hc
-  terminal, or a terminal it was started from, carries the fleet label
-  (`Fleet.inWorker`).
+- **Only the operator writes the policy file, except the checkup's queue.** A
+  worker files but never dispatches: `foreman show`, `log`, `list` and `add`
+  work for an agent. `foreman dispatch`, `add --dispatch`, `submit` and the
+  policy, schedule and project writes refuse any caller but the operator
+  (`Fleet.callerRole`). The checkup may also run `foreman queue add|rm|move`.
+  The table is in `docs/design/policy-scopes.md`, "Writes".
 - **Every label foreman reads is `<kind>:<value>`.** Parse it with `kindOf` and
   `valueOf` in `src/records.ts`, nowhere else.
 - **A new ordering rule goes in the queue score, not beside it** (`src/queue.ts`,

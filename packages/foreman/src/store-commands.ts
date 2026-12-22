@@ -12,9 +12,12 @@ import {
   runsOfCommand,
 } from "./runs-commits.ts";
 import { Tracker, logText } from "./tracker.ts";
+import { projectList } from "./project-command.ts";
+import { mergeQuestion } from "./merge-question.ts";
+import { cancelPruneCandidate, idleDaysOf, readPruneBatch } from "./prune-candidates.ts";
 import { callerRun, fencedOut } from "./fenced-write.ts";
 import { TASK_ENV } from "./fleet.ts";
-import { policyPath, readPolicy, updatePolicy } from "./policy-file.ts";
+import { policyPath, readPolicy, updateQueue } from "./policy-file.ts";
 import { addToQueue, moveInQueue, removeFromQueue } from "./policy.ts";
 import { PublishedRow } from "./published-schema.ts";
 import { breakNotes, queueOf, queueRowsOf } from "./host.ts";
@@ -70,7 +73,7 @@ export const addToWorkQueue = (id: string) =>
         detail: `no task or epic ${id} in any tracker`,
       });
     }
-    const policy = yield* updatePolicy(policyPath(), (current) => addToQueue(current, id));
+    const policy = yield* updateQueue(policyPath(), (current) => addToQueue(current, id));
     return policy.queue;
   });
 
@@ -86,7 +89,7 @@ const queueAdd = Command.make("add", { id }, (args) =>
 
 /** Removes one task or epic from the work queue; returns the queue. */
 export const removeFromWorkQueue = (id: string) =>
-  updatePolicy(policyPath(), (current) => removeFromQueue(current, id)).pipe(
+  updateQueue(policyPath(), (current) => removeFromQueue(current, id)).pipe(
     Effect.map((policy) => policy.queue),
   );
 
@@ -109,7 +112,7 @@ export const moveInWorkQueue = (id: string, position: number) =>
     if (!before.queue.includes(id)) {
       return yield* new Refused({ detail: `${id} is not in the work queue` });
     }
-    const policy = yield* updatePolicy(policyPath(), (current) =>
+    const policy = yield* updateQueue(policyPath(), (current) =>
       moveInQueue(current, id, position),
     );
     return policy.queue;
@@ -358,6 +361,25 @@ export const blocksCommand = Command.make("blocks", { first, second }, (args) =>
   ),
 );
 
+const duplicate = Argument.String("duplicate").pipe(
+  Argument.withDescription("The question to cancel"),
+);
+const kept = Argument.String("kept").pipe(
+  Argument.withDescription("The open question that asks the same thing and stays"),
+);
+
+export const mergeQuestionCommand = Command.make("merge-question", { duplicate, kept }, (args) =>
+  Effect.gen(function* () {
+    const moved = yield* mergeQuestion(yield* Tracker, args.duplicate, args.kept);
+    yield* Console.log(`merged ${args.duplicate} into ${args.kept}`);
+    for (const task of moved) yield* Console.log(`${task} waits for ${args.kept}`);
+  }),
+).pipe(
+  Command.withDescription(
+    "Move a duplicate question's blocks edges to an open question and cancel it; after a failure, run it again",
+  ),
+);
+
 const inProject = Flag.String("project").pipe(
   Flag.withAlias("p"),
   Flag.withDescription("The project, which picks its tracker"),
@@ -421,6 +443,48 @@ export const listCommand = Command.make("list", { project: inProject, json }, (a
     }
   }),
 ).pipe(Command.withDescription("Print every task of a project from its tracker"));
+
+/**
+ * Prints the next prune batch (`readPruneBatch`). A read only: it writes
+ * nothing, and the checkup decides what to do with each task.
+ */
+export const pruneCandidatesCommand = Command.make("prune-candidates", { json }, ({ json }) =>
+  Effect.gen(function* () {
+    const tracker = yield* Tracker;
+    const registered = (yield* projectList).map((project) => project.name);
+    const now = new Date(yield* Clock.currentTimeMillis);
+    const batch = yield* readPruneBatch((filter) => tracker.list(filter), registered, now);
+    if (json) return yield* Console.log(JSON.stringify(batch.map(plainOptions)));
+    if (batch.length === 0) return yield* Console.log("no prune candidates");
+    for (const item of batch) {
+      yield* Console.log(
+        `${item.id} [${item.project}] idle ${idleDaysOf(item, now)}d p${item.priority} ${item.title}`,
+      );
+    }
+  }),
+).pipe(Command.withDescription("Print the next prune batch of idle, unclaimed tasks"));
+
+const pruneReason = Flag.String("reason").pipe(
+  Flag.withDescription("Why the task is canceled; logged on the task"),
+);
+
+/** Cancels one task of a prune batch and logs the reason on it (`cancelPruneCandidate`). */
+export const pruneCancelCommand = Command.make(
+  "prune-cancel",
+  { id, reason: pruneReason },
+  (args) =>
+    Effect.gen(function* () {
+      const reason = yield* prose(args.reason);
+      const registered = (yield* projectList).map((project) => project.name);
+      const now = new Date(yield* Clock.currentTimeMillis);
+      yield* cancelPruneCandidate(yield* Tracker, registered, args.id, reason, now);
+      yield* Console.log(`canceled ${args.id}`);
+    }),
+).pipe(
+  Command.withDescription(
+    "Cancel one prune-batch task and log the reason on it; after a failure, run it again",
+  ),
+);
 
 /**
  * A closed run as `foreman runs --json` prints it: the record, with its role
