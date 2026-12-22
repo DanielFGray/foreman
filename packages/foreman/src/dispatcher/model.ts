@@ -366,7 +366,8 @@ export interface Active {
 export type DecisionCause =
   | { readonly _tag: "DispatchFailed"; readonly detail: string }
   | { readonly _tag: "ExitGone"; readonly detail: string }
-  | { readonly _tag: "LandingReturned"; readonly detail: string };
+  | { readonly _tag: "LandingReturned"; readonly detail: string }
+  | { readonly _tag: "Answered"; readonly detail: string };
 
 export interface InterventionTarget {
   readonly task: Item | Item;

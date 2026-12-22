@@ -24,6 +24,7 @@ import {
   performKill,
   performOnboard,
   performPreview,
+  performOverrule,
   performCancel,
   performRelease,
   performRequeueFresh,
@@ -194,6 +195,10 @@ export const taskComplete = (input: { readonly id: string; readonly reason: stri
     performComplete(dispatcher, row, input.reason),
   );
 
+/** Reopen a question foreman answered from an earlier decision. */
+export const taskOverrule = (input: { readonly id: string }) =>
+  runAction("overrule", input.id, performOverrule);
+
 /** Start a fresh agent where a worker vanished. */
 export const taskRetry = (input: { readonly id: string }) =>
   runAction("retry", input.id, performRetry);
@@ -321,6 +326,8 @@ const actionCommand = <E>(action: Action, services: Services<E>) => {
           ),
         ),
       );
+    case "overrule":
+      return keyOnly(taskOverrule);
     case "retry":
       return keyOnly(taskRetry);
     case "release":

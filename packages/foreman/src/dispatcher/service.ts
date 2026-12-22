@@ -9,6 +9,7 @@ import { burstWait, gapWait } from "./pacing.ts";
 import { closedQueueIds, dropClosedQueue, modeOf, unregisterProjects } from "../policy.ts";
 import { drainedOf } from "./drain.ts";
 import { makeCommands } from "./commands.ts";
+import { makeDecisionAnswers } from "./decision-answers.ts";
 import { makeDispatch } from "./dispatch.ts";
 import { makeMaintenance } from "./maintenance.ts";
 import { makePolicyModule } from "./policy.ts";
@@ -44,6 +45,7 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
     const settle = yield* provideState(makeSettle);
     const { tidy, reclaim, recover, fire, requestVerifies } = yield* provideState(makeMaintenance);
     const commands = yield* provideState(makeCommands);
+    const decisionAnswers = yield* provideState(makeDecisionAnswers);
 
     /**
      * Reads the whole world and works out what to do about it.
@@ -90,6 +92,8 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
           return "ran" as const;
         }
         yield* settle.settle(current, reading.seats);
+        // After settle, so a question it filed already holds its task.
+        yield* decisionAnswers.check(current.projects, current.policy);
         yield* tidy(current);
         yield* reclaim(current);
         yield* recover(current);

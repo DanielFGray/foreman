@@ -28,7 +28,7 @@ import { lastPublished, publishedOf, writePublished } from "./published.ts";
 import { factoryOf } from "./factory.ts";
 import { HEAVY_FOLDER, holderText, ticketName } from "./heavy.ts";
 import { Command } from "effect/cli";
-import { statusReading, subcommands, taskRetry } from "./commands.ts";
+import { statusReading, subcommands, taskOverrule, taskRetry } from "./commands.ts";
 import { holdLock, lockPath } from "./serve-lock.ts";
 import { SqlClient } from "effect/sql";
 import { policyPath, updatePolicy } from "./policy-file.ts";
@@ -120,7 +120,8 @@ import { logCommand } from "./store-commands.ts";
 import { callerFleet } from "./fleet-fixture.ts";
 import type { withHeavySlot } from "./heavy-queue.ts";
 import { EXAMPLE_PIPELINES } from "./pipeline-fixture.ts";
-import { HANG_GUARD, quiet } from "./test-wait.ts";
+import { HANG_GUARD, quiet, waitFor } from "./test-wait.ts";
+import { DecisionJudge } from "./decision-judge.ts";
 
 const now = new Date();
 
@@ -597,7 +598,10 @@ class World {
         );
       }),
     blocked: (id) => Effect.sync(() => this.blockedNow(id)),
-    dependents: () => Effect.die("unused"),
+    dependents: (id) =>
+      Effect.sync(() =>
+        this.edges.filter((edge) => edge.dependsOn === id).map((edge) => edge.item),
+      ),
     unblock: () => Effect.die("unused"),
     ready: () => Effect.die("unused"),
     url: () => Effect.succeedNone,
@@ -639,8 +643,17 @@ class World {
       this.write("tracker.cancel", () =>
         this.update(id, (task) => ({ ...task, status: "canceled" })),
       ),
-    label: () => Effect.die("unused"),
-    unlabel: () => Effect.die("unused"),
+    label: (id, label) =>
+      this.write("tracker.label", () =>
+        this.update(id, (task) => ({ ...task, labels: [...task.labels, label] })),
+      ),
+    unlabel: (id, label) =>
+      this.write("tracker.unlabel", () =>
+        this.update(id, (task) => ({
+          ...task,
+          labels: task.labels.filter((one) => one !== label),
+        })),
+      ),
     relabel: () => Effect.die("unused"),
     edit: () => Effect.die("unused"),
     setPriority: () => Effect.die("unused"),
@@ -1415,6 +1428,57 @@ const logForRun = (world: World, id: string, run: number, note: string) =>
         }
       }),
   );
+
+describe("a question a recorded decision covers", () => {
+  it.live("is answered by a tick, shows as a decision row, and overrule reopens it", () =>
+    Effect.gen(function* () {
+      const decided = {
+        ...item("ts-decided", "done", ["question"]),
+        title: "Which database for release storage?",
+      };
+      const question = {
+        ...item("ts-asked", "open", ["question"]),
+        title: "What database holds release storage?",
+      };
+      const world = new World(decided);
+      world.tasks.set(question.id, question);
+      world.tasks.set("ts-waiter", item("ts-waiter", "open", []));
+      world.edges.push({ item: "ts-waiter", dependsOn: question.id });
+      world.logs.push([decided.id, "Operator decision: Use sqlite."]);
+      const judge = Layer.succeed(DecisionJudge, {
+        judge: () => Effect.succeed({ match: decided.id, quote: "Use sqlite." }),
+      });
+
+      const rowOf = Dispatcher.use((dispatcher) =>
+        dispatcher.tick.pipe(
+          Effect.andThen(SubscriptionRef.get(dispatcher.state)),
+          Effect.map((state) =>
+            rowsForView("attention", state).find((row) => row.key === question.id),
+          ),
+        ),
+      );
+      const row = yield* Effect.gen(function* () {
+        yield* rowOf;
+        yield* waitFor(
+          Effect.sync(() => world.tasks.get(question.id)?.status === "done"),
+          "the question to close",
+        );
+        return yield* rowOf;
+      }).pipe(Effect.provide(layerFor(world)), Effect.provide(judge));
+
+      expect(row?.label).toContain("answered from a decision");
+      expect(row?.detail).toContain("answered from decision ts-decided");
+      expect(actionsFor("decisions", row)).toEqual(["overrule"]);
+
+      yield* taskOverrule({ id: question.id }).pipe(
+        Effect.provide(layerFor(world)),
+        Effect.provide(judge),
+      );
+      expect(world.tasks.get(question.id)).toMatchObject({ status: "open", labels: ["question"] });
+      expect(world.blockedNow("ts-waiter")).toBe(true);
+    }),
+  );
+});
 
 describe("an agent's writes for its run", () => {
   it.live(
