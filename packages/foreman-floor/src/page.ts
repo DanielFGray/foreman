@@ -1,5 +1,5 @@
 /** The floor in the page: runs there, and is trusted as the page is. */
-import { Effect, Layer, Match, Option, Schedule, Schema as S, Stream } from "effect";
+import { Cause, Effect, Layer, Match, Option, Schedule, Schema as S, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import * as Socket from "effect/socket/Socket";
 import type { PageCode } from "trellis/panes/contract";
@@ -9,17 +9,17 @@ import "./page.css";
 
 const page: PageCode = ({ element, base, props, setProps, terminal }) => {
   // Props that do not decode throw, and the pane shows the reason.
-  const { project } = Effect.runSync(decodeProps(props));
+  const shown = Effect.runSync(decodeProps(props));
   const drawing = drawFloor(element, {
     terminal,
     pick: (name) => setProps({ project: name }),
-    camera: rememberedCamera(`foreman-floor ${project ?? ""}`),
+    camera: rememberedCamera(`foreman-floor ${shown.project ?? ""}`),
   });
   // Page code is an entry point of its own, so it runs its own effects.
   const stop = Effect.runCallback(
     Effect.gen(function* () {
       const client = yield* RpcClient.make(FloorApi);
-      yield* Stream.runForEach(client.floor({ project }), (state) =>
+      yield* Stream.runForEach(client.floor(shown), (state) =>
         Effect.sync(() => show(drawing, state)),
       );
     }).pipe(
@@ -30,7 +30,15 @@ const page: PageCode = ({ element, base, props, setProps, terminal }) => {
           Layer.provide(Socket.layerWebSocketConstructorGlobal),
         ),
       ),
-      // The plugin half went away with its generation: ask the next one. The floor stays up.
+      // The plugin half went away with its generation: ask the next one. The
+      // floor stays up, under the reason, until the next one answers.
+      Effect.tapCause((cause) =>
+        Effect.sync(() =>
+          drawing.note(
+            `the floor's plugin does not answer: ${Cause.prettyErrors(cause)[0]?.message ?? "stopped"}`,
+          ),
+        ),
+      ),
       Effect.retry(Schedule.spaced("500 millis")),
     ),
   );
