@@ -363,16 +363,16 @@ export const blocksCommand = Command.make("blocks", { first, second }, (args) =>
 const duplicate = Argument.String("duplicate").pipe(
   Argument.withDescription("The question to cancel"),
 );
-const into = Argument.String("into").pipe(
+const kept = Argument.String("kept").pipe(
   Argument.withDescription("The open question that asks the same thing and stays"),
 );
 
 /** Merges one question into another that asks the same thing (`mergeQuestion`). */
-export const mergeQuestionCommand = Command.make("merge-question", { duplicate, into }, (args) =>
+export const mergeQuestionCommand = Command.make("merge-question", { duplicate, kept }, (args) =>
   Effect.gen(function* () {
-    const moved = yield* mergeQuestion(yield* Tracker, args.duplicate, args.into);
-    yield* Console.log(`merged ${args.duplicate} into ${args.into}`);
-    for (const task of moved) yield* Console.log(`${task} waits for ${args.into}`);
+    const moved = yield* mergeQuestion(yield* Tracker, args.duplicate, args.kept);
+    yield* Console.log(`merged ${args.duplicate} into ${args.kept}`);
+    for (const task of moved) yield* Console.log(`${task} waits for ${args.kept}`);
   }),
 ).pipe(
   Command.withDescription(

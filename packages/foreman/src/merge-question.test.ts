@@ -86,6 +86,25 @@ layer(ScratchStore.with(Tasks.layerAt), { excludeTestServices: true })("mergeQue
     );
   }
 
+  it.effect("refuses a tracker that cannot list every waiting task, and writes nothing", () =>
+    Effect.gen(function* () {
+      const { asked, stateOf } = yield* setup;
+      const kept = yield* asked("alpha", "partial kept?");
+      const dup = yield* asked("alpha", "partial dup?");
+      const { dependents: _, ...partial } = yield* TasksTracker;
+      const tracker = routeByProject(
+        { tasks: partial, github: partial, linear: partial },
+        Effect.succeed(DEFAULT_POLICY),
+      );
+
+      const refused = yield* Effect.flip(mergeQuestion(tracker, dup.question, kept.question));
+      expect(refused.message).toContain("does not support dependents");
+      expect(yield* stateOf(dup.question)).toMatchObject({ status: "open", logs: [] });
+      expect(yield* stateOf(dup.task)).toMatchObject({ blocked: true, logs: [] });
+      expect((yield* stateOf(kept.question)).logs).toEqual([]);
+    }),
+  );
+
   it.effect("refuses what is not two unresolved questions, and writes nothing", () =>
     Effect.gen(function* () {
       const { tracker, add, asked, stateOf } = yield* setup;

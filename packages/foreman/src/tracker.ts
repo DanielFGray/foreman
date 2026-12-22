@@ -163,8 +163,8 @@ export interface TrackerBase {
 }
 
 /**
- * Writes some trackers cannot make. An adapter that makes one implements it;
- * an adapter that cannot leaves it out, and `supportOf` reads the difference.
+ * What some trackers cannot do. An adapter that can implements it; an adapter
+ * that cannot leaves it out, and `supportOf` reads the difference in writes.
  */
 export interface Writes {
   /** Changes the text fields named; one left out is kept, an empty definition of done clears it. */

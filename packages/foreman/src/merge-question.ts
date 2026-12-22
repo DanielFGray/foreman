@@ -4,8 +4,8 @@ import { Refused } from "./errors.ts";
 import type { Tracker } from "./tracker.ts";
 
 /**
- * Merges the question `duplicate` into the open question `into`: each task that
- * waits for `duplicate` waits for `into` instead, both questions get a pointer
+ * Merges the question `duplicate` into the open question `kept`: each task that
+ * waits for `duplicate` waits for `kept` instead, both questions get a pointer
  * on their log, and `duplicate` is canceled. Whether the two ask the same thing
  * is the caller's judgement.
  *
@@ -20,7 +20,7 @@ export const mergeQuestion = (
     "lookup" | "logs" | "log" | "blocks" | "unblock" | "dependents" | "cancel"
   >,
   duplicate: string,
-  into: string,
+  kept: string,
 ): Effect.Effect<ReadonlyArray<string>, TrackerError | Refused> =>
   Effect.gen(function* () {
     const refuse = (detail: string) => new Refused({ detail });
@@ -42,20 +42,20 @@ export const mergeQuestion = (
         yield* tracker.log(id, entry);
       });
 
-    if (duplicate === into) return yield* refuse("a question cannot be merged into itself");
+    if (duplicate === kept) return yield* refuse("a question cannot be merged into itself");
     const merged = yield* unresolvedQuestion(duplicate);
-    const survivor = yield* unresolvedQuestion(into);
+    const survivor = yield* unresolvedQuestion(kept);
     const waiting = yield* tracker.dependents(duplicate);
     for (const task of waiting) {
-      yield* tracker.blocks(into, task);
+      yield* tracker.blocks(kept, task);
       yield* logOnce(
         task,
-        `The question ${duplicate} is merged into ${into}. Read the answer on ${into}.`,
+        `The question ${duplicate} is merged into ${kept}. Read the answer on ${kept}.`,
       );
       yield* tracker.unblock(duplicate, task);
     }
-    yield* logOnce(into, `Merged ${duplicate} into this question: ${merged.title}`);
-    yield* logOnce(duplicate, `Merged into ${into}: ${survivor.title}`);
+    yield* logOnce(kept, `Merged ${duplicate} into this question: ${merged.title}`);
+    yield* logOnce(duplicate, `Merged into ${kept}: ${survivor.title}`);
     yield* tracker.cancel(duplicate);
     return waiting;
   });
