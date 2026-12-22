@@ -38,6 +38,17 @@ A different version could rewrite the policy file with a different schema.
 
 While it is blocked on a question, the `needs-you` plugin lists it first.
 
+## The burn-down
+
+The checkup opens with `foreman burndown --json` (`src/burndown.ts`), a read of
+the tracker and the run ledger. The counts cover the last day. The days to empty
+use the last 14 days' landing and filing rates, because one day's rates swing too
+far to forecast from. Closed and landed tasks are dated by the time they closed,
+so a later note or edit does not count them again.
+
+The read fails when one tracker does not answer: a total that silently lacks a
+project reads as a whole one. The checkup then reports the message and goes on.
+
 ## Duplicate questions
 
 Several tasks can each file a question about one choice. The checkup merges them
