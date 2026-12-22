@@ -1532,19 +1532,26 @@ describe("a question a recorded decision covers", () => {
         judge: () => Effect.sync(() => (asked++, { match: null, quote: "" })),
       });
       const layers = layerFor(world, undefined, undefined, undefined, undefined, undefined, judge);
-      const checked = Dispatcher.use((dispatcher) =>
-        dispatcher.tick.pipe(Effect.andThen(Effect.sleep("100 millis"))),
-      ).pipe(Effect.provide(layers));
+      const ticked = Dispatcher.use((dispatcher) => dispatcher.tick);
 
       usePolicy({ projects: { test: { paused: true } } });
-      yield* checked;
+      yield* Effect.gen(function* () {
+        yield* ticked;
+        // fixed wait: no event says that no check started
+        yield* Effect.sleep("100 millis");
+      }).pipe(Effect.provide(layers));
       expect(asked).toBe(0);
       expect(world.logs).toHaveLength(1);
 
       // The same world, running: the check the pause held back is made.
       usePolicy({ projects: { test: { paused: false } } });
-      yield* checked;
-      expect(asked).toBe(1);
+      yield* Effect.gen(function* () {
+        yield* ticked;
+        yield* waitFor(
+          Effect.sync(() => asked === 1),
+          "the question to be checked",
+        );
+      }).pipe(Effect.provide(layers));
     }),
   );
 });
