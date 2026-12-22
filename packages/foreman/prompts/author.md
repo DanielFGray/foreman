@@ -52,8 +52,9 @@ the open decision and stop.
   the operator, not fixed here.
 - A follow-up idea, missing test or refactor you do not fix here is filed with
   `--proposed`, even under an approved epic; the checkup promotes the ones the
-  operator wants. Defects (`-l bug`, `-l papercut`) stay `open` (without
-  `--proposed`), except a papercut you fixed in this task as above.
+  operator wants. An unfixed missing test counts here, not as a papercut. Defects
+  (`-l bug`, `-l papercut`) stay `open` (without `--proposed`), except a papercut
+  you fixed in this task as above.
 - No stubs, and no workaround that needs a paragraph to defend it. Never weaken, skip
   or delete a test to green the suite: log why it is wrong and leave it failing.
 - Prove the behavior through the project's real user-facing interface, and record the

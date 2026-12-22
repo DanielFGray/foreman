@@ -43,11 +43,11 @@ with no task needs no \`tasks\` entry.
   describes it, then file it at \`open\` with \`-l bug\` or \`-l papercut\`. File an
   agent's follow-up idea, missing test or refactor at \`--status proposed\`, even under an
   approved epic, as well as any idea that sets a new direction (a feature, design change
-  or project the user has not asked for). The checkup promotes the proposals the user
-  wants. File at \`--status draft\` work still being scoped. A first-line apology does not
-  keep a task out of \`tasks ready\`: it filters on status, never on the description.
-  Promote with \`tasks open <id>\`; reject with \`tasks cancel <id>\`; return scoped work
-  with \`tasks propose <id>\`.
+  or project the user has not asked for). Foreman's daily checkup promotes the proposals
+  the user wants. File at \`--status draft\` work still being scoped. A first-line apology
+  does not keep a task out of \`tasks ready\`: it filters on status, never on the
+  description. Promote with \`tasks open <id>\`; reject with \`tasks cancel <id>\`; return
+  scoped work with \`tasks propose <id>\`.
 - An unresolved decision is a task with \`-l question\`, never prose in a description.
   \`tasks status\` lists questions under "Questions (open decisions)", and
   \`tasks list -l question\` lists them per project. A question is never ready work at
