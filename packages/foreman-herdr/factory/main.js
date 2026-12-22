@@ -6,7 +6,7 @@
 //
 // The top bar holds the floor's controls: the needs-you, working and idle
 // filters, pause, say, slots and tidy. What is global to the fleet and the
-// machine (its state, the needs-you count, the machine meter, plan usage) is
+// machine (its state, the needs-you count, the machine meter) is
 // in the window bar (`chrome-bar.js`). The agent rail shows alerts and
 // questions. The selected token has its own inspector.
 //
@@ -101,7 +101,6 @@ import { windowBar } from "./window-bar.js";
 import { chromeBar, initBar } from "./chrome-bar.js";
 import { initTabs, tabsView } from "./tabs-view.js";
 import { answersNeedsYou, NEEDS_YOU_ASKED } from "./chrome.js";
-import { usagePanel } from "./usage-bar.js";
 import { ageText } from "./menu.js";
 import { initMenu, menuView } from "./menu-view.js";
 import { initPane, paneView } from "./pane-view.js";
@@ -156,7 +155,6 @@ export default class Factory extends View {
     if (this.part === "evidence") return initEvidence(this, cx);
     if (this.part === "pipeline") return initPipeline(this, cx);
     if (this.part === "tasks") return initTasks(this, cx);
-    if (this.part === "usage") return;
     if (this.part === "rail") return initRail(this, cx);
     this.factory = null;
     // `foreman doctor`'s checks, as the `Doctor` stream last sent them.
@@ -910,7 +908,6 @@ export default class Factory extends View {
     if (this.part === "tabs") return tabsView(t, this, cx);
     if (this.part === "pipeline") return resizable(t, this, "pipeline", pipelineView(t, this));
     if (this.part === "tasks") return resizable(t, this, "tasks", tasksView(t, this));
-    if (this.part === "usage") return usagePanel(t);
     if (this.part === "rail") return agentRailView(t, this);
     this.answerNeedsYou();
     if (this.tab === "production") return this.productionTab(t);

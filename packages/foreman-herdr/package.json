@@ -14,7 +14,7 @@
   "scripts": {
     "test": "bun run test:unit",
     "test:unit": "bun test",
-    "lint": "oxlint -c foreman/.oxlintrc.json --ignore-pattern 'factory/usage/**' foreman factory",
+    "lint": "oxlint -c foreman/.oxlintrc.json foreman factory",
     "install-mods": "./scripts/install-mods"
   },
   "devDependencies": {

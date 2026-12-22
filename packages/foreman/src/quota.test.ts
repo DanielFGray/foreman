@@ -1,23 +1,41 @@
 import { describe, expect, it, test } from "@effect/vitest";
-import { type Spends, spendsAccount } from "./account.ts";
-import { Clock, Duration, Effect, Exit, Fiber } from "effect";
-import { TestClock } from "effect/testing";
+import { Usages } from "coding-plan-usage";
+import type {
+  FailureKind,
+  PlanState,
+  ProviderId,
+  Reading,
+  UsageReport,
+  UsageWindow,
+} from "coding-plan-usage/reading";
+import { GoogleUsage, googleReport } from "coding-plan-usage/readers/google";
+import { OpencodeUsage, opencodeReport } from "coding-plan-usage/readers/opencode";
 import {
-  antigravityUsageFrom,
-  boundedBy,
-  claudeUsageFrom,
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Ref,
+  Schema as S,
+  Stream,
+} from "effect";
+import { TestClock } from "effect/testing";
+import { definePlugin } from "trellis";
+import { type Spends, spendsAccount } from "./account.ts";
+import {
   exhausted,
   freeAt,
   breakOf,
   activeBreak,
-  goUsageFrom,
   pacedSeats,
   quotaSpare,
   DEFAULT_PACE,
   windowBreak,
+  Quota,
   QuotaError,
-  cachedFor,
-  makeUsageCache,
   type Allowance,
   type Usage,
   windowName,
@@ -124,161 +142,299 @@ describe("windowName", () => {
   });
 });
 
-describe("boundedBy", () => {
-  it.live("a probe that never answers fails as unreadable once its time is up", () =>
+const NOW = Date.parse("2026-12-14T22:52:58Z");
+const MINUTE = 60_000;
+const GEMINI = spendsAccount({ vendor: "google", login: "gemini" });
+const CLAUDE_GPT = spendsAccount({ vendor: "google", login: "claude-gpt" });
+const CLAUDE = spendsAccount({ vendor: "anthropic", login: "subscription" });
+const CODEX = spendsAccount({ vendor: "openai", login: "subscription" });
+const CURSOR = spendsAccount({ vendor: "cursor", login: "subscription" });
+
+const windowOf = (key: string, used: number, resetsAt = NOW + 60 * MINUTE): UsageWindow => ({
+  key,
+  label: key,
+  used,
+  resetsAt: Option.some(resetsAt),
+  length: Option.some(300 * MINUTE),
+});
+
+const reportOf = (...windows: ReadonlyArray<UsageWindow>): UsageReport => ({
+  plan: Option.some("Pro"),
+  windows,
+  sections: [],
+  overage: Option.none(),
+});
+
+const active = (report: UsageReport): PlanState => ({ _tag: "Active", report, at: NOW });
+
+const failed = (kind: FailureKind, last: Option.Option<UsageReport>): PlanState => ({
+  _tag: "Failed",
+  kind,
+  reason: `the provider said ${kind}`,
+  last: Option.map(last, (report) => ({ report, at: NOW })),
+});
+
+const readingOf = (id: ProviderId, state: PlanState, nextAt = NOW + 5 * MINUTE): Reading => ({
+  id,
+  name: id,
+  dashboard: `https://example.com/${id}`,
+  state,
+  checkedAt: NOW,
+  nextAt,
+  rejections: 0,
+  isReading: false,
+});
+
+/** The quotas over one made-up reader, which counts how often it is followed. */
+const quotaOver = (id: ProviderId, changes: Stream.Stream<Reading>) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const follows = yield* Ref.make(0);
+    const reader = definePlugin({
+      id: `usage-${id}`,
+      inject: { usages: Usages },
+      activate: ({ usages }) =>
+        usages.add({
+          id,
+          changes: Stream.unwrap(
+            Effect.as(
+              Ref.update(follows, (n) => n + 1),
+              changes,
+            ),
+          ),
+          refresh: Effect.void,
+        }),
+    });
+    const services = yield* Layer.build(Quota.layerReaders([reader]));
+    return { quota: Context.get(services, Quota), follows: Ref.get(follows) };
+  });
+
+/** What foreman makes of one state of one provider. */
+const usageIn = (spends: Spends, id: ProviderId, state: PlanState) =>
+  Effect.flatMap(quotaOver(id, Stream.make(readingOf(id, state))), ({ quota }) =>
+    quota.usage(spends),
+  );
+
+describe("an account's usage in the shared reading", () => {
+  it.effect("the monthly window of opencode go is about 23% into its 31-day cycle, on break", () =>
     Effect.gen(function* () {
-      const exit = yield* Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(
-          boundedBy(
-            Duration.seconds(30),
-            () => Effect.never,
-          )(spendsAccount({ vendor: "openai", login: "subscription" })),
-        );
-        yield* TestClock.adjust(Duration.seconds(30));
-        return yield* Fiber.await(fiber);
-      }).pipe(Effect.provide(TestClock.layer()));
-      expect(exit).toEqual(
-        Exit.fail(
-          new QuotaError({
-            account: "openai subscription",
-            detail: "no answer in 30s",
-            permanent: false,
-          }),
-        ),
+      // The window is the month from 7 Dec 16:33:50Z to 7 Jan 16:33:50Z; at
+      // 22:52:58Z on 14 Dec about 23% of it has passed, while 58% is spent.
+      const reply = yield* S.decodeEffect(OpencodeUsage)({
+        usage: {
+          rolling: { percent: 21, resetsAt: "2026-12-15T01:49:37.000Z" },
+          weekly: { percent: 31, resetsAt: "2026-12-21T00:00:00.000Z" },
+          monthly: { percent: 58, resetsAt: "2027-01-07T16:33:50.000Z" },
+          daily: { percent: 90, resetsAt: "2026-12-15T00:00:00.000Z" },
+        },
+      });
+      const found = yield* usageIn(GO, "opencode", active(yield* opencodeReport(reply)));
+      expect(found.allowances.map((one) => [one.window, one.minutes])).toEqual([
+        ["rolling", 300],
+        ["weekly", 10080],
+        ["monthly", 31 * 24 * 60],
+        // A window whose length opencode does not state stays unpaced.
+        ["daily", undefined],
+      ]);
+      const windows = breakOf(found, new Date(NOW), DEFAULT_PACE)?.windows ?? [];
+      const monthly = windows.find((one) => one.window === "monthly");
+      expect(monthly?.usedPercent).toBe(58);
+      expect(monthly?.elapsedPercent).toBeCloseTo(23.43, 1);
+    }),
+  );
+
+  it.effect("each Google account reads its own group of models", () =>
+    Effect.gen(function* () {
+      const reply = yield* S.decodeEffect(GoogleUsage)({
+        command: {
+          data: {
+            groups: [
+              {
+                name: "Gemini Models",
+                buckets: [
+                  { window: "5h", remaining_fraction: 0.93, reset_time: "2026-12-19T20:49:44Z" },
+                ],
+              },
+              {
+                name: "Claude and GPT models",
+                buckets: [{ window: "weekly", remaining_fraction: 1 }],
+              },
+            ],
+          },
+        },
+      });
+      const { quota, follows } = yield* quotaOver(
+        "google",
+        Stream.make(readingOf("google", active(yield* googleReport(reply)))),
       );
+      const gemini = yield* quota.usage(GEMINI);
+      expect(gemini).toMatchObject({
+        account: "google gemini",
+        allowances: [{ window: "5h", minutes: 300, resetsAt: at("2026-12-19T20:49:44Z") }],
+      });
+      expect(gemini.allowances[0]?.usedPercent).toBeCloseTo(7, 5);
+      const others = yield* quota.usage(CLAUDE_GPT);
+      expect(others.allowances).toEqual([
+        { window: "weekly", minutes: 10080, usedPercent: 0, resetsAt: undefined },
+      ]);
+      // An unused window has no reset time and never puts the account on break.
+      expect(breakOf(others, new Date(NOW), DEFAULT_PACE)).toBeUndefined();
+      expect(yield* follows).toBe(1);
+    }),
+  );
+
+  it.effect("a group of models that the reading leaves out is unreadable, not room", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        usageIn(CLAUDE_GPT, "google", active(reportOf(windowOf("5h", 7)))),
+      );
+      expect(error).toMatchObject({ _tag: "QuotaError", permanent: false });
+    }),
+  );
+
+  it.effect("a spent window of one Claude model does not stop the account", () =>
+    Effect.gen(function* () {
+      const found = yield* usageIn(
+        CLAUDE,
+        "claude",
+        active({
+          ...reportOf(
+            windowOf("five_hour", 32),
+            windowOf("seven_day", 12),
+            windowOf("seven_day Opus", 100),
+          ),
+          overage: Option.some({ key: "extra_usage", used: 4, resetsAt: Option.none() }),
+        }),
+      );
+      expect(found.allowances.map((one) => [one.window, one.usedPercent])).toEqual([
+        ["five_hour", 32],
+        ["seven_day", 12],
+        ["extra_usage (credits)", 4],
+      ]);
+      expect(exhausted(found)).toBe(false);
+    }),
+  );
+
+  it.effect("codex windows carry their length in their name", () =>
+    Effect.gen(function* () {
+      const found = yield* usageIn(CODEX, "codex", active(reportOf(windowOf("primary", 5))));
+      expect(found.allowances.map((one) => one.window)).toEqual(["primary (5h)"]);
+    }),
+  );
+
+  it.effect("Cursor's split windows replace the whole one, and none is paced", () =>
+    Effect.gen(function* () {
+      const whole = windowOf("included", 50);
+      const split = yield* usageIn(
+        CURSOR,
+        "cursor",
+        active({
+          ...reportOf(whole, windowOf("cursor_models", 90), windowOf("other_models", 10)),
+          overage: Option.some({ key: "on_demand", used: 25, resetsAt: Option.none() }),
+        }),
+      );
+      expect(split.allowances.map((one) => [one.window, one.minutes])).toEqual([
+        ["cursor_models (cycle)", undefined],
+        ["other_models (cycle)", undefined],
+        ["on_demand (cycle)", undefined],
+      ]);
+      const single = yield* usageIn(CURSOR, "cursor", active(reportOf(whole)));
+      expect(single.allowances.map((one) => one.window)).toEqual(["included (cycle)"]);
+    }),
+  );
+
+  it.effect("an account with no numbers is unreadable, and says whether that can pass", () =>
+    Effect.gen(function* () {
+      const last = Option.some(reportOf(windowOf("rolling", 40)));
+      const states: ReadonlyArray<readonly [PlanState, boolean]> = [
+        [{ _tag: "NotFound" }, true],
+        [{ _tag: "SignedOut", reason: "signed out" }, true],
+        [{ _tag: "NoPlan", free: Option.none() }, true],
+        [failed("rejected", last), true],
+        [failed("expired", last), true],
+        [failed("unreachable", last), false],
+        [failed("rate_limited", last), false],
+      ];
+      for (const [state, permanent] of states) {
+        const error = yield* Effect.flip(usageIn(GO, "opencode", state));
+        expect(error).toMatchObject({ _tag: "QuotaError", account: "opencode go", permanent });
+      }
+    }),
+  );
+
+  it.effect("a spent account stays spent through an outage, until its reset", () =>
+    Effect.gen(function* () {
+      const reset = NOW + 3 * MINUTE;
+      const outage = failed("unreachable", Option.some(reportOf(windowOf("rolling", 100, reset))));
+      const { quota } = yield* quotaOver(
+        "opencode",
+        Stream.make(readingOf("opencode", outage, NOW + 60 * MINUTE)),
+      );
+      expect(exhausted(yield* quota.usage(GO))).toBe(true);
+      yield* TestClock.adjust(Duration.minutes(3));
+      expect(yield* Effect.flip(quota.usage(GO))).toMatchObject({
+        detail: "the provider said unreachable",
+      });
     }),
   );
 });
 
-describe("quota probe cache", () => {
-  const healthy = usage([
-    { window: "monthly", usedPercent: 29, resetsAt: at("2036-01-01T00:00:00Z") },
-  ]);
-  const refusal = new QuotaError({
-    account: "opencode go",
-    detail: "the usage endpoint answered 429",
-    permanent: false,
-  });
+describe("waiting for a current reading", () => {
+  const healthy = active(reportOf(windowOf("rolling", 29)));
 
-  /** A probe that counts its calls and answers with the next of `answers`, the last one repeating. */
-  const counting = (answers: ReadonlyArray<Effect.Effect<Usage, QuotaError>>) => {
-    let calls = 0;
-    return {
-      probe: () =>
-        Effect.suspend(() => {
-          const answer = answers[Math.min(calls, answers.length - 1)] as Effect.Effect<
-            Usage,
-            QuotaError
-          >;
-          calls += 1;
-          return answer;
-        }),
-      calls: () => calls,
-    };
-  };
-
-  const reads = (
-    probe: (spends: Spends) => Effect.Effect<Usage, QuotaError>,
-    steps: ReadonlyArray<{ readonly account?: Spends; readonly after: Duration.Duration }>,
-  ) =>
+  it.effect("a reading that is due is not used; the one after it is", () =>
     Effect.gen(function* () {
-      const cache = yield* makeUsageCache((_name, account) =>
-        probe(
-          account === "openai subscription"
-            ? spendsAccount({ vendor: "openai", login: "subscription" })
-            : GO,
+      const old = readingOf("opencode", active(reportOf(windowOf("rolling", 5))), NOW);
+      const { quota } = yield* quotaOver(
+        "opencode",
+        Stream.make(old, { ...old, isReading: true }, readingOf("opencode", healthy)),
+      );
+      expect((yield* quota.usage(GO)).allowances[0]?.usedPercent).toBe(29);
+    }),
+  );
+
+  it.effect("a provider that never answers is unreadable, and is left alone for two minutes", () =>
+    Effect.gen(function* () {
+      const old = readingOf("opencode", healthy, NOW);
+      const waits = yield* Queue.unbounded<Reading>();
+      const { quota, follows } = yield* quotaOver(
+        "opencode",
+        Stream.make(old).pipe(
+          Stream.tap((reading) => Queue.offer(waits, reading)),
+          Stream.concat(Stream.never),
         ),
       );
-      const read = cachedFor(cache);
-      const seen: Array<Exit.Exit<Usage, QuotaError>> = [];
-      for (const step of steps) {
-        seen.push(yield* Effect.exit(read(step.account ?? GO)));
-        yield* TestClock.adjust(step.after);
-      }
-      return seen;
-    }).pipe(Effect.provide(TestClock.layer()));
-
-  const tick = { after: Duration.seconds(10) };
-
-  it.live("a refused provider is not asked again until the interval has passed", () =>
-    Effect.gen(function* () {
-      const { probe: next, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
-      const probe = () => next();
-      const seen = yield* reads(probe, [tick, tick, tick]);
-      expect(calls()).toBe(1);
-      expect(seen).toEqual([Exit.fail(refusal), Exit.fail(refusal), Exit.fail(refusal)]);
+      const waiting = yield* Effect.forkChild(Effect.flip(quota.usage(GO)));
+      yield* Queue.take(waits);
+      yield* TestClock.adjust(Duration.seconds(35));
+      expect(yield* Fiber.join(waiting)).toEqual(
+        new QuotaError({ account: "opencode go", detail: "no answer in 35s", permanent: false }),
+      );
+      yield* TestClock.adjust(Duration.seconds(119));
+      yield* Effect.flip(quota.usage(GO));
+      expect(yield* follows).toBe(1);
+      yield* TestClock.adjust(Duration.seconds(1));
+      const again = yield* Effect.forkChild(Effect.flip(quota.usage(GO)));
+      yield* Queue.take(waits);
+      yield* TestClock.adjust(Duration.seconds(35));
+      yield* Fiber.join(again);
+      expect(yield* follows).toBe(2);
     }),
   );
 
-  it.live("asks again once the interval has passed", () =>
+  it.effect("callers at the same time share one wait, and a reading serves for a minute", () =>
     Effect.gen(function* () {
-      const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
-      const seen = yield* reads(probe, [{ after: Duration.minutes(2) }, tick]);
-      expect(calls()).toBe(2);
-      expect(seen[1]).toEqual(Exit.succeed(healthy));
-    }),
-  );
-
-  it.live("a healthy reading stays cached until its interval expires", () =>
-    Effect.gen(function* () {
-      const { probe, calls } = counting([Effect.succeed(healthy)]);
-      yield* reads(probe, [tick, tick, tick]);
-      expect(calls()).toBe(1);
-    }),
-  );
-
-  it.live("a successful reading is kept for its interval", () =>
-    Effect.gen(function* () {
-      const { probe, calls } = counting([Effect.succeed(healthy)]);
-      const seen = yield* Effect.gen(function* () {
-        const cache = yield* makeUsageCache((_name, _account) => probe());
-        const cached = cachedFor(cache);
-        const first = yield* cached(GO);
-        yield* TestClock.adjust(Duration.minutes(4));
-        const second = yield* cached(GO);
-        yield* TestClock.adjust(Duration.minutes(1));
-        const third = yield* cached(GO);
-        return [first, second, third];
-      }).pipe(Effect.provide(TestClock.layer()));
-      expect(calls()).toBe(2);
-      expect(seen[0]).toEqual(seen[1]);
-      expect(seen[1]).toEqual(seen[2]);
-    }),
-  );
-
-  it.live("a spent reading stays cached only until its provider reset", () =>
-    Effect.gen(function* () {
-      let calls = 0;
-      const { result, calls: total } = yield* Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const spent = usage([
-          { window: "monthly", usedPercent: 100, resetsAt: new Date(now + 60_000) },
-        ]);
-        const cache = yield* makeUsageCache(() =>
-          Effect.sync(() => (++calls === 1 ? spent : healthy)),
-        );
-        const read = cachedFor(cache);
-        const first = yield* read(GO);
-        yield* TestClock.adjust(Duration.seconds(59));
-        const second = yield* read(GO);
-        yield* TestClock.adjust(Duration.seconds(1));
-        const third = yield* read(GO);
-        return { result: [first, second, third], calls };
-      }).pipe(Effect.provide(TestClock.layer()));
-      expect(total).toBe(2);
-      expect(result.map(exhausted)).toEqual([true, true, false]);
-    }),
-  );
-
-  it.live("a refusal holds only the account that was refused", () =>
-    Effect.gen(function* () {
-      const { probe, calls } = counting([Effect.fail(refusal), Effect.succeed(healthy)]);
-      const seen = yield* reads(probe, [
-        tick,
-        { account: spendsAccount({ vendor: "openai", login: "subscription" }), after: tick.after },
-      ]);
-      expect(calls()).toBe(2);
-      expect(seen[1]).toEqual(Exit.succeed(healthy));
+      const { quota, follows } = yield* quotaOver(
+        "opencode",
+        Stream.make(readingOf("opencode", healthy)),
+      );
+      yield* Effect.all([quota.usage(GO), quota.usage(GO)], { concurrency: "unbounded" });
+      yield* TestClock.adjust(Duration.seconds(59));
+      yield* quota.usage(GO);
+      expect(yield* follows).toBe(1);
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* quota.usage(GO);
+      expect(yield* follows).toBe(2);
     }),
   );
 });
@@ -395,170 +551,6 @@ describe("pace", () => {
     const cool = { onBreak: undefined, rungs: ["b"], reviewers: ["rb"] };
     expect(pacedSeats([hot, cool])).toEqual({ author: new Set(["a"]), review: new Set(["ra"]) });
   });
-});
-
-describe("goUsageFrom", () => {
-  const goReading = {
-    usage: {
-      rolling: { status: "ok", percent: 21, resetsAt: "2026-12-15T01:49:37.000Z" },
-      weekly: { status: "ok", percent: 31, resetsAt: "2026-12-21T00:00:00.000Z" },
-      monthly: { status: "ok", percent: 58, resetsAt: "2027-01-07T16:33:50.000Z" },
-    },
-  };
-
-  const read = (body: unknown) => goUsageFrom("opencode go", body);
-
-  it.live("today's reading puts the monthly window about 23% into its 31-day cycle, on break", () =>
-    Effect.gen(function* () {
-      // The window is the month from 7 Dec 16:33:50Z to 7 Jan 16:33:50Z; at
-      // 22:52:58Z on 14 Dec about 23% of it has passed, while 58% is spent.
-      const found = breakOf(yield* read(goReading), new Date("2026-12-14T22:52:58Z"), DEFAULT_PACE);
-      const monthly = found?.windows.find((one) => one.window === "monthly");
-      expect(monthly?.usedPercent).toBe(58);
-      expect(monthly?.elapsedPercent).toBeCloseTo(23.43, 1);
-    }),
-  );
-
-  it.live("every window carries the length opencode's Go page states", () =>
-    Effect.gen(function* () {
-      expect((yield* read(goReading)).allowances.map((one) => [one.window, one.minutes])).toEqual([
-        ["rolling", 300],
-        ["weekly", 10080],
-        ["monthly", 31 * 24 * 60],
-      ]);
-    }),
-  );
-
-  it.live("the monthly length follows the billing month, not a fixed 30 days", () =>
-    Effect.gen(function* () {
-      // 7 Feb to 7 Mar is 28 days, so the same percent spent is a different pace.
-      const february = {
-        usage: {
-          monthly: { status: "ok", percent: 58, resetsAt: "2027-03-07T16:33:50.000Z" },
-        },
-      };
-      expect((yield* read(february)).allowances[0]?.minutes).toBe(28 * 24 * 60);
-    }),
-  );
-
-  it.live("a window whose length opencode does not state stays unpaced", () =>
-    Effect.gen(function* () {
-      const unknown = {
-        usage: { daily: { status: "ok", percent: 90, resetsAt: "2026-12-15T00:00:00.000Z" } },
-      };
-      const found = yield* read(unknown);
-      expect(found.allowances[0]?.minutes).toBeUndefined();
-      expect(breakOf(found, new Date("2026-12-14T22:52:58Z"), DEFAULT_PACE)).toBeUndefined();
-    }),
-  );
-});
-
-describe("claudeUsageFrom", () => {
-  const read = (status: number, body: unknown) =>
-    Effect.exit(claudeUsageFrom("anthropic", "max", status, body));
-
-  it.live("a reply with windows reads as the account's allowances", () =>
-    Effect.gen(function* () {
-      const exit = yield* read(200, {
-        five_hour: { utilization: 32, resets_at: "2036-01-01T00:00:00Z" },
-        seven_day: { utilization: 12, resets_at: null },
-      });
-      expect(Exit.isSuccess(exit) && exit.value.allowances.map((one) => one.window)).toEqual([
-        "five_hour",
-        "seven_day",
-      ]);
-    }),
-  );
-
-  it.live("a reply with no window is a transient failure, not room", () =>
-    Effect.gen(function* () {
-      for (const body of [{}, { five_hour: null, seven_day: null }, { error: "overloaded" }]) {
-        const exit = yield* read(200, body);
-        expect(Exit.isFailure(exit) && String(exit.cause)).toContain("no windows");
-      }
-    }),
-  );
-
-  it.live("an error status is a transient failure that names the status", () =>
-    Effect.gen(function* () {
-      const exit = yield* read(429, { five_hour: { utilization: 1 } });
-      expect(Exit.isFailure(exit) && String(exit.cause)).toContain("answered 429");
-    }),
-  );
-
-  it.live("an expired token is permanent", () =>
-    Effect.gen(function* () {
-      const failure = yield* Effect.flip(claudeUsageFrom("anthropic", "max", 401, {}));
-      expect(failure).toMatchObject({ _tag: "QuotaError", permanent: true });
-    }),
-  );
-});
-
-describe("antigravityUsageFrom", () => {
-  const sample = {
-    status: "SUCCESS",
-    command: {
-      name: "usage",
-      data: {
-        groups: [
-          {
-            name: "Gemini Models",
-            buckets: [
-              {
-                id: "gemini-weekly",
-                window: "weekly",
-                remaining_fraction: 0.98,
-                reset_time: "2026-12-26T15:49:44Z",
-              },
-              {
-                id: "gemini-5h",
-                window: "5h",
-                remaining_fraction: 0.93,
-                reset_time: "2026-12-19T20:49:44Z",
-              },
-            ],
-          },
-          {
-            name: "Claude and GPT models",
-            buckets: [
-              { id: "3p-weekly", window: "weekly", remaining_fraction: 1 },
-              { id: "3p-5h", window: "5h", remaining_fraction: 1 },
-            ],
-          },
-        ],
-      },
-    },
-  };
-
-  it.live("maps each quota group independently with weekly and 5h window lengths", () =>
-    Effect.gen(function* () {
-      const gemini = yield* antigravityUsageFrom("google gemini", "gemini", sample);
-      expect(gemini.allowances.map((one) => one.window)).toEqual(["weekly", "5h"]);
-      expect(gemini.allowances.map((one) => one.minutes)).toEqual([10080, 300]);
-      expect(gemini.allowances[0]?.usedPercent).toBeCloseTo(2, 5);
-      expect(gemini.allowances[0]?.resetsAt).toEqual(new Date("2026-12-26T15:49:44Z"));
-      expect(gemini.allowances[1]?.usedPercent).toBeCloseTo(7, 5);
-
-      const thirdParty = yield* antigravityUsageFrom("google claude-gpt", "claude-gpt", sample);
-      expect(thirdParty.allowances).toEqual([
-        { window: "weekly", minutes: 10080, usedPercent: 0, resetsAt: undefined },
-        { window: "5h", minutes: 300, usedPercent: 0, resetsAt: undefined },
-      ]);
-      // Unused buckets omit reset_time and never put the account on break.
-      expect(breakOf(thirdParty, new Date("2026-12-19T16:00:00Z"), DEFAULT_PACE)).toBeUndefined();
-    }),
-  );
-
-  it.live("fails transiently when the requested group is absent", () =>
-    Effect.gen(function* () {
-      const failure = yield* Effect.flip(
-        antigravityUsageFrom("google claude-gpt", "claude-gpt", {
-          command: { name: "usage", data: { groups: [] } },
-        }),
-      );
-      expect(failure).toMatchObject({ _tag: "QuotaError", permanent: false });
-    }),
-  );
 });
 
 describe("quotaSpare with wall holds", () => {

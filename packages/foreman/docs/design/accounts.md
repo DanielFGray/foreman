@@ -7,7 +7,7 @@ metered seat, or the unmetered workspace pool for a promotional seat.
 
 Code: `src/account.ts` (the model and the pure derivation), `src/logins.ts`
 (the `Logins` service that runs the status commands), and `usageSourceOf` in
-`src/quota.ts` (account to probe).
+`src/quota.ts` (where an allowance is read).
 
 ## Why it is derived
 
@@ -114,13 +114,13 @@ An unread login is not a spent account. The gate reads it as room, so a login
 foreman cannot read never stops the fleet. A transient failure of a program
 that answered before is not unread: it keeps the last login (Reading a login).
 
-## Account to probe
+## Where an allowance is read
 
 The account, not the harness, chooses how its allowance is read
-(`usageSourceOf` in `src/quota.ts`). An account with no probe reads as
+(`usageSourceOf` in `src/quota.ts`). An account with no source reads as
 unreadable for good, and an unread login as unreadable with the login's reason.
 
-So an opencode `claude-agent/opus` seat reads the claude probe, and the
+So an opencode `claude-agent/opus` seat reads the claude source, and the
 Anthropic subscription's break holds it like any claude seat.
 
 ## The allowance gate
@@ -173,13 +173,25 @@ the ordinary rung is chosen again once the account resets.
   published on each account (`onBreak`), the quota column shows "on break
   until <time>" with the windows behind it, and `foreman queue` prints the
   line when the break holds the next author back.
-- **Every probe and every login read has 30 seconds.** The tick waits for every
-  account's reading and every login, so one command that never answers stops the
-  fleet. `boundedBy` interrupts a probe at its limit, which kills its process,
-  and the account reads as unreadable (transient). A provider whose read failed
-  is not asked again for two minutes, so a rate-limited endpoint is not hit on
-  every tick; a login command past its limit reads as an unread login, the same
-  way.
+- **foreman asks no provider itself.** The plugins of `coding-plan-usage` do, one
+  for each provider, and `Quota` loads them on a trellis kernel. Each provider
+  has one reading for the whole machine, in a file all programs share, and
+  whichever program holds its lock asks the provider when the reading is due.
+  So `foreman serve` and a usage bar beside it send one request, not two.
+  Everything about an endpoint, a login or a reply lives in that package.
+  `Quota` turns the reading into the account's windows (`allowancesOf`), and
+  every rule about pace, breaks and spent accounts stays here.
+- **Only a current reading counts.** A reading is current until the time its
+  reader set for the next one. `Quota` waits for a due one, for at most 35
+  seconds, a little longer than the 30 a reader gives its provider, so one
+  provider that never answers cannot stop the fleet. After that the account is
+  unreadable (transient), and is not waited for again for two minutes. A failed
+  reading is unreadable too, although it still carries the last good numbers,
+  with one exception: an account that was spent stays spent until its reset,
+  because no outage gives it room. A reading with no window for the account is
+  unreadable, never room.
+- **Every login read has 30 seconds.** A login command past its limit reads as an
+  unread login, for the same reason.
 - **Claude reports its usage through agent status lines.** Each Claude launch
   adds a status-line wrapper through that launch's settings. The wrapper records
   `rate_limits.five_hour` and `rate_limits.seven_day` for the account, then
@@ -187,41 +199,26 @@ the ordinary rung is chosen again once the account resets.
   session's record changes only when its figures change, so an idle session
   cannot replace a newer reading. Serve uses the newest changed record and
   drops windows after `resets_at`. If no agent reported figures within five
-  minutes, serve uses the Anthropic usage endpoint as a fallback. It keeps a
-  successful, non-spent fallback reading for five minutes and applies the
-  two-minute refusal hold.
-- **Serve owns Claude's endpoint fallback.** One-shot commands read serve's
-  published account while its lock is held and never probe Anthropic. Claude is
+  minutes, serve uses the shared reading of Anthropic's usage endpoint.
+- **One-shot commands leave Claude to serve.** They read serve's
+  published account while its lock is held and never start a read of Anthropic. Claude is
   unreadable to a one-shot command when serve is absent or its published reading
-  is missing or stale. Other providers keep their direct one-shot probes when
-  serve is not running.
+  is missing or stale. The other providers' shared readings are used directly
+  when serve is not running.
 - **One reading per tick.** A tick observes twice — before it acts and again
   before it fills — and both observations use the same account reading. Serve
-  republishes the latest status-line data or cached endpoint fallback.
+  republishes the latest status-line data or shared reading.
 - **google (antigravity) splits one login into two paced accounts.**
   `agy usage --json` reports two separate quota groups ("Gemini Models" and
   "Claude and GPT models"), each with a 5-hour (300 min) and weekly (10080 min)
   `remaining_fraction` and an optional `reset_time` (omitted while unused at
   100% remaining). Foreman routes Gemini models to `google gemini` and
-  third-party Claude/GPT models to `google claude-gpt`, sharing one cached
-  `agy usage --json` call across both accounts within a tick so spending one
-  group never blocks the other.
-- **openai is asked through `codex app-server`.** There is no endpoint to call:
-  chatgpt.com refuses a plain request for a plan's remaining allowance, and the
-  app server is the signed-in client that will answer. It reads EOF on stdin as
-  a shutdown and answers asynchronously, so closing the pipe after writing loses
-  the reply — stdin stays open behind the requests and the scope's teardown
-  kills it once the reply has arrived.
-- **opencode go is one GET, opencode zen is nothing.** The go subscription
-  answers `/zen/go/v1/usage`, and the endpoint accepts any key of the account —
-  the allowance is the account's, not the key's — which is how a zen key reads
-  as go and the two get conflated. The endpoint states each window's percent and
-  next reset but not its length; opencode's Go page states the lengths the probe
-  puts back (`goUsageFrom`): the rolling limit is five hours, the weekly limit is
-  a week from Monday 00:00 UTC, and the monthly allowance is a billing-cycle
-  month, counted from the reset back to the same day one month earlier, so a
-  31-day cycle is paced as 31 days rather than a fixed 30. A window the endpoint
-  adds without a stated length stays unpaced. The zen account's quota is a
+  third-party Claude/GPT models to `google claude-gpt`, and both
+  accounts use one shared reading, so spending one group never blocks the other.
+- **opencode go and opencode zen are two accounts.** The go endpoint accepts any
+  key of the account, because the allowance is the account's and not the key's,
+  which is how a zen key can read as go. A window that opencode states no length
+  for stays unpaced. The zen account's quota is a
   pay-as-you-go balance and per-model free tiers, and no path on the public host
   answers for either (`/zen/v1/usage` is not served), so `opencode zen` is
   carried to the quota view as `unreadable` and gated only by a usage wall on
@@ -266,7 +263,7 @@ the ordinary rung is chosen again once the account resets.
   work queue still runs through each seat's own allowance gate.
 - **The quota command and view use the same account reading.** A one-shot
   command reads serve's published account, as the view does. Without serve, it
-  probes providers other than Anthropic directly; Claude quota is unreadable
+  uses the shared readings of providers other than Anthropic; Claude quota is unreadable
   until serve publishes a status-line or fallback reading. The dispatcher folds
   its own live reading onto the work its fill would have started.
 

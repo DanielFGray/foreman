@@ -117,7 +117,7 @@ when given `"props": { "part": "tabs" }`. The versioned layout
 `factory-bar` and `factory-split`, and `scripts/install-mods` links that file
 into `$HERDR_APP_HOME/layouts`. If a real `foreman-left.json` already stands
 there, the script fails on it: move it away, then re-run. Panel toggles, fleet
-state, plan usage and window buttons stay in the `factory-bar` (`part: "bar"`)
+state and window buttons stay in the `factory-bar` (`part: "bar"`)
 block. The "+" button opens herdr-app's `new-menu` chooser.
 
 ## Pane header (`part: "pane"`)

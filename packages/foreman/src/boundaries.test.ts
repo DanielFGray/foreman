@@ -35,9 +35,9 @@ const BOUNDARIES: ReadonlyArray<Boundary> = [
     owners: ["linear.ts", "linear-auth.ts"],
   },
   {
-    name: "allowance endpoints and the codex app server are known only to quota.ts",
+    name: "allowance endpoints and the codex app server are known only to the usage readers",
     pattern: /api\.anthropic\.com|cursor\.com|opencode\.ai|app-server/,
-    owners: ["quota.ts"],
+    owners: [],
   },
   {
     name: "docker runs only in test-world.ts",

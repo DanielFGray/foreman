@@ -33,7 +33,8 @@ host provides it to plugins as the Tracker service.
 `Repository` (`src/repository.ts`) answers what foreman needs to know about a
 project's git checkout.
 
-`Quota` (`src/quota.ts`) answers what an account has left of its allowance.
+`Quota` (`src/quota.ts`) answers what an account has left of its allowance. It
+asks no provider itself: the `coding-plan-usage` plugins do.
 `Logins` (`src/logins.ts`) answers which login each harness holds. Nothing
 above `src/logins.ts` runs a login status command.
 

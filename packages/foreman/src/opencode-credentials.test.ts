@@ -7,7 +7,6 @@ import {
   type CredentialRow,
   credentialsFrom,
   readOpencodeCredentials,
-  usageToken,
 } from "./opencode-credentials.ts";
 
 const NOW = Date.parse("2026-11-25T12:00:00Z");
@@ -43,38 +42,6 @@ describe("credentialsFrom", () => {
     ]);
     expect(chosen.get("openrouter")).toEqual({ type: "api", key: "new" });
     expect(chosen.has("huggingface")).toBe(false);
-  });
-});
-
-describe("usageToken", () => {
-  test("the console login reads Go usage, ahead of the provider's own key", () => {
-    const credentials = credentialsFrom([
-      row("opencode", oauth("console", NOW + 1000)),
-      row("opencode-go", api("go-key")),
-    ]);
-    expect(usageToken(credentials, "opencode-go", NOW)).toEqual({ token: "console" });
-  });
-
-  test("an expired console login is refused with when it expired, not replaced by a key", () => {
-    const credentials = credentialsFrom([
-      row("opencode", oauth("console", NOW - 1000)),
-      row("opencode-go", api("go-key")),
-    ]);
-    expect(usageToken(credentials, "opencode-go", NOW)).toEqual({
-      refused:
-        "the opencode console login expired at 2026-11-25T11:59:59.000Z; opencode renews it on its next run",
-    });
-  });
-
-  test("with no console login the provider's key is used, and with neither the read is refused", () => {
-    expect(
-      usageToken(credentialsFrom([row("opencode-go", api("go-key"))]), "opencode-go", NOW),
-    ).toEqual({
-      token: "go-key",
-    });
-    expect(usageToken(new Map(), "opencode-go", NOW)).toEqual({
-      refused: "no opencode console login or opencode-go key in opencode's database",
-    });
   });
 });
 

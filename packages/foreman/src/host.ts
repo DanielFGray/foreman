@@ -79,7 +79,7 @@ const servicesOn = <QE, QR>(quota: Layer.Layer<Quota, QE, QR>) =>
 /** One-shot CLI commands read the running serve's published quota. */
 export const services = servicesOn(quotaOn(Quota.Default));
 
-/** The supervised dispatcher is the sole live prober. */
+/** The supervised dispatcher follows the providers' readings itself. */
 const hostServices = servicesOn(Quota.Default);
 
 /** What `foreman project add` needs: git, to read a checkout and its remote, and the multiplexer, to tell a worker's terminal from the operator's. */

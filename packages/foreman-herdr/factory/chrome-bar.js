@@ -5,14 +5,12 @@
 //
 // Left group: panel toggles, palette, settings. Right group: the fleet (its
 // state, what needs you, running agents against slots, the machine meter),
-// the plan usage of every signed-in agent service (`usage-bar.js`), the shown
-// space's machine and branch, the clock, then the window buttons where the
+// the shown space's machine and branch, the clock, then the window buttons where the
 // system draws none. The bar is in every layout and every space, so what is
 // global to the fleet and the machine lives here, not on the floor. The fleet
 // comes from foreman's `Hud` stream over the bar's own connection (`rpc.js`).
 // Add a group's items inside `left` or `right` below.
 import { div } from "gpui-kit";
-import { startUsage, usageSegments } from "./usage-bar.js";
 import { button } from "./parts.js";
 import { h_flex } from "gpui-base";
 import {
@@ -57,7 +55,6 @@ export const initBar = (view, cx) => {
   // The clock shows minutes, so a redraw every 15 seconds is never a minute late.
   cx.timer.every(15_000, () => cx.notify());
   if (checking()) return;
-  startUsage(cx);
   // init's cx outlives the call, so a stream value redraws through it.
   view.client = new UiClient(props()?.url ?? DEFAULT_URL);
   view.client.stream(
@@ -117,7 +114,6 @@ export const chromeBar = (t, view) => {
     .gap(4)
     .items_center()
     .child(fleetGroup(t, view))
-    .child(usageSegments(t))
     .child(
       shown === undefined
         ? div().px(6).text_color(t.muted).child(whereText(shown))

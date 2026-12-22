@@ -34,29 +34,6 @@ export const opencodeDatabase = (home: string): string =>
   `${home}/.local/share/opencode/opencode.db`;
 
 /**
- * The token that reads a Go subscription's usage. The usage endpoint answers
- * for the account, so the console login serves every opencode provider, and
- * opencode keeps it current. A provider key is used only when no console login
- * is held.
- */
-export const usageToken = (
-  credentials: ReadonlyMap<string, OpencodeCredential>,
-  provider: string,
-  now: number,
-): Result => {
-  const console = credentials.get(CONSOLE);
-  if (console?.type === "oauth")
-    return console.expires > now
-      ? { token: console.access }
-      : {
-          refused: `the opencode console login expired at ${new Date(console.expires).toISOString()}; opencode renews it on its next run`,
-        };
-  const own = credentials.get(provider);
-  if (own?.type === "api") return { token: own.key };
-  return { refused: `no opencode console login or ${provider} key in opencode's database` };
-};
-
-/**
  * One credential per integration. opencode marks the one in use `active`;
  * a row with no mark is the only one its integration has, so the newest row
  * wins among unmarked ones. A row whose value is neither shape is skipped.
@@ -93,10 +70,5 @@ export interface CredentialRow {
   readonly active: number | null;
   readonly updated: number;
 }
-
-type Result = { readonly token: string } | { readonly refused: string };
-
-/** The integration opencode names its console sign-in. */
-const CONSOLE = "opencode";
 
 const decodeValue = S.decodeUnknownOption(S.fromJsonString(OpencodeCredential));

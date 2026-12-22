@@ -538,22 +538,6 @@ git reads (`scripts/first-reading.ts` measures the wait).
   clips at the right edge: a lost connection, the last action's result, the reading's time, what the floor follows. A
   status that changes never moves a control. The fleet's state and the
   machine meter are in the window bar, which every space shows.
-- **Plan usage** (`usage-bar.js`) is herdr-app's `usage` mod copied into
-  this mod (Apache-2.0; `usage/` holds its unchanged probes, service and
-  formatting, and is left out of the lint). It lives in the window bar
-  (`chrome-bar.js`), which every foreman layout has in every space, because
-  quotas belong to the machine's accounts, not to the floor. The bar's copy
-  reads each
-  signed-in agent service itself (Claude, Codex, OpenCode, Cursor; an
-  optional `usage.json` in the app folder picks them), every 30 seconds, and
-  publishes the snapshot through `shared("factory.usage")`. The window bar shows
-  a segment per service with numbers, closest to a limit first, and a refresh
-  button. A click on a segment opens its popup (`part: "usage"`): each window
-  with what is left, its reset, a tick where an even spend would stand and
-  the pace, then balances and sections, a refresh (the `factory.refresh`
-  command) and the service's dashboard. This reading is the bar's own;
-  foreman's quota gate reads the accounts separately (the factory stream's
-  `meters`), and the two can differ.
 - **Alert icons.** A `line`-scope alert (a stopped pipeline, an unreachable
   tracker, a held project) puts a red "!" on the project's card header; a
   `task` or `floor` alert has no icon. The tooltip gives the reason, and a
@@ -567,8 +551,7 @@ git reads (`scripts/first-reading.ts` measures the wait).
   press. The left group has the Files and Changes toggles (the layout's `panel`
   block; none when it has none; the shown panel is remembered per space in the
   mod's `localStorage`), the palette button and the settings button, with a dot
-  while an update waits. The right group has the fleet, the plan usage
-  segments (see "Plan usage"), the shown space's machine and branch
+  while an update waits. The right group has the fleet, the shown space's machine and branch
   (`whereText`, a button that opens the active space's menu via `openSpaceMenu`
   on click or right-click), the wall clock and, only where `window().buttons`
   says the system draws none, minimize, maximize and close. `chrome.js` holds

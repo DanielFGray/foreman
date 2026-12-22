@@ -105,8 +105,16 @@ Terms, each defined once:
 - The front end opens a second Effect RPC WebSocket straight to the plugin host,
   with the same JSON framing as the UI server (`src/ui-serialization.ts`). serve does not forward
   plugin traffic.
-- A plugin that hangs or crashes cannot stall the dispatcher, because they do
-  not share a process.
+- A plugin that draws cannot stall the dispatcher, because they do not share a
+  process.
+- serve loads the plugins that read coding-plan usage (`coding-plan-usage`,
+  packed in `vendor/`) on a trellis kernel of its own, and no others. They run
+  in the dispatcher's process, so three limits stand between a bad reader and a
+  tick: a reader that fails is a plugin status, not a failure of serve; a read
+  has 30 seconds; and `Quota` waits at most 35 seconds for a reading, then calls
+  the account unreadable ("The allowance gate" in `docs/design/accounts.md`). A
+  reader that never yields the thread would still stop serve. A changed reader
+  takes effect when serve restarts, as all of serve's code does.
 
 ## The plugin host core
 
@@ -567,8 +575,8 @@ floor's production tab as an overlay, over the `Production` call that
 `foreman-client` provides as a service; Alt+P or the palette shows it. The
 `top-bar` plugin (`plugins/top-bar`) is the fleet in `hud.top` beside the power
 meter: the dispatcher's state, a pause or resume button, running agents against
-slots with a button to take one away or add one, a meter per provider's quota,
-and the heavy queue. Its rules are the herdr floor's (`foreman-herdr/chrome-rules`).
+slots with a button to take one away or add one, and the heavy queue. It draws
+no quota: herdr-web's bottom bar shows every plan the machine is signed in to. Its rules are the herdr floor's (`foreman-herdr/chrome-rules`).
 The buttons send the policy verbs through the `Fleet` service of `foreman-client`,
 only on the operator's click.
 

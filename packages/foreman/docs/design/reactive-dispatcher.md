@@ -370,6 +370,11 @@ keep a "none" answer.
 
 ## Decision 6: quotas' cadence
 
+Status: the five-minute cadence is built. `coding-plan-usage` reads each provider
+when its reading is due, and a tick uses the reading there is
+(`docs/design/accounts.md`, "The allowance gate"). The text below is the earlier
+analysis.
+
 Evidence: `docs/design/accounts.md` says an allowance moves on the order of hours. The tick
 probes every provider on every tick (every 16 s today); one probe round takes
 0.9 s and calls the network, and `codex app-server` is spawned each time. The

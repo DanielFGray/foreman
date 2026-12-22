@@ -138,7 +138,7 @@ const mounted = (view: FactoryView, refuse?: string) =>
   });
 
 describe("the top bar", () => {
-  it.live("it names the dispatcher, the slots, each account's meter and the heavy queue", () =>
+  it.live("it names the dispatcher, the slots and the heavy queue", () =>
     Effect.gen(function* () {
       const bar = yield* mounted(reading());
       expect(bar.texts()).toContain("fleet running");
@@ -146,23 +146,14 @@ describe("the top bar", () => {
       const meters = bar.elements("meter");
       expect(meters.map((meter) => [meter.label, meter.value, meter.figure])).toEqual([
         ["slots", 2 / 3, "2/3"],
-        ["anthropic subscription", expect.closeTo(0.416), "42% · 12%"],
-        ["codex login", null, "codex is not signed in"],
         [
           "heavy",
           HEAVY.running.length / HEAVY.slots,
           `${HEAVY.running.length}/${HEAVY.slots} · ${HEAVY.waiting.length} waiting`,
         ],
       ]);
-      // The slots and the heavy queue fill with work, which is no warning; a
-      // quota is coloured by the canvas from how full it is.
-      expect(meters.map((meter) => meter.role)).toEqual([
-        "status_working",
-        "",
-        "",
-        "status_working",
-      ]);
-      expect(String(meters[1]?.tip)).toContain("5h 42% used");
+      // The slots and the heavy queue fill with work, which is no warning.
+      expect(meters.map((meter) => meter.role)).toEqual(["status_working", "status_working"]);
     }),
   );
 

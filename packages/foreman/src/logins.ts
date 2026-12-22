@@ -20,8 +20,7 @@ import {
 
 /**
  * How long one status command may take. The tick waits for the logins before
- * it reads the seats, so a command that never answers would stop the fleet,
- * as a quota probe would (`boundedBy` in `src/quota.ts`).
+ * it reads the seats, so a command that never answers would stop the fleet.
  */
 const LOGIN_TIMEOUT = Duration.seconds(30);
 

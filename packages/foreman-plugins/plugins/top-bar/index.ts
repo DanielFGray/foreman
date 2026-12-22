@@ -19,7 +19,7 @@ import { definePlugin } from "../../src/plugin-host.ts";
 import { viewOf } from "../../src/views.ts";
 import { component } from "../../src/vocabulary.ts";
 import { makePanelBoard, Panels, type Panel } from "./panels.ts";
-import { fleetState, heavyMeter, type MeterParts, quotaMeter, slotsMeter } from "./state.ts";
+import { fleetState, heavyMeter, type MeterParts, slotsMeter } from "./state.ts";
 
 const Meter = Schema.Struct({
   label: Schema.String,
@@ -33,7 +33,6 @@ const Reading = Schema.Struct({
   mode: FactoryView.fields.mode,
   slots: Schema.Int,
   slotsMeter: Meter,
-  meters: Schema.Array(Meter),
   heavy: Meter,
 });
 
@@ -56,7 +55,6 @@ const readingOf = (view: FactoryView): typeof Reading.Type => ({
   mode: view.mode,
   slots: view.slots,
   slotsMeter: slotsMeter(view),
-  meters: view.meters.map(quotaMeter),
   heavy: heavyMeter(view),
 });
 
@@ -153,15 +151,14 @@ export const TopBar = (sources: {
       if (reading === null)
         return h.flow(panels, h.text("fleet: waiting for foreman").role("muted")).gap(16);
       // The slots and the heavy queue fill as work runs, which is no warning,
-      // so they name their role; a quota fills toward a wall, so the canvas
-      // colours it by how full it is.
-      const meter = (parts: MeterParts, role = "") =>
+      // so the meters name a role in place of the canvas's colour for fullness.
+      const meter = (parts: MeterParts) =>
         h
           .meter()
           .label(parts.label)
           .value(parts.value)
           .figure(parts.figure)
-          .role(role)
+          .role("status_working")
           .tip(parts.tip);
       return h
         .flow(
@@ -184,7 +181,7 @@ export const TopBar = (sources: {
             .gap(8),
           h
             .row(
-              meter(reading.slotsMeter, "status_working"),
+              meter(reading.slotsMeter),
               h
                 .button()
                 .on("click", Message.Slots({ count: reading.slots - 1 }))
@@ -195,8 +192,7 @@ export const TopBar = (sources: {
                 .children("+"),
             )
             .gap(6),
-          reading.meters.map((one) => meter(one)),
-          meter(reading.heavy, "status_working"),
+          meter(reading.heavy),
           model.failure === null ? null : h.text(model.failure).role("status_error"),
         )
         .gap(16);

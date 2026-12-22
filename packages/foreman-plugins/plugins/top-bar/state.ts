@@ -1,10 +1,9 @@
 /**
  * What the top bar shows, as plain functions of foreman's factory reading:
- * the dispatcher's state, the slots, one meter per account's quota, and the
- * machine-wide heavy queue. The fleet's state and slots tip are the herdr
+ * the dispatcher's state, the slots, and the machine-wide heavy queue. The fleet's state and slots tip are the herdr
  * floor's own, shared through `foreman-herdr/chrome-rules`.
  */
-import type { FactoryMeter, FactoryView } from "foreman/factory-view";
+import type { FactoryView } from "foreman/factory-view";
 import { fleetChip, slotsChip } from "foreman-herdr/chrome-rules";
 
 /** A meter's parts, as the `meter` element takes them. */
@@ -33,30 +32,6 @@ export const slotsMeter = (view: FactoryView): MeterParts => ({
   figure: `${view.running}/${view.slots}`,
   tip: slotsChip(view).tip,
 });
-
-/**
- * One account's quota: filled to its fullest window, with each window's
- * share beside the track ("6% · 52%") and named in the tip; or why it
- * cannot be read.
- */
-export const quotaMeter = (meter: FactoryMeter): MeterParts => {
-  if (meter.unreadable !== null)
-    return { label: meter.account, value: null, figure: meter.unreadable, tip: meter.unreadable };
-  if (meter.windows.length === 0)
-    return { label: meter.account, value: null, figure: "no usage", tip: "no window reported" };
-  return {
-    label: meter.account,
-    value: Math.min(1, Math.max(...meter.windows.map((one) => one.usedPercent)) / 100),
-    figure: meter.windows.map((one) => `${Math.round(one.usedPercent)}%`).join(" · "),
-    tip: meter.windows
-      .map(
-        (one) =>
-          `${one.window} ${Math.round(one.usedPercent)}% used` +
-          (one.resetsAt === null ? "" : `, resets ${one.resetsAt}`),
-      )
-      .join("\n"),
-  };
-};
 
 /** The heavy queue: slots held against slots, who waits, and each run in the tip. */
 export const heavyMeter = (view: FactoryView): MeterParts => {

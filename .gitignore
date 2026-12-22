@@ -5,6 +5,8 @@ node_modules
 out
 dist
 *.tgz
+# The packed packages that the workspace installs.
+!vendor/*.tgz
 
 # code coverage
 coverage
