@@ -36,7 +36,9 @@ what its harness would otherwise ask (`harnessLaunch` in `src/harness.ts`).
 agy runs every role, reviewers included, in `--mode auto`: its plan mode asks
 before each command. agy keeps `--sandbox`, because it runs hooks only with
 it, and its session settings trust the worktree and allow reads outside it,
-which a linked worktree's `.git` file and the skills need. No harness
+which a linked worktree's `.git` file and the skills need. agy asks before it
+reads any path named `.git`, also in a trusted folder, so the settings carry an
+allow rule for the worktree's own `.git`. No harness
 launches a reviewer read-only: a reviewer commits valid uncommitted work and
 fixes trivia in place (`prompts/review.md`).
 

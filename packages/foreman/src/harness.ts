@@ -170,10 +170,15 @@ export const harnessLaunch = (options: {
  * before each read outside that folder, and an agent reads outside it all the
  * time: a linked worktree's `.git` file names the checkout's git folder, and
  * the skills and sibling projects live elsewhere. Reads outside are allowed.
+ *
+ * agy protects a path named `.git` even inside the trusted folder, and an
+ * agent opens that file when git fails in the sandbox. An allow rule for this
+ * one path answers the prompt.
  */
 const antigravitySettings = (directory: string): Record<string, unknown> => ({
   trustedWorkspaces: [directory],
   allowNonWorkspaceAccess: true,
+  permissions: { allow: [`read_file(${directory}/.git)`] },
 });
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
