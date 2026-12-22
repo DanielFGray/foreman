@@ -3,12 +3,12 @@
  * check each tick starts, the rows that show an answer, and taking one back
  * (`docs/design/chief-of-staff.md`). Only the tasks tracker takes part.
  */
-import { Effect, FiberHandle, Option } from "effect";
+import { Cache, Effect, FiberHandle, Option } from "effect";
 import { SqlClient } from "effect/sql";
-import { ChildProcessSpawner } from "effect/process";
 import {
   answeredFrom,
   answerFromDecision,
+  decisionsIn,
   isOpenQuestion,
   overruleAnswer,
 } from "../decision-answer.ts";
@@ -25,7 +25,6 @@ export const makeDecisionAnswers = Effect.gen(function* () {
   const tracker = yield* Tracker;
   const records = yield* Records;
   const sql = yield* SqlClient.SqlClient;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const judge = yield* DecisionJudge;
   const { checking } = yield* DispatcherState;
 
@@ -47,8 +46,13 @@ export const makeDecisionAnswers = Effect.gen(function* () {
   const checkOpen = (projects: Projects, policy: Policy) =>
     Effect.gen(function* () {
       const open = (yield* questionsIn(projects, policy)).filter(isOpenQuestion);
+      // Read once a project for the whole check, and only when a question needs it.
+      const read = yield* Cache.make({
+        capacity: Number.POSITIVE_INFINITY,
+        lookup: (project: string) => decisionsIn(tracker, project),
+      });
       yield* Effect.forEach(open, (question) =>
-        answerFromDecision(tracker, question.id).pipe(
+        answerFromDecision(tracker, question.id, (project) => Cache.get(read, project)).pipe(
           Effect.catch((error) =>
             Effect.logWarning(`checking ${question.id} against decisions failed: ${error.message}`),
           ),
@@ -56,7 +60,6 @@ export const makeDecisionAnswers = Effect.gen(function* () {
       );
     }).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(DecisionJudge, judge),
       Effect.asVoid,
     );

@@ -4,7 +4,7 @@
  * question (`docs/design/chief-of-staff.md`). It runs the claude CLI in print
  * mode, on the account claude is signed in to.
  */
-import { Context, Effect, Schema as S, Stream } from "effect";
+import { Context, Effect, Layer, Schema as S, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 export interface Decision {
@@ -29,11 +29,28 @@ export class JudgeError extends S.TaggedError<JudgeError>()("JudgeError", {
   }
 }
 
-export interface Judge {
-  readonly judge: (
-    question: { readonly title: string; readonly description: string },
-    decisions: ReadonlyArray<Decision>,
-  ) => Effect.Effect<Verdict, JudgeError, ChildProcessSpawner.ChildProcessSpawner>;
+/** The model check, as a service: a dispatcher without one does not typecheck. */
+export class DecisionJudge extends Context.Service<
+  DecisionJudge,
+  {
+    readonly judge: (
+      question: { readonly title: string; readonly description: string },
+      decisions: ReadonlyArray<Decision>,
+    ) => Effect.Effect<Verdict, JudgeError>;
+  }
+>()("foreman/DecisionJudge") {
+  /** The claude CLI in print mode. */
+  static readonly layer: Layer.Layer<
+    DecisionJudge,
+    never,
+    ChildProcessSpawner.ChildProcessSpawner
+  > = Layer.effect(
+    DecisionJudge,
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      return { judge: (question, decisions) => askClaude(spawner, question, decisions) };
+    }),
+  );
 }
 
 const INSTRUCTIONS = `You decide whether an earlier decision of an operator already answers a new question.
@@ -52,49 +69,53 @@ const Reply = S.fromJsonString(S.Struct({ structured_output: Verdict }));
 
 const TIMEOUT = "60 seconds";
 
-const claudeJudge: Judge = {
-  judge: (question, decisions) =>
-    Effect.gen(function* () {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const prompt = JSON.stringify({ question, decisions });
-      const child = yield* spawner.spawn(
-        ChildProcess.make(
-          "claude",
-          [
-            "-p",
-            "--model",
-            "haiku",
-            "--safe-mode",
-            "--tools",
-            "",
-            "--no-session-persistence",
-            "--system-prompt",
-            INSTRUCTIONS,
-            "--output-format",
-            "json",
-            "--json-schema",
-            SCHEMA,
-          ],
-          { stdin: Stream.encodeText(Stream.make(prompt)) },
-        ),
-      );
-      const [stdout, code] = yield* Effect.all(
-        [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
-        { concurrency: "unbounded" },
-      );
-      if (code !== 0) return yield* new JudgeError({ detail: `claude exited ${code}` });
-      const reply = yield* S.decodeUnknownEffect(Reply)(stdout);
-      return reply.structured_output;
-    }).pipe(
-      Effect.scoped,
-      Effect.timeout(TIMEOUT),
-      Effect.mapError((cause) =>
-        cause instanceof JudgeError ? cause : new JudgeError({ detail: cause.message }),
+const askClaude = (
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  question: { readonly title: string; readonly description: string },
+  decisions: ReadonlyArray<Decision>,
+) =>
+  Effect.gen(function* () {
+    const prompt = JSON.stringify({ question, decisions });
+    const child = yield* spawner.spawn(
+      ChildProcess.make(
+        "claude",
+        [
+          "-p",
+          "--model",
+          "haiku",
+          "--safe-mode",
+          "--tools",
+          "",
+          "--no-session-persistence",
+          "--system-prompt",
+          INSTRUCTIONS,
+          "--output-format",
+          "json",
+          "--json-schema",
+          SCHEMA,
+        ],
+        { stdin: Stream.encodeText(Stream.make(prompt)) },
       ),
+    );
+    const [stdout, stderr, code] = yield* Effect.all(
+      [
+        Stream.mkString(Stream.decodeText(child.stdout)),
+        Stream.mkString(Stream.decodeText(child.stderr)),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
+    if (code !== 0) {
+      // Print mode reports some failures on stdout, so keep the end of both.
+      const said = `${stderr} ${stdout}`.trim().replace(/\s+/g, " ").slice(-300);
+      return yield* new JudgeError({ detail: `claude exited ${code}: ${said}` });
+    }
+    const reply = yield* S.decodeUnknownEffect(Reply)(stdout);
+    return reply.structured_output;
+  }).pipe(
+    Effect.scoped,
+    Effect.timeout(TIMEOUT),
+    Effect.mapError((cause) =>
+      cause instanceof JudgeError ? cause : new JudgeError({ detail: cause.message }),
     ),
-};
-
-/** The check the dispatcher and the commands use; a test provides its own. */
-export const DecisionJudge = Context.Reference<Judge>("foreman/DecisionJudge", {
-  defaultValue: () => claudeJudge,
-});
+  );

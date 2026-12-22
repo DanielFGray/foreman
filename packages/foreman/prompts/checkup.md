@@ -61,7 +61,9 @@ When the time is up, report what is left and stop.
 For a question task, run `foreman answer <id> "<answer>"`, which records the
 answer and closes the question, so the parked tasks resume. Write the answer as
 a full sentence that names the choice and what it applies to: later questions
-are answered from these words. Record only what the operator said.
+are answered from these words. Record only what the operator said. `foreman
+answer` works for the tasks tracker only: for a GitHub or Linear question, log
+the answer with `foreman log` and close the question in its tracker.
 
 For any other task, log the answer on the task it decides with
 `foreman log <id> "<answer>"`. Then act on it without asking again: open or

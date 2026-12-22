@@ -1347,6 +1347,7 @@ const layerFor = (
   signals: Layer.Layer<Signals> = Signals.silent,
   quota = quotaSpending([]),
   prompts: Layer.Layer<Prompts> = promptText,
+  judge: Layer.Layer<DecisionJudge> = noJudge,
 ) =>
   Layer.provideMerge(
     Dispatcher.Default,
@@ -1361,9 +1362,15 @@ const layerFor = (
       fakeMachine,
       Layer.merge(prompts, paths),
       signals,
+      judge,
       BunServices.layer,
     ),
   );
+
+/** For the tests with no recorded decision, which never reach the model. */
+const noJudge = Layer.succeed(DecisionJudge, {
+  judge: () => Effect.die("unused"),
+});
 
 const tick = (world: World) =>
   Dispatcher.use((dispatcher) => dispatcher.tick).pipe(Effect.provide(layerFor(world)));
@@ -1445,11 +1452,13 @@ describe("a question a recorded decision covers", () => {
       world.tasks.set("ts-waiter", item("ts-waiter", "open", []));
       world.edges.push({ item: "ts-waiter", dependsOn: question.id });
       world.logs.push([decided.id, "Operator decision: Use sqlite."]);
+      let asked = 0;
       const judge = Layer.succeed(DecisionJudge, {
-        judge: () => Effect.succeed({ match: decided.id, quote: "Use sqlite." }),
+        judge: () => Effect.sync(() => (asked++, { match: decided.id, quote: "Use sqlite." })),
       });
 
-      const layers = Layer.merge(layerFor(world), judge);
+      const layers = () =>
+        layerFor(world, undefined, undefined, undefined, undefined, undefined, judge);
 
       const rowOf = Dispatcher.use((dispatcher) =>
         dispatcher.tick.pipe(
@@ -1466,13 +1475,14 @@ describe("a question a recorded decision covers", () => {
           "the question to close",
         );
         return yield* rowOf;
-      }).pipe(Effect.provide(layers));
+      }).pipe(Effect.provide(layers()));
 
+      expect(asked).toBe(1);
       expect(row?.label).toContain("answered from a decision");
       expect(row?.detail).toContain("answered from decision ts-decided");
       expect(actionsFor("decisions", row)).toEqual(["overrule"]);
 
-      yield* taskOverrule({ id: question.id }).pipe(Effect.provide(layers));
+      yield* taskOverrule({ id: question.id }).pipe(Effect.provide(layers()));
       expect(world.tasks.get(question.id)).toMatchObject({ status: "open", labels: ["question"] });
       expect(world.blockedNow("ts-waiter")).toBe(true);
     }),
@@ -5242,6 +5252,7 @@ describe("quota probing", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         // A rung whose login names its account is one the gate can ask about.
         seatsLayer([testRung("cheap", { harness: "opencode", model: "openai/gpt" })]),
         Layer.succeed(Fleet, world.fleet),
@@ -5313,6 +5324,7 @@ describe("a spent account and the reviewers", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seats,
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -6458,6 +6470,7 @@ describe("a usage wall", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(useLadder, useReviewers),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -6584,6 +6597,7 @@ describe("a usage wall", () => {
       const layer = Layer.provideMerge(
         Dispatcher.Default,
         Layer.mergeAll(
+          noJudge,
           seatsLayer(pooled, []),
           Layer.succeed(Fleet, world.fleet),
           Layer.succeed(Records, world.records),
@@ -6644,6 +6658,7 @@ describe("a usage wall", () => {
         Layer.provideMerge(
           Dispatcher.Default,
           Layer.mergeAll(
+            noJudge,
             seatsLayer(freeModels, reviewers),
             Layer.succeed(Fleet, current.fleet),
             Layer.succeed(Records, current.records),
@@ -9006,6 +9021,7 @@ describe("a reviewer that stops without naming an exit, and one that names retur
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(
           [
             testRung("low", { model: "a/low" }),
@@ -9472,6 +9488,7 @@ describe("a drawn pipeline", () => {
           Layer.provideMerge(
             Dispatcher.Default,
             Layer.mergeAll(
+              noJudge,
               seatsLayer([testRung("cheap"), testRung("dear", { level: 1 })]),
               Layer.succeed(Fleet, world.fleet),
               Layer.succeed(Records, world.records),
@@ -10233,6 +10250,7 @@ describe("foreman pipeline trace", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(ladder, reviewersOf(ladder)),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -10924,6 +10942,7 @@ describe("ladder levels", () => {
     Layer.provideMerge(
       Dispatcher.Default,
       Layer.mergeAll(
+        noJudge,
         seatsLayer(LEVELS),
         Layer.succeed(Fleet, world.fleet),
         Layer.succeed(Records, world.records),
@@ -11893,6 +11912,7 @@ const ladderLayer = (world: World, ladder: Ladder) =>
   Layer.provideMerge(
     Dispatcher.Default,
     Layer.mergeAll(
+      noJudge,
       seatsLayer(ladder),
       Layer.succeed(Fleet, world.fleet),
       Layer.succeed(Records, world.records),
@@ -12141,6 +12161,7 @@ describe("the work queue and fallback", () => {
       const layer = Layer.provideMerge(
         Dispatcher.Default,
         Layer.mergeAll(
+          noJudge,
           seatsLayer(
             [
               testRung("cheap", { harness: "opencode", model: "openai/gpt" }),

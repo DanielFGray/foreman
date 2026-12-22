@@ -78,7 +78,10 @@ export const provenBy = (
 };
 
 /** The decisions the operator recorded on closed questions of one project. */
-const decisionsIn = (tracker: Pick<Tracker["Service"], "labeled" | "logs">, project: string) =>
+export const decisionsIn = (
+  tracker: Pick<Tracker["Service"], "labeled" | "logs">,
+  project: string,
+) =>
   Effect.gen(function* () {
     const closed = (yield* tracker.labeled(project, "question")).filter(
       (item) => item.status === "done",
@@ -163,7 +166,11 @@ export const recordDecision = (tracker: Writes, id: string, answer: string) =>
  * the line written here, match or not, is what a later call reads. Answers the
  * decision's task, or nothing when the question stays with the operator.
  */
-export const answerFromDecision = (tracker: Writes, id: string) =>
+export const answerFromDecision = <E = never, R = never>(
+  tracker: Writes,
+  id: string,
+  decisions?: (project: string) => Effect.Effect<ReadonlyArray<Decision>, E, R>,
+) =>
   Effect.gen(function* () {
     const question = yield* openQuestionNamed(tracker, id);
     const logs = yield* tracker.logs(id);
@@ -173,7 +180,9 @@ export const answerFromDecision = (tracker: Writes, id: string) =>
     if (checked) return Option.none<string>();
     const candidates = candidatesFor(
       `${question.title} ${question.description}`,
-      yield* decisionsIn(tracker, question.project),
+      yield* decisions === undefined
+        ? decisionsIn(tracker, question.project)
+        : decisions(question.project),
     );
     // Nothing to check is not recorded, so a later decision is still tried.
     if (candidates.length === 0) return Option.none<string>();

@@ -89,6 +89,8 @@ export class Dispatcher extends Context.Service<Dispatcher>()("Dispatcher", {
           yield* tidy(current);
           yield* reclaim(current);
           yield* recover(current);
+          // The check takes no seat, so an unusable ladder does not stop it.
+          yield* decisionAnswers.check(current.projects, current.policy);
           return "ran" as const;
         }
         yield* settle.settle(current, reading.seats);

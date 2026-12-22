@@ -489,7 +489,7 @@ const blockedSection = (task: { readonly id: string; readonly project: string })
   [
     "If the work cannot go on whatever model tries, name a blocked exit instead. It charges no failure and counts no attempt. The task parks with the reason and your notes, keeps its branch, and returns to the queue once the block clears. Your notes say what unblocks it.",
     "",
-    `- \`foreman exit ${task.id} blocked-decision -\`: a decision only the operator can make, when you cannot ask it live with your harness's question tool. File it first: \`foreman add "<the question>" -p ${task.project} -l question\`, then \`foreman blocks <question id> ${task.id}\`. The park clears when the question closes.`,
+    `- \`foreman exit ${task.id} blocked-decision -\`: a decision only the operator can make, when you cannot ask it live with your harness's question tool. File it first: \`foreman add "<the question>" -p ${task.project} -l question\`, then \`foreman blocks <question id> ${task.id}\`. The park clears when the question closes. A recorded operator decision may close it first: \`foreman show <question id>\` then has the answer, so go on with it.`,
     `- \`foreman exit ${task.id} blocked-prerequisite -\`: another task must finish first. Run \`foreman blocks <that task> ${task.id}\` first. The park clears when that task closes.`,
     `- \`foreman exit ${task.id} blocked-stale-brief -\`: the brief contradicts the code, and no reading of it is the work. Log each contradiction first with \`foreman log ${task.id} -\`. The operator clears the park.`,
     `- \`foreman exit ${task.id} blocked-environment -\`: the machine or its tools block the work, and no change in the repository fixes it. Log what you tried first. The operator clears the park.`,

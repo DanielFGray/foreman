@@ -711,7 +711,7 @@ const exit = Command.make("exit", { id, name: exitName, notes: exitNotes }, (arg
     }
     if (named._tag === "NoBlocker") {
       return yield* new Refused({
-        detail: `no open task blocks ${args.id}, so ${args.name} would leave it ready at once. ${named.reason === "decision" ? `File the question first (foreman add "<question>" -p ${named.project} -l question), then run foreman blocks <question id> ${args.id}` : `Run foreman blocks <prerequisite id> ${args.id} first`}`,
+        detail: `no open task blocks ${args.id}, so ${args.name} would leave it ready at once. ${named.reason === "decision" ? `File the question first (foreman add "<question>" -p ${named.project} -l question), then run foreman blocks <question id> ${args.id}. A question that is already done has its answer on its log (foreman show <question id>): go on with it` : `Run foreman blocks <prerequisite id> ${args.id} first`}`,
       });
     }
     if (named._tag === "Conflicts") {

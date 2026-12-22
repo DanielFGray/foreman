@@ -10,7 +10,7 @@ import {
   provenBy,
   recordDecision,
 } from "./decision-answer.ts";
-import { DecisionJudge, JudgeError, type Decision, type Judge } from "./decision-judge.ts";
+import { DecisionJudge, JudgeError, type Decision } from "./decision-judge.ts";
 import { TrackerError } from "./errors.ts";
 import { DEFAULT_POLICY } from "./policy.ts";
 import { ScratchStore } from "./scratch-store.ts";
@@ -35,6 +35,8 @@ const setup = Effect.gen(function* () {
     });
   return { tracker, ask, stateOf };
 });
+
+type Judge = DecisionJudge["Service"];
 
 /** A judge that names the first decision it is shown and quotes all of it. */
 const agreeing = () => {
