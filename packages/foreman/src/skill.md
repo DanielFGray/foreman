@@ -131,9 +131,10 @@ are yours, before `foreman dispatch`, `foreman add --dispatch` or the dispatcher
   `foreman dispatch` and `foreman add --dispatch` ignore the pause, but not
   `slots`: each starts the author you asked for when a slot is free, and
   refuses when the live agents already fill the limit. `foreman dispatch` and
-  `foreman add --dispatch` refuse a caller in a fleet worker's terminal:
-  workers file, you dispatch. Queue writes (`foreman queue add|rm|move`) refuse
-  a fleet worker the same way as policy writes.
+  `foreman add --dispatch` refuse a caller in a fleet worker's terminal or the
+  checkup's: workers file, you dispatch. Queue writes
+  (`foreman queue add|rm|move`) are the one policy write the checkup may make;
+  a fleet worker is refused them, as every policy write.
 - A schedule files a task from a template on a cadence, or runs a command at a
   cron time. Enable the shipped retro with
   `foreman schedule add <project> retro --every-landed 5 --title "Retro: {{ project }} since {{ since }}" --template retro.md --label research`.

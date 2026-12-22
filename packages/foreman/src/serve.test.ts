@@ -324,7 +324,7 @@ describe("UI server beside supervise", () => {
               stop: () => Effect.void,
               close: () => Effect.void,
               notify: () => Effect.void,
-              inWorker: Effect.succeed(false),
+              callerRole: Effect.succeed("operator"),
               terminals: Effect.succeed([]),
             }),
           ),

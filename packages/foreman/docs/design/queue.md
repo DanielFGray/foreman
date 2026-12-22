@@ -19,8 +19,9 @@ in progress, so the queue keeps showing what the operator granted until the
 work finishes.
 
 `foreman queue add|rm|move <id>` writes the work queue, and `foreman queue`
-prints it apart from the task list. Queue writes go through `updatePolicy`, so
-they refuse a fleet worker exactly as policy writes do. `foreman policy
+prints it apart from the task list. Queue writes go through `updateQueue`, which
+admits the operator and the morning checkup and refuses a fleet worker; the
+table is in `docs/design/policy-scopes.md`, "Writes". `foreman policy
 fallback <n>` sets the fallback count.
 
 A fix for a red landing target (a task labelled `target:red`, which landing

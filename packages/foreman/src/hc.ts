@@ -621,7 +621,7 @@ export function hcFleetOver() {
           ),
         ),
 
-        inWorker: Effect.gen(function* () {
+        callerRole: Effect.gen(function* () {
           const address = yield* Config.option(Config.String("HC_TERMINAL_ID")).pipe(
             Effect.mapError(
               (cause) => new FleetError({ operation: "caller", detail: String(cause) }),
@@ -631,14 +631,24 @@ export function hcFleetOver() {
           // its own, so the terminals that started the caller are asked too.
           // The walk stops at a terminal hc reports no parent for, and at one
           // already asked, so a cycle hc might report cannot loop it.
+          // A helper can carry checkup labels of its own. Keep looking for
+          // a worker above it before granting queue access.
           const asked = new Set<string>();
+          let checkup = false;
           for (let next = Option.getOrNull(address); next !== null && !asked.has(next);) {
             asked.add(next);
             const terminal = yield* call(Terminal, "caller", "terminal.get", { terminal: next });
-            if (terminal.labels[FLEET] !== undefined) return true;
+            if (terminal.labels[FLEET] !== undefined) {
+              const isCheckup =
+                terminal.labels[CHECKUP_LABEL] !== undefined &&
+                terminal.labels[TASK] === undefined &&
+                terminal.labels[ROLE] === undefined;
+              if (!isCheckup) return "worker" as const;
+              checkup = true;
+            }
             next = terminal.parent ?? null;
           }
-          return false;
+          return checkup ? ("checkup" as const) : ("operator" as const);
         }),
       };
     }),

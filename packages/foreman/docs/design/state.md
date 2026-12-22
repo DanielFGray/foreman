@@ -42,11 +42,11 @@ own `paused`, `tracker`, `linear`, `pullRequest` landing settings and
 project takes no step; slots stay fleet-wide, and an agent block's `slots`
 caps the tasks with an open run of foreman's at that block; a claim made
 outside foreman takes none. `foreman policy`, `foreman queue`, `foreman
-schedule` and the Foreman pane write it through `updatePolicy`. `updatePolicy`
-refuses a caller whose hc terminal, or a terminal it was started from, carries
-the fleet label (`Fleet.inWorker`), because any write, even a no-op change,
-re-encodes the file in the caller's schema. That includes queue writes. The
-dispatcher's own write passes because `serve` is not a worker terminal. The
+schedule` and the Foreman pane write it through `updatePolicy` or `updateQueue`.
+Each admits only the callers its row names in `docs/design/policy-scopes.md`,
+"Writes", because any write, even a no-op change, re-encodes the file in the
+caller's schema. The dispatcher's own write passes because `serve` is an operator
+process, not a fleet terminal. The
 dispatcher reads it every pass, and writes only to drop a closed or gone
 work-queue entry and a drained project's registration. It is a file, not
 process state, because a restart of the host is not an operator. The

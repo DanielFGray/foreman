@@ -35,7 +35,7 @@ const run = <A, E>(
   effect: Effect.Effect<A, E, Repository | FileSystem.FileSystem | Path.Path | Fleet>,
 ) =>
   effect.pipe(
-    Effect.provide(Layer.mergeAll(Repository.Default, BunServices.layer, callerFleet(false))),
+    Effect.provide(Layer.mergeAll(Repository.Default, BunServices.layer, callerFleet("operator"))),
   );
 
 const add = (path: string, over: { name?: string; tracker?: "tasks" | "github" | "linear" } = {}) =>
@@ -184,7 +184,7 @@ describe("typed refusals", () => {
         }),
       );
       const error = yield* projectRemove({ name: "app", mode: "refuse" }).pipe(
-        Effect.provide(Layer.mergeAll(stub, BunServices.layer, callerFleet(false))),
+        Effect.provide(Layer.mergeAll(stub, BunServices.layer, callerFleet("operator"))),
         Effect.flip,
       );
       expect(error).toBeInstanceOf(WorkUnderWay);

@@ -27,9 +27,12 @@ memory: removing the day's terminal lets the next resume start another.
 ## The terminal
 
 It runs Claude, because the backlog holds private data, in foreman's checkout,
-in that checkout's space. It carries `fm.fleet` and no `fm.task`: it is
-foreman's agent, so `Fleet.inWorker` refuses it what only the operator writes,
-and it is no task's worker, so it holds no slot and settle never ends it.
+in that checkout's space. It has no task, so it holds no slot and settle
+never ends it. It may set the work queue under the caller rules in
+[Policy scopes](policy-scopes.md#writes-and-the-published-shape).
+
+The checkup relies on PATH to select the operator's version of `foreman`.
+A different version could rewrite the policy file with a different schema.
 
 ## Needs you
 
