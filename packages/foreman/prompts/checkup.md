@@ -30,8 +30,9 @@ task by what it does.
    days' rates. A null `daysToEmpty` means never: filing keeps up with landing.
    When the command fails, report its message instead of the counts, and go on.
 2. Every parked task and open question. First report each question foreman
-   answered from an earlier decision: a closed task with an `answered-from:<id>`
-   label and a waiting task that is unfinished. Say which decision answered it,
+   answered from an earlier decision: `foreman status` lists each as a decision
+   row, `answered from a decision`, while a task that waits for it is
+   unfinished. Say which decision answered it,
    and ask whether to overrule; run `foreman overrule <id>` when the operator
    says so. Then, before you ask, merge the duplicates. Two
    open questions are duplicates when one answer settles both, because they ask
