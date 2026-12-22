@@ -1,6 +1,5 @@
 import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
-import { DecisionJudge } from "./decision-judge.ts";
 import { SqlClient } from "effect/sql";
 import { afterAll, beforeEach, describe, expect, it, layer, test } from "@effect/vitest";
 import { BunServices, BunSocket } from "@effect/platform-bun";
@@ -178,7 +177,6 @@ const servicesFor = (paths: Layer.Layer<Paths, PathsError>) =>
     fakeFleet,
     offlineHost,
     ModelCatalog.fixed([]),
-    DecisionJudge.layer,
   ).pipe(Layer.provideMerge(paths));
 /** The handlers, with the services they run on beside them. */
 const handlersOn = (paths: Layer.Layer<Paths, PathsError>) =>

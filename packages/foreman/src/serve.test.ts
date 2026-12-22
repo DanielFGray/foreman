@@ -1,6 +1,5 @@
 import { DEFAULT_PACE } from "./quota.ts";
 import { ModelCatalog } from "./model-candidates.ts";
-import { DecisionJudge } from "./decision-judge.ts";
 import { describe, expect, it, layer, vi } from "@effect/vitest";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -330,7 +329,6 @@ describe("UI server beside supervise", () => {
             }),
           ),
           ModelCatalog.fixed([]),
-          DecisionJudge.layer,
         ).pipe(Layer.provideMerge(cheapRungPlatform));
 
         const uiExit = yield* Effect.gen(function* () {
